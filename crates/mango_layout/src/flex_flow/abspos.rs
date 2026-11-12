@@ -151,7 +151,7 @@ pub fn calculate_abspos_static_positions(
 
         // 1. Main axis alignment from justify-content
         let free_main = main_size - item_main_size;
-        let main_offset = match style.justify_content {
+        let main_offset = match style.justify_content() {
             JustifyContent::Normal | JustifyContent::FlexStart => 0.0,
             JustifyContent::FlexEnd => free_main,
             JustifyContent::Center | JustifyContent::SpaceAround | JustifyContent::SpaceEvenly => {
@@ -160,7 +160,7 @@ pub fn calculate_abspos_static_positions(
             JustifyContent::SpaceBetween => 0.0,
             JustifyContent::Start => {
                 let is_dir_reverse = matches!(
-                    style.flex_direction,
+                    style.flex_direction(),
                     mango_css::values::FlexDirection::RowReverse
                         | mango_css::values::FlexDirection::ColumnReverse
                 );
@@ -168,7 +168,7 @@ pub fn calculate_abspos_static_positions(
             }
             JustifyContent::End => {
                 let is_dir_reverse = matches!(
-                    style.flex_direction,
+                    style.flex_direction(),
                     mango_css::values::FlexDirection::RowReverse
                         | mango_css::values::FlexDirection::ColumnReverse
                 );
@@ -179,7 +179,7 @@ pub fn calculate_abspos_static_positions(
                     if is_reverse { free_main } else { 0.0 }
                 } else {
                     let is_dir_reverse = matches!(
-                        style.flex_direction,
+                        style.flex_direction(),
                         mango_css::values::FlexDirection::RowReverse
                             | mango_css::values::FlexDirection::ColumnReverse
                     );
@@ -191,7 +191,7 @@ pub fn calculate_abspos_static_positions(
                     if is_reverse { 0.0 } else { free_main }
                 } else {
                     let is_dir_reverse = matches!(
-                        style.flex_direction,
+                        style.flex_direction(),
                         mango_css::values::FlexDirection::RowReverse
                             | mango_css::values::FlexDirection::ColumnReverse
                     );
@@ -207,57 +207,102 @@ pub fn calculate_abspos_static_positions(
         };
 
         // 2. Cross axis alignment from align-self / align-items
-        let align = match child_style.align_self {
-            AlignSelf::Auto => style.align_items,
-            AlignSelf::Stretch => AlignItems::Stretch,
-            AlignSelf::FlexStart => AlignItems::FlexStart,
-            AlignSelf::FlexEnd => AlignItems::FlexEnd,
+        let align = match child_style.align_self() {
+            AlignSelf::Auto => style.align_items(),
+            AlignSelf::Normal | AlignSelf::Stretch => AlignItems::Stretch,
+            AlignSelf::FlexStart | AlignSelf::Start => AlignItems::FlexStart,
+            AlignSelf::FlexEnd | AlignSelf::End => AlignItems::FlexEnd,
             AlignSelf::Center => AlignItems::Center,
             AlignSelf::Baseline => AlignItems::Baseline,
             AlignSelf::LastBaseline => AlignItems::LastBaseline,
+            AlignSelf::SelfStart => AlignItems::SelfStart,
+            AlignSelf::SelfEnd => AlignItems::SelfEnd,
             AlignSelf::SafeCenter => AlignItems::SafeCenter,
             AlignSelf::SafeFlexStart => AlignItems::SafeFlexStart,
             AlignSelf::SafeFlexEnd => AlignItems::SafeFlexEnd,
             AlignSelf::SafeStart => AlignItems::SafeStart,
             AlignSelf::SafeEnd => AlignItems::SafeEnd,
+            AlignSelf::SafeSelfStart => AlignItems::SafeSelfStart,
+            AlignSelf::SafeSelfEnd => AlignItems::SafeSelfEnd,
+            AlignSelf::UnsafeCenter => AlignItems::UnsafeCenter,
+            AlignSelf::UnsafeFlexStart => AlignItems::UnsafeFlexStart,
+            AlignSelf::UnsafeFlexEnd => AlignItems::UnsafeFlexEnd,
+            AlignSelf::UnsafeStart => AlignItems::UnsafeStart,
+            AlignSelf::UnsafeEnd => AlignItems::UnsafeEnd,
+            AlignSelf::UnsafeSelfStart => AlignItems::UnsafeSelfStart,
+            AlignSelf::UnsafeSelfEnd => AlignItems::UnsafeSelfEnd,
         };
 
-        let is_cross_reversed = (style.flex_wrap == mango_css::values::FlexWrap::WrapReverse)
+        let is_cross_reversed = (style.flex_wrap() == mango_css::values::FlexWrap::WrapReverse)
             ^ (!is_row && style.direction == mango_css::values::Direction::Rtl);
         let free_cross = cross_size - item_cross_size;
         let cross_pos = match align {
             AlignItems::Normal
             | AlignItems::FlexStart
+            | AlignItems::Start
+            | AlignItems::SelfStart
             | AlignItems::Stretch
             | AlignItems::Baseline
             | AlignItems::LastBaseline
             | AlignItems::SafeFlexStart
-            | AlignItems::SafeStart => {
+            | AlignItems::SafeStart
+            | AlignItems::SafeSelfStart
+            | AlignItems::UnsafeFlexStart
+            | AlignItems::UnsafeStart
+            | AlignItems::UnsafeSelfStart => {
                 if is_cross_reversed {
                     free_cross
                 } else {
                     0.0
                 }
             }
-            AlignItems::FlexEnd => {
+            AlignItems::FlexEnd
+            | AlignItems::End
+            | AlignItems::SelfEnd
+            | AlignItems::UnsafeFlexEnd
+            | AlignItems::UnsafeEnd
+            | AlignItems::UnsafeSelfEnd => {
                 if is_cross_reversed {
                     0.0
                 } else {
                     free_cross
                 }
             }
-            AlignItems::SafeFlexEnd | AlignItems::SafeEnd => {
+            AlignItems::SafeFlexEnd | AlignItems::SafeEnd | AlignItems::SafeSelfEnd => {
                 if is_cross_reversed {
                     0.0
                 } else {
                     free_cross.max(0.0)
                 }
             }
-            AlignItems::Center => free_cross / 2.0,
+            AlignItems::Center | AlignItems::UnsafeCenter => free_cross / 2.0,
             AlignItems::SafeCenter => (free_cross / 2.0).max(0.0),
         };
 
-        let (static_x, static_y) = if is_row {
+        let is_vert_wm = style.writing_mode.is_vertical();
+        let (static_x, static_y) = if is_vert_wm {
+            if is_row {
+                let x = if style.writing_mode == mango_css::values::WritingMode::VerticalRl
+                    || style.writing_mode == mango_css::values::WritingMode::SidewaysRl
+                {
+                    container_x + (cross_size - item_cross_size) - cross_pos + margin_l
+                } else {
+                    container_x + cross_pos + margin_l
+                };
+                let y = container_y + main_pos + margin_t;
+                (x, y)
+            } else {
+                let x = if style.writing_mode == mango_css::values::WritingMode::VerticalRl
+                    || style.writing_mode == mango_css::values::WritingMode::SidewaysRl
+                {
+                    container_x + (main_size - item_main_size) - main_pos + margin_l
+                } else {
+                    container_x + main_pos + margin_l
+                };
+                let y = container_y + cross_pos + margin_t;
+                (x, y)
+            }
+        } else if is_row {
             (
                 container_x + main_pos + margin_l,
                 container_y + cross_pos + margin_t,

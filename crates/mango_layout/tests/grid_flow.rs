@@ -45,8 +45,10 @@ fn layout_html_grid(
     grid.clone()
 }
 
+
 #[test]
 fn test_auto_fill_and_auto_fit_repeat() {
+
     // 1. auto-fill: repeat(auto-fill, 100px) with 500px container width and 10px gap
     // Space available: (500 + 10) / (100 + 10) = 510 / 110 = 4 columns (400px + 30px gap = 430px)
     let html = r#"<div class="grid"><div class="item">1</div><div class="item">2</div></div>"#;
@@ -260,7 +262,7 @@ fn test_subgrid_track_resolution() {
     let mut c_style = mango_css::ComputedStyle::default();
     c_style.display = Display::Grid;
     c_style.width = Length::Px(400.0);
-    c_style.grid_template_columns = vec![
+    c_style.rare_grid_mut().grid_template_columns = vec![
         GridTrackSize::Subgrid,
         GridTrackSize::Length(Length::Px(150.0)),
     ];
@@ -298,7 +300,7 @@ fn test_nested_subgrid_parent_track_inheritance() {
     let mut p_style = mango_css::ComputedStyle::default();
     p_style.display = Display::Grid;
     p_style.width = Length::Px(500.0);
-    p_style.grid_template_columns = vec![
+    p_style.rare_grid_mut().grid_template_columns = vec![
         GridTrackSize::Length(Length::Px(100.0)),
         GridTrackSize::Length(Length::Px(150.0)),
         GridTrackSize::Length(Length::Px(250.0)),
@@ -309,8 +311,8 @@ fn test_nested_subgrid_parent_track_inheritance() {
     let mut item1 =
         mango_layout::box_tree::LayoutBox::new(mango_layout::box_model::BoxType::BlockNode, None);
     let mut i1_style = mango_css::ComputedStyle::default();
-    i1_style.grid_column_start = GridPlacement::Line(1);
-    i1_style.grid_column_end = GridPlacement::Line(2);
+    i1_style.rare_grid_mut().grid_column_start = GridPlacement::Line(1);
+    i1_style.rare_grid_mut().grid_column_end = GridPlacement::Line(2);
     item1.style = Some(i1_style.into());
 
     // Item 2: Subgrid spanning cols 2 and 3 (lines 2..4, so col indices 1 and 2, tracks [150px, 250px])
@@ -318,24 +320,24 @@ fn test_nested_subgrid_parent_track_inheritance() {
         mango_layout::box_tree::LayoutBox::new(mango_layout::box_model::BoxType::BlockNode, None);
     let mut sg_style = mango_css::ComputedStyle::default();
     sg_style.display = Display::Grid;
-    sg_style.grid_column_start = GridPlacement::Line(2);
-    sg_style.grid_column_end = GridPlacement::Line(4);
-    sg_style.grid_template_columns = vec![GridTrackSize::Subgrid];
+    sg_style.rare_grid_mut().grid_column_start = GridPlacement::Line(2);
+    sg_style.rare_grid_mut().grid_column_end = GridPlacement::Line(4);
+    sg_style.rare_grid_mut().grid_template_columns = vec![GridTrackSize::Subgrid];
     subgrid.style = Some(sg_style.into());
 
     // Inside subgrid: child A in col 1, child B in col 2
     let mut child_a =
         mango_layout::box_tree::LayoutBox::new(mango_layout::box_model::BoxType::BlockNode, None);
     let mut a_style = mango_css::ComputedStyle::default();
-    a_style.grid_column_start = GridPlacement::Line(1);
-    a_style.grid_column_end = GridPlacement::Line(2);
+    a_style.rare_grid_mut().grid_column_start = GridPlacement::Line(1);
+    a_style.rare_grid_mut().grid_column_end = GridPlacement::Line(2);
     child_a.style = Some(a_style.into());
 
     let mut child_b =
         mango_layout::box_tree::LayoutBox::new(mango_layout::box_model::BoxType::BlockNode, None);
     let mut b_style = mango_css::ComputedStyle::default();
-    b_style.grid_column_start = GridPlacement::Line(2);
-    b_style.grid_column_end = GridPlacement::Line(3);
+    b_style.rare_grid_mut().grid_column_start = GridPlacement::Line(2);
+    b_style.rare_grid_mut().grid_column_end = GridPlacement::Line(3);
     child_b.style = Some(b_style.into());
 
     subgrid.children.push(child_a);

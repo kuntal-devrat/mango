@@ -230,10 +230,10 @@ fn test_css_containment_multi_keyword_and_intrinsic_size() {
 
     let style = compute_style(box_id, &doc, &[], None);
 
-    assert!(style.contain.contains_size());
-    assert!(style.contain.contains_layout());
-    assert_eq!(style.contain_intrinsic_width, Some(Length::Px(240.0)));
-    assert_eq!(style.contain_intrinsic_height, Some(Length::Px(180.0)));
+    assert!(style.contain().contains_size());
+    assert!(style.contain().contains_layout());
+    assert_eq!(style.contain_intrinsic_width(), Some(Length::Px(240.0)));
+    assert_eq!(style.contain_intrinsic_height(), Some(Length::Px(180.0)));
 
     // 3. Layout execution honoring contain-intrinsic-size when size containment is active
     let mut layout_box = LayoutBox::new(BoxType::BlockNode, None);
@@ -262,8 +262,8 @@ fn test_content_visibility_skips_child_layout() {
 
     let style = compute_style(section_id, &doc, &[], None);
 
-    assert_eq!(style.content_visibility, ContentVisibility::Hidden);
-    assert_eq!(style.contain_intrinsic_height, Some(Length::Px(300.0)));
+    assert_eq!(style.content_visibility(), ContentVisibility::Hidden);
+    assert_eq!(style.contain_intrinsic_height(), Some(Length::Px(300.0)));
 
     let mut section_box = LayoutBox::new(BoxType::BlockNode, None);
     section_box.style = Some(style.into());
@@ -289,8 +289,8 @@ fn test_opentype_font_feature_settings_and_text_wrap() {
 
     let style = compute_style(typo_id, &doc, &[], None);
 
-    assert_eq!(style.text_wrap, TextWrap::Balance);
-    match &style.font_feature_settings {
+    assert_eq!(style.text_wrap(), TextWrap::Balance);
+    match style.font_feature_settings() {
         mango_css::values::FontFeatureSettings::Features(features) => {
             assert_eq!(features.len(), 3);
             assert_eq!(features[0], ("kern".to_string(), 1));
@@ -316,6 +316,6 @@ fn test_opentype_font_feature_settings_and_text_wrap() {
     let parent_style = compute_style(parent_id, &doc_nested, &[], None);
     let child_style = compute_style(p_id, &doc_nested, &[], Some(&parent_style));
 
-    assert_eq!(parent_style.text_wrap, TextWrap::Pretty);
-    assert_eq!(child_style.text_wrap, TextWrap::Pretty);
+    assert_eq!(parent_style.text_wrap(), TextWrap::Pretty);
+    assert_eq!(child_style.text_wrap(), TextWrap::Pretty);
 }

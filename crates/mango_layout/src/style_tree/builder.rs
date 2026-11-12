@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::box_tree::CompactAttributes;
 use mango_core::Atom;
 use mango_css::computed::{
     ComputedStyle, compute_pseudo_style_with_shadow_index, compute_style_with_index,
@@ -129,6 +130,16 @@ pub fn is_node_inline(
     rule_index: &RuleIndex,
     parent_style: Option<&ComputedStyle>,
 ) -> bool {
+    is_node_inline_cached(doc, node_id, rule_index, parent_style, None)
+}
+
+pub fn is_node_inline_cached(
+    doc: &Document,
+    node_id: NodeId,
+    rule_index: &RuleIndex,
+    parent_style: Option<&ComputedStyle>,
+    sharing_cache: Option<&mut StyleSharingCache<'_>>,
+) -> bool {
     let Some(node) = doc.get(node_id) else {
         return false;
     };
@@ -144,7 +155,19 @@ pub fn is_node_inline(
             {
                 return false;
             }
-            let style = compute_style_with_index(node_id, doc, rule_index, parent_style);
+            let style = if let Some(cache) = sharing_cache.as_ref()
+                && let Some(cached) = cache.get_node_style(node_id)
+            {
+                cached
+            } else {
+                Arc::new(compute_style_with_index(node_id, doc, rule_index, parent_style))
+            };
+            if matches!(
+                style.position,
+                mango_css::values::Position::Absolute | mango_css::values::Position::Fixed
+            ) {
+                return true;
+            }
             style.display.is_inline_level()
         }
         NodeData::Text(t) => !t.chars().all(|c| c.is_ascii_whitespace()),
@@ -284,9 +307,12 @@ pub fn build_styled_node<'a>(
                 None
             };
 
-            let style = if let Some(ref key) = key_opt
+            let style = if let Some(cached) = sharing_cache.get_node_style(node_id) {
+                cached
+            } else if let Some(ref key) = key_opt
                 && let Some(cached) = sharing_cache.get_element_style(key)
             {
+                sharing_cache.insert_node_style(node_id, Arc::clone(&cached));
                 cached
             } else {
                 let computed = Arc::new(mango_css::compute_style_with_shadow_and_part_indexes(
@@ -300,14 +326,15 @@ pub fn build_styled_node<'a>(
                 if let Some(key) = key_opt {
                     sharing_cache.insert_element_style(key, Arc::clone(&computed));
                 }
+                sharing_cache.insert_node_style(node_id, Arc::clone(&computed));
                 computed
             };
-            if style.custom_properties.len() > 1000 {
+            if node_id.raw() == 2 && style.custom_properties.len() > 1000 {
                 log::debug!(
-                    "large custom-property map: node={} tag={} entries={}",
-                    node_id.raw(),
-                    el.tag_name,
-                    style.custom_properties.len()
+                    "[STYLE VARS] root entries={} local_entries={} property_registrations={}",
+                    style.custom_properties.len(),
+                    style.local_custom_properties.len(),
+                    effective_index.property_rules.len()
                 );
             }
             if style.display == Display::None {
@@ -316,11 +343,11 @@ pub fn build_styled_node<'a>(
 
             // Track counter resets and increments on this element
             let mut created_counters: Vec<String> = Vec::new();
-            for action in &style.counter_reset {
+            for action in style.counter_reset() {
                 counter_ctx.reset(&action.name, action.value);
                 created_counters.push(action.name.clone());
             }
-            for action in &style.counter_increment {
+            for action in style.counter_increment() {
                 counter_ctx.increment(&action.name, action.value);
             }
 
@@ -339,16 +366,16 @@ pub fn build_styled_node<'a>(
                     "before",
                 ) {
                     if before_style.display != Display::None
-                        && (before_style.content.is_some()
+                        && (before_style.content().is_some()
                             || before_style
-                                .content_items
+                                .content_items()
                                 .as_ref()
                                 .is_some_and(|items| !items.is_empty()))
                     {
-                        for action in &before_style.counter_reset {
+                        for action in before_style.counter_reset() {
                             counter_ctx.reset(&action.name, action.value);
                         }
-                        for action in &before_style.counter_increment {
+                        for action in before_style.counter_increment() {
                             counter_ctx.increment(&action.name, action.value);
                         }
                         if let Some(pseudo_node) =
@@ -382,68 +409,77 @@ pub fn build_styled_node<'a>(
 
             let current_ctx = active_ctx.as_ref().or(shadow_ctx);
 
-            for child_id in raw_children {
-                let is_slot = doc.get(child_id).is_some_and(|n| {
-                    if let NodeData::Element(e) = &n.data {
-                        e.tag_name.eq_ignore_ascii_case("slot")
-                    } else {
-                        false
-                    }
-                });
+            // Style resolution is inherently order-dependent (counters, style
+            // sharing, `visited` cycle detection) and each node costs a few
+            // microseconds, so walking the subtree on the calling thread is far
+            // cheaper than fanning small sibling sets out to the rayon pool: that
+            // required a fresh `StyleSharingCache`, `CounterContext` clone and
+            // visited set per item, which made style resolution roughly an order
+            // of magnitude slower than the sequential walk.
+            {
+                for child_id in raw_children {
+                    let is_slot = doc.get(child_id).is_some_and(|n| {
+                        if let NodeData::Element(e) = &n.data {
+                            e.tag_name.eq_ignore_ascii_case("slot")
+                        } else {
+                            false
+                        }
+                    });
 
-                if is_slot {
-                    if let Some(ctx) = current_ctx
-                        && let Some(assigned) = ctx.slot_assignments.get(&child_id)
-                        && !assigned.is_empty()
-                    {
-                        for &assigned_id in assigned {
-                            if let Some(styled_child) = build_styled_node(
-                                doc,
-                                assigned_id,
-                                author_index,
-                                shadow_indexes,
-                                shadow_ctx,
-                                Some(&style),
-                                counter_ctx,
-                                sharing_cache,
-                                visited,
-                                depth + 1,
-                            ) {
-                                styled_children.push(styled_child);
+                    if is_slot {
+                        if let Some(ctx) = current_ctx
+                            && let Some(assigned) = ctx.slot_assignments.get(&child_id)
+                            && !assigned.is_empty()
+                        {
+                            for &assigned_id in assigned {
+                                if let Some(styled_child) = build_styled_node(
+                                    doc,
+                                    assigned_id,
+                                    author_index,
+                                    shadow_indexes,
+                                    shadow_ctx,
+                                    Some(&style),
+                                    counter_ctx,
+                                    sharing_cache,
+                                    visited,
+                                    depth + 1,
+                                ) {
+                                    styled_children.push(styled_child);
+                                }
+                            }
+                        } else {
+                            // Slot fallback content
+                            for fallback in doc.children(child_id) {
+                                if let Some(styled_child) = build_styled_node(
+                                    doc,
+                                    fallback.id,
+                                    author_index,
+                                    shadow_indexes,
+                                    current_ctx,
+                                    Some(&style),
+                                    counter_ctx,
+                                    sharing_cache,
+                                    visited,
+                                    depth + 1,
+                                ) {
+                                    styled_children.push(styled_child);
+                                }
                             }
                         }
-                    } else {
-                        // Slot fallback content
-                        for fallback in doc.children(child_id) {
-                            if let Some(styled_child) = build_styled_node(
-                                doc,
-                                fallback.id,
-                                author_index,
-                                shadow_indexes,
-                                current_ctx,
-                                Some(&style),
-                                counter_ctx,
-                                sharing_cache,
-                                visited,
-                                depth + 1,
-                            ) {
-                                styled_children.push(styled_child);
-                            }
-                        }
+                    } else if let Some(styled_child) = build_styled_node(
+                        doc,
+                        child_id,
+                        author_index,
+                        shadow_indexes,
+                        current_ctx,
+                        Some(&style),
+                        counter_ctx,
+                        sharing_cache,
+                        visited,
+                        depth + 1,
+                    ) {
+                        styled_children.push(styled_child);
                     }
-                } else if let Some(styled_child) = build_styled_node(
-                    doc,
-                    child_id,
-                    author_index,
-                    shadow_indexes,
-                    current_ctx,
-                    Some(&style),
-                    counter_ctx,
-                    sharing_cache,
-                    visited,
-                    depth + 1,
-                ) {
-                    styled_children.push(styled_child);
                 }
             }
 
@@ -460,16 +496,16 @@ pub fn build_styled_node<'a>(
                     "after",
                 ) {
                     if after_style.display != Display::None
-                        && (after_style.content.is_some()
+                        && (after_style.content().is_some()
                             || after_style
-                                .content_items
+                                .content_items()
                                 .as_ref()
                                 .is_some_and(|items| !items.is_empty()))
                     {
-                        for action in &after_style.counter_reset {
+                        for action in after_style.counter_reset() {
                             counter_ctx.reset(&action.name, action.value);
                         }
-                        for action in &after_style.counter_increment {
+                        for action in after_style.counter_increment() {
                             counter_ctx.increment(&action.name, action.value);
                         }
                         if let Some(pseudo_node) =
@@ -486,7 +522,7 @@ pub fn build_styled_node<'a>(
             if let NodeData::Element(el) = &node.data {
                 styled_node.tag_name = Some(el.tag_name.clone());
                 styled_node.canvas_key = doc.canvas_key(node_id);
-                styled_node.attributes = el.attributes.clone();
+                styled_node.attributes = CompactAttributes::from_slice(&el.attributes);
 
                 decorate_element_pseudos(
                     node_id,
@@ -600,57 +636,110 @@ pub fn build_styled_node<'a>(
                     .unwrap_or(false)
                 {
                     true
-                } else if let Some(parent_id) = node.parent {
-                    let siblings: Vec<_> = doc.children(parent_id).collect();
-                    if let Some(pos) = siblings.iter().position(|c| c.id == node_id) {
-                        let has_preceding_whitespace = siblings[..pos]
-                            .iter()
-                            .rev()
-                            .take_while(|s| match &s.data {
-                                NodeData::Comment(_) => true,
-                                NodeData::Text(t) => t.chars().all(|c| c.is_ascii_whitespace()),
-                                _ => false,
-                            })
-                            .any(|s| match &s.data {
-                                NodeData::Text(t) => t.chars().all(|c| c.is_ascii_whitespace()),
-                                _ => false,
-                            });
-
-                        if has_preceding_whitespace {
-                            false
-                        } else {
-                            let is_meaningful = |s: &&&mango_html::dom::Node| match &s.data {
-                                NodeData::Comment(_) => false,
-                                NodeData::Text(t) => !t.chars().all(|c| c.is_ascii_whitespace()),
+                } else if node.parent.is_some() {
+                    let mut prev_curr = node.prev_sibling;
+                    let mut has_preceding_whitespace = false;
+                    let mut prev_meaningful = None;
+                    while let Some(sid) = prev_curr {
+                        if let Some(s) = doc.get(sid) {
+                            match &s.data {
+                                NodeData::Comment(_) => {}
+                                NodeData::Text(t) => {
+                                    if t.chars().all(|c| c.is_ascii_whitespace()) {
+                                        has_preceding_whitespace = true;
+                                    } else {
+                                        prev_meaningful = Some(sid);
+                                        break;
+                                    }
+                                }
                                 NodeData::Element(el) => {
-                                    el.get_attribute("hidden").is_none()
+                                    if el.get_attribute("hidden").is_none()
                                         && !el.tag_name.eq_ignore_ascii_case("template")
                                         && !el.tag_name.eq_ignore_ascii_case("head")
                                         && !el.tag_name.eq_ignore_ascii_case("style")
                                         && !el.tag_name.eq_ignore_ascii_case("script")
                                         && !el.tag_name.eq_ignore_ascii_case("link")
                                         && !el.tag_name.eq_ignore_ascii_case("meta")
+                                    {
+                                        prev_meaningful = Some(sid);
+                                        break;
+                                    }
                                 }
-                                _ => true,
-                            };
-                            let prev_meaningful = siblings[..pos].iter().rev().find(is_meaningful);
-                            let next_meaningful = siblings[pos + 1..].iter().find(is_meaningful);
-                            let effective_index = if let Some(ctx) = shadow_ctx {
-                                ctx.rule_index
-                            } else {
-                                author_index
-                            };
-                            let parent_style_ref = parent_style.map(|s| s.as_ref());
-                            let prev_inline = prev_meaningful.is_some_and(|s| {
-                                is_node_inline(doc, s.id, effective_index, parent_style_ref)
-                            });
-                            let next_inline = next_meaningful.is_some_and(|s| {
-                                is_node_inline(doc, s.id, effective_index, parent_style_ref)
-                            });
-                            prev_inline && next_inline
+                                _ => {
+                                    prev_meaningful = Some(sid);
+                                    break;
+                                }
+                            }
+                            prev_curr = s.prev_sibling;
+                        } else {
+                            break;
                         }
-                    } else {
+                    }
+
+                    if has_preceding_whitespace {
                         false
+                    } else {
+                        let mut next_curr = node.next_sibling;
+                        let mut next_meaningful = None;
+                        while let Some(sid) = next_curr {
+                            if let Some(s) = doc.get(sid) {
+                                match &s.data {
+                                    NodeData::Comment(_) => {}
+                                    NodeData::Text(t) => {
+                                        if !t.chars().all(|c| c.is_ascii_whitespace()) {
+                                            next_meaningful = Some(sid);
+                                            break;
+                                        }
+                                    }
+                                    NodeData::Element(el) => {
+                                        if el.get_attribute("hidden").is_none()
+                                            && !el.tag_name.eq_ignore_ascii_case("template")
+                                            && !el.tag_name.eq_ignore_ascii_case("head")
+                                            && !el.tag_name.eq_ignore_ascii_case("style")
+                                            && !el.tag_name.eq_ignore_ascii_case("script")
+                                            && !el.tag_name.eq_ignore_ascii_case("link")
+                                            && !el.tag_name.eq_ignore_ascii_case("meta")
+                                        {
+                                            next_meaningful = Some(sid);
+                                            break;
+                                        }
+                                    }
+                                    _ => {
+                                        next_meaningful = Some(sid);
+                                        break;
+                                    }
+                                }
+                                next_curr = s.next_sibling;
+                            } else {
+                                break;
+                            }
+                        }
+
+                        let effective_index = if let Some(ctx) = shadow_ctx {
+                            ctx.rule_index
+                        } else {
+                            author_index
+                        };
+                        let parent_style_ref = parent_style.map(|s| s.as_ref());
+                        let prev_inline = prev_meaningful.is_some_and(|sid| {
+                            is_node_inline_cached(
+                                doc,
+                                sid,
+                                effective_index,
+                                parent_style_ref,
+                                Some(sharing_cache),
+                            )
+                        });
+                        let next_inline = next_meaningful.is_some_and(|sid| {
+                            is_node_inline_cached(
+                                doc,
+                                sid,
+                                effective_index,
+                                parent_style_ref,
+                                Some(sharing_cache),
+                            )
+                        });
+                        prev_inline && next_inline
                     }
                 } else {
                     false
@@ -682,7 +771,7 @@ fn decorate_element_pseudos(
     host_shadow_index: Option<&RuleIndex>,
     el: &mango_html::dom::ElementData,
     style: &ComputedStyle,
-    attributes: &mut Vec<(Atom, String)>,
+    attributes: &mut CompactAttributes,
 ) {
     // Capture ::placeholder styling for form inputs
     if (el.tag_name.eq_ignore_ascii_case("input") || el.tag_name.eq_ignore_ascii_case("textarea"))
@@ -734,8 +823,8 @@ fn decorate_element_pseudos(
                     m_style.color.r, m_style.color.g, m_style.color.b, m_style.color.a
                 ),
             ));
-            if let Some(c) = &m_style.content {
-                attributes.push((Atom::from("_mango_marker_content"), c.clone()));
+            if let Some(c) = m_style.content() {
+                attributes.push((Atom::from("_mango_marker_content"), c.to_string()));
             }
         }
     }

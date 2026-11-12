@@ -52,19 +52,33 @@ pub fn compute_line_cross_sizes(
             let m = &item_metrics[idx];
             let child = &container.children[m.index];
             let child_style = child.style.as_ref();
-            let align = match child_style.map(|s| s.align_self).unwrap_or(AlignSelf::Auto) {
-                AlignSelf::Auto => style.align_items,
-                AlignSelf::Stretch => AlignItems::Stretch,
-                AlignSelf::FlexStart => AlignItems::FlexStart,
-                AlignSelf::FlexEnd => AlignItems::FlexEnd,
+            let align = match child_style
+                .map(|s| s.align_self())
+                .unwrap_or(AlignSelf::Auto)
+            {
+                AlignSelf::Auto => style.align_items(),
+                AlignSelf::Normal | AlignSelf::Stretch => AlignItems::Stretch,
+                AlignSelf::FlexStart | AlignSelf::Start => AlignItems::FlexStart,
+                AlignSelf::FlexEnd | AlignSelf::End => AlignItems::FlexEnd,
                 AlignSelf::Center => AlignItems::Center,
                 AlignSelf::Baseline => AlignItems::Baseline,
                 AlignSelf::LastBaseline => AlignItems::LastBaseline,
+                AlignSelf::SelfStart => AlignItems::SelfStart,
+                AlignSelf::SelfEnd => AlignItems::SelfEnd,
                 AlignSelf::SafeCenter => AlignItems::SafeCenter,
                 AlignSelf::SafeFlexStart => AlignItems::SafeFlexStart,
                 AlignSelf::SafeFlexEnd => AlignItems::SafeFlexEnd,
                 AlignSelf::SafeStart => AlignItems::SafeStart,
                 AlignSelf::SafeEnd => AlignItems::SafeEnd,
+                AlignSelf::SafeSelfStart => AlignItems::SafeSelfStart,
+                AlignSelf::SafeSelfEnd => AlignItems::SafeSelfEnd,
+                AlignSelf::UnsafeCenter => AlignItems::UnsafeCenter,
+                AlignSelf::UnsafeFlexStart => AlignItems::UnsafeFlexStart,
+                AlignSelf::UnsafeFlexEnd => AlignItems::UnsafeFlexEnd,
+                AlignSelf::UnsafeStart => AlignItems::UnsafeStart,
+                AlignSelf::UnsafeEnd => AlignItems::UnsafeEnd,
+                AlignSelf::UnsafeSelfStart => AlignItems::UnsafeSelfStart,
+                AlignSelf::UnsafeSelfEnd => AlignItems::UnsafeSelfEnd,
             };
 
             let outer_cross = m.cross + m.pad_cross + m.border_cross + m.margin_cross;
@@ -176,9 +190,9 @@ pub fn compute_align_content_spacing(
         0.0
     };
 
-    let is_wrap_reverse = style.flex_wrap == mango_css::values::FlexWrap::WrapReverse;
+    let is_wrap_reverse = style.flex_wrap() == mango_css::values::FlexWrap::WrapReverse;
     if free_cross > 0.0 && is_wrap {
-        match style.align_content {
+        match style.align_content() {
             AlignContent::Normal if line_count == 1 => {
                 if is_wrap_reverse {
                     (free_cross, cross_gap)
@@ -273,17 +287,17 @@ pub fn compute_justify_content_spacing(
         let ch = &container.children[item_metrics[idx].index];
         if let Some(cs) = &ch.style {
             if is_row {
-                if cs.margin_left == Length::Auto {
+                if !ch.trimmed_margins.left && cs.margin_left == Length::Auto {
                     main_auto_margin_count += 1;
                 }
-                if cs.margin_right == Length::Auto {
+                if !ch.trimmed_margins.right && cs.margin_right == Length::Auto {
                     main_auto_margin_count += 1;
                 }
             } else {
-                if cs.margin_top == Length::Auto {
+                if !ch.trimmed_margins.top && cs.margin_top == Length::Auto {
                     main_auto_margin_count += 1;
                 }
-                if cs.margin_bottom == Length::Auto {
+                if !ch.trimmed_margins.bottom && cs.margin_bottom == Length::Auto {
                     main_auto_margin_count += 1;
                 }
             }
@@ -296,17 +310,17 @@ pub fn compute_justify_content_spacing(
             let ch = &mut container.children[item_metrics[idx].index];
             if let Some(cs) = &ch.style {
                 if is_row {
-                    if cs.margin_left == Length::Auto {
+                    if !ch.trimmed_margins.left && cs.margin_left == Length::Auto {
                         ch.dimensions.margin.left = auto_margin_add;
                     }
-                    if cs.margin_right == Length::Auto {
+                    if !ch.trimmed_margins.right && cs.margin_right == Length::Auto {
                         ch.dimensions.margin.right = auto_margin_add;
                     }
                 } else {
-                    if cs.margin_top == Length::Auto {
+                    if !ch.trimmed_margins.top && cs.margin_top == Length::Auto {
                         ch.dimensions.margin.top = auto_margin_add;
                     }
-                    if cs.margin_bottom == Length::Auto {
+                    if !ch.trimmed_margins.bottom && cs.margin_bottom == Length::Auto {
                         ch.dimensions.margin.bottom = auto_margin_add;
                     }
                 }
@@ -314,13 +328,13 @@ pub fn compute_justify_content_spacing(
         }
         (0.0, main_gap)
     } else {
-        match style.justify_content {
+        match style.justify_content() {
             JustifyContent::Normal | JustifyContent::FlexStart => (0.0, main_gap),
             JustifyContent::FlexEnd => (remaining_free, main_gap),
             JustifyContent::Center => (remaining_free / 2.0, main_gap),
             JustifyContent::Start => {
                 let is_dir_reverse = matches!(
-                    style.flex_direction,
+                    style.flex_direction(),
                     mango_css::values::FlexDirection::RowReverse
                         | mango_css::values::FlexDirection::ColumnReverse
                 );
@@ -329,7 +343,7 @@ pub fn compute_justify_content_spacing(
             }
             JustifyContent::End => {
                 let is_dir_reverse = matches!(
-                    style.flex_direction,
+                    style.flex_direction(),
                     mango_css::values::FlexDirection::RowReverse
                         | mango_css::values::FlexDirection::ColumnReverse
                 );
@@ -341,7 +355,7 @@ pub fn compute_justify_content_spacing(
                     if is_reverse { remaining_free } else { 0.0 }
                 } else {
                     let is_dir_reverse = matches!(
-                        style.flex_direction,
+                        style.flex_direction(),
                         mango_css::values::FlexDirection::RowReverse
                             | mango_css::values::FlexDirection::ColumnReverse
                     );
@@ -354,7 +368,7 @@ pub fn compute_justify_content_spacing(
                     if is_reverse { 0.0 } else { remaining_free }
                 } else {
                     let is_dir_reverse = matches!(
-                        style.flex_direction,
+                        style.flex_direction(),
                         mango_css::values::FlexDirection::RowReverse
                             | mango_css::values::FlexDirection::ColumnReverse
                     );

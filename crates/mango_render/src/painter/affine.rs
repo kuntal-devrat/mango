@@ -171,20 +171,10 @@ pub(crate) fn fill_rect_transformed(
     }
 }
 
-/// Returns the effective alpha of a `0xAARRGGBB` pixel, treating legacy
-/// `0x00RRGGBB` pixels (alpha byte 0 with non-zero RGB) as fully opaque.
-///
-/// Framebuffers historically stored `0x00RRGGBB`; image/canvases store
-/// canonical `0xAARRGGBB`. This helper unifies both so legacy opaque
-/// pixels are never mistaken for transparent.
+/// Returns the alpha channel of a `0xAARRGGBB` pixel.
 #[inline]
 pub(crate) fn effective_alpha(pixel: u32) -> u32 {
-    let a = (pixel >> 24) & 0xFF;
-    if a == 0 && (pixel & 0x00FF_FFFF) != 0 {
-        255
-    } else {
-        a
-    }
+    (pixel >> 24) & 0xFF
 }
 
 /// Blits decoded image pixels through an affine transform using nearest-neighbour mapping.

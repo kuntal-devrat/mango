@@ -183,6 +183,15 @@ impl Http2Session {
 
     /// Allocates a new client stream with explicit stream prioritization.
     pub fn open_stream_with_priority(&mut self, priority: StreamPriority) -> u32 {
+        if self.streams.len() >= 100 {
+            self.streams.retain(|_, s| s.state != StreamState::Closed);
+            if self.streams.len() >= 100 {
+                let to_remove: Vec<u32> = self.streams.keys().take(self.streams.len() - 64).copied().collect();
+                for id in to_remove {
+                    self.streams.remove(&id);
+                }
+            }
+        }
         let stream_id = self.next_stream_id;
         self.next_stream_id += 2;
         let mut stream = Http2Stream::new(stream_id, self.initial_window_size);
@@ -190,6 +199,14 @@ impl Http2Session {
         stream.priority = priority;
         self.streams.insert(stream_id, stream);
         stream_id
+    }
+
+    /// Closes and removes a stream to prevent memory accumulation.
+    pub fn close_stream(&mut self, stream_id: u32) {
+        if let Some(stream) = self.streams.get_mut(&stream_id) {
+            stream.state = StreamState::Closed;
+        }
+        self.streams.remove(&stream_id);
     }
 
     /// Creates a HEADERS frame with HPACK compressed header block (RFC 7540 §6.2 / RFC 7541).

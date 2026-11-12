@@ -120,16 +120,4 @@ impl CssParser {
         true
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn parse_style_rule(&mut self) -> Option<StyleRule> {
-        let mut rules = Vec::new();
-        if self.parse_style_rule_and_nested_into(&mut rules) {
-            for r in rules {
-                if let Rule::Style(sr) = r {
-                    return Some(sr);
-                }
-            }
-        }
-        None
-    }
 }

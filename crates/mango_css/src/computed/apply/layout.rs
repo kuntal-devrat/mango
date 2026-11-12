@@ -49,7 +49,23 @@ pub(crate) fn apply_layout_property(style: &mut ComputedStyle, prop: &str, val: 
         | "-o-appearance" => match val {
             Value::Keyword(k) | Value::String(k) => match k.to_ascii_lowercase().as_str() {
                 "none" => style.appearance = Appearance::None,
-                "auto" => style.appearance = Appearance::Auto,
+                "base" => style.appearance = Appearance::Base,
+                "base-select" => style.appearance = Appearance::BaseSelect,
+                "auto"
+                | "button"
+                | "push-button"
+                | "square-button"
+                | "checkbox"
+                | "radio"
+                | "menulist"
+                | "menulist-button"
+                | "listbox"
+                | "meter"
+                | "progress-bar"
+                | "textarea"
+                | "textfield"
+                | "searchfield"
+                | "slider-horizontal" => style.appearance = Appearance::Auto,
                 _ => {}
             },
             _ => {}
@@ -116,36 +132,44 @@ pub(crate) fn apply_layout_property(style: &mut ComputedStyle, prop: &str, val: 
             _ => {}
         },
         "border-collapse" => match val {
-            Value::BorderCollapse(bc) => style.border_collapse = *bc,
+            Value::BorderCollapse(bc) => style.rare_layout_mut().border_collapse = *bc,
             Value::Keyword(k) => match k.as_str() {
-                "collapse" => style.border_collapse = BorderCollapse::Collapse,
-                "separate" => style.border_collapse = BorderCollapse::Separate,
+                "collapse" => style.rare_layout_mut().border_collapse = BorderCollapse::Collapse,
+                "separate" => style.rare_layout_mut().border_collapse = BorderCollapse::Separate,
                 _ => {}
             },
             _ => {}
         },
         "border-spacing" => match val {
-            Value::Length(Length::Px(px)) if *px >= 0.0 => style.border_spacing = *px,
-            Value::Number(n) if *n >= 0.0 => style.border_spacing = *n,
+            Value::Length(Length::Px(px)) if *px >= 0.0 => {
+                style.rare_layout_mut().border_spacing = *px
+            }
+            Value::Number(n) if *n >= 0.0 => style.rare_layout_mut().border_spacing = *n,
             _ => {}
         },
         "table-layout" => match val {
-            Value::TableLayout(tl) => style.table_layout = *tl,
-            Value::Position(Position::Fixed) => style.table_layout = TableLayout::Fixed,
+            Value::TableLayout(tl) => style.rare_layout_mut().table_layout = *tl,
+            Value::Position(Position::Fixed) => {
+                style.rare_layout_mut().table_layout = TableLayout::Fixed
+            }
             Value::Keyword(k) => match k.as_str() {
-                "auto" => style.table_layout = TableLayout::Auto,
-                "fixed" => style.table_layout = TableLayout::Fixed,
+                "auto" => style.rare_layout_mut().table_layout = TableLayout::Auto,
+                "fixed" => style.rare_layout_mut().table_layout = TableLayout::Fixed,
                 _ => {}
             },
             _ => {}
         },
         "caption-side" => match val {
-            Value::CaptionSide(cs) => style.caption_side = *cs,
-            Value::VerticalAlign(VerticalAlign::Top) => style.caption_side = CaptionSide::Top,
-            Value::VerticalAlign(VerticalAlign::Bottom) => style.caption_side = CaptionSide::Bottom,
+            Value::CaptionSide(cs) => style.rare_layout_mut().caption_side = *cs,
+            Value::VerticalAlign(VerticalAlign::Top) => {
+                style.rare_layout_mut().caption_side = CaptionSide::Top
+            }
+            Value::VerticalAlign(VerticalAlign::Bottom) => {
+                style.rare_layout_mut().caption_side = CaptionSide::Bottom
+            }
             Value::Keyword(k) => match k.as_str() {
-                "top" => style.caption_side = CaptionSide::Top,
-                "bottom" => style.caption_side = CaptionSide::Bottom,
+                "top" => style.rare_layout_mut().caption_side = CaptionSide::Top,
+                "bottom" => style.rare_layout_mut().caption_side = CaptionSide::Bottom,
                 _ => {}
             },
             _ => {}
@@ -169,14 +193,14 @@ pub(crate) fn apply_layout_property(style: &mut ComputedStyle, prop: &str, val: 
         "scroll-behavior" => match val {
             Value::Keyword(k) | Value::String(k) => {
                 if let Some(sb) = crate::values::ScrollBehavior::parse(k) {
-                    style.scroll_behavior = sb;
+                    style.rare_layout_mut().scroll_behavior = sb;
                 }
             }
             _ => {}
         },
         "scroll-snap-type" => match val {
             Value::Keyword(k) | Value::String(k) => {
-                style.scroll_snap_type = Some(k.clone());
+                style.rare_layout_mut().scroll_snap_type = Some(k.clone());
             }
             Value::List(items) => {
                 let mut joined = String::new();
@@ -190,7 +214,7 @@ pub(crate) fn apply_layout_property(style: &mut ComputedStyle, prop: &str, val: 
                     }
                 }
                 if !joined.is_empty() {
-                    style.scroll_snap_type = Some(joined);
+                    style.rare_layout_mut().scroll_snap_type = Some(joined);
                 }
             }
             _ => {}
@@ -199,73 +223,77 @@ pub(crate) fn apply_layout_property(style: &mut ComputedStyle, prop: &str, val: 
         "column-count" => match val {
             Value::Number(n) => {
                 if *n >= 1.0 {
-                    style.column_count = Some(*n as usize);
+                    style.rare_layout_mut().column_count = Some(*n as usize);
                 } else {
-                    style.column_count = None;
+                    style.rare_layout_mut().column_count = None;
                 }
             }
             Value::Keyword(k) if k.eq_ignore_ascii_case("auto") => {
-                style.column_count = None;
+                style.rare_layout_mut().column_count = None;
             }
             _ => {}
         },
         "column-width" => match val {
             Value::Length(len) => {
-                style.column_width = Some(*len);
+                style.rare_layout_mut().column_width = Some(*len);
             }
             Value::Keyword(k) if k.eq_ignore_ascii_case("auto") => {
-                style.column_width = None;
+                style.rare_layout_mut().column_width = None;
             }
             _ => {}
         },
         "column-rule-width" => match val {
-            Value::Length(len) => style.column_rule_width = *len,
-            Value::Number(n) => style.column_rule_width = Length::Px(*n),
+            Value::Length(len) => style.rare_layout_mut().column_rule_width = *len,
+            Value::Number(n) => style.rare_layout_mut().column_rule_width = Length::Px(*n),
             Value::Keyword(k) => match k.as_str() {
-                "thin" => style.column_rule_width = Length::Px(1.0),
-                "medium" => style.column_rule_width = Length::Px(3.0),
-                "thick" => style.column_rule_width = Length::Px(5.0),
+                "thin" => style.rare_layout_mut().column_rule_width = Length::Px(1.0),
+                "medium" => style.rare_layout_mut().column_rule_width = Length::Px(3.0),
+                "thick" => style.rare_layout_mut().column_rule_width = Length::Px(5.0),
                 _ => {}
             },
             _ => {}
         },
         "column-rule-style" => {
             if let Some(bs) = parse_border_style_value(val) {
-                style.column_rule_style = bs;
+                style.rare_layout_mut().column_rule_style = bs;
             }
         }
         "column-rule-color" => {
             if is_current_color(val) {
-                style.column_rule_color = style.color;
+                style.rare_layout_mut().column_rule_color = style.color;
             } else if let Value::Color(c) = val {
-                style.column_rule_color = *c;
+                style.rare_layout_mut().column_rule_color = *c;
             } else if let Value::Keyword(k) = val
                 && let Some(c) = Value::parse_color(k)
             {
-                style.column_rule_color = c;
+                style.rare_layout_mut().column_rule_color = c;
             }
         }
         "column-span" => match val {
-            Value::ColumnSpan(cs) => style.column_span = *cs,
+            Value::ColumnSpan(cs) => style.rare_layout_mut().column_span = *cs,
             Value::Keyword(k) if k.eq_ignore_ascii_case("all") => {
-                style.column_span = crate::values::ColumnSpan::All;
+                style.rare_layout_mut().column_span = crate::values::ColumnSpan::All;
             }
-            _ => style.column_span = crate::values::ColumnSpan::None,
+            _ => style.rare_layout_mut().column_span = crate::values::ColumnSpan::None,
         },
         "break-inside" | "page-break-inside" => match val {
-            Value::BreakInside(bi) => style.break_inside = *bi,
+            Value::BreakInside(bi) => style.rare_layout_mut().break_inside = *bi,
             Value::Keyword(k) => match k.to_ascii_lowercase().as_str() {
-                "avoid" => style.break_inside = crate::values::BreakInside::Avoid,
-                "avoid-column" => style.break_inside = crate::values::BreakInside::AvoidColumn,
-                "avoid-page" => style.break_inside = crate::values::BreakInside::AvoidPage,
-                _ => style.break_inside = crate::values::BreakInside::Auto,
+                "avoid" => style.rare_layout_mut().break_inside = crate::values::BreakInside::Avoid,
+                "avoid-column" => {
+                    style.rare_layout_mut().break_inside = crate::values::BreakInside::AvoidColumn
+                }
+                "avoid-page" => {
+                    style.rare_layout_mut().break_inside = crate::values::BreakInside::AvoidPage
+                }
+                _ => style.rare_layout_mut().break_inside = crate::values::BreakInside::Auto,
             },
             _ => {}
         },
         "contain" => match val {
             Value::Keyword(k) | Value::String(k) => {
                 if let Some(c) = crate::values::Contain::parse(k) {
-                    style.contain = c;
+                    style.rare_layout_mut().contain = c;
                 }
             }
             Value::List(items) => {
@@ -278,46 +306,54 @@ pub(crate) fn apply_layout_property(style: &mut ComputedStyle, prop: &str, val: 
                     .collect::<Vec<_>>()
                     .join(" ");
                 if let Some(c) = crate::values::Contain::parse(&combined) {
-                    style.contain = c;
+                    style.rare_layout_mut().contain = c;
                 }
             }
             _ => {}
         },
         "contain-intrinsic-width" => {
-            style.contain_intrinsic_width = parse_intrinsic_length(val);
+            style.rare_layout_mut().contain_intrinsic_width = parse_intrinsic_length(val);
         }
         "contain-intrinsic-height" => {
-            style.contain_intrinsic_height = parse_intrinsic_length(val);
+            style.rare_layout_mut().contain_intrinsic_height = parse_intrinsic_length(val);
         }
         "contain-intrinsic-size" => match val {
             Value::List(items) if items.len() >= 2 => {
-                style.contain_intrinsic_width = parse_intrinsic_length(&items[0]);
-                style.contain_intrinsic_height = parse_intrinsic_length(&items[1]);
+                let w = parse_intrinsic_length(&items[0]);
+                let h = parse_intrinsic_length(&items[1]);
+                let rare = style.rare_layout_mut();
+                rare.contain_intrinsic_width = w;
+                rare.contain_intrinsic_height = h;
             }
             _ => {
                 let len = parse_intrinsic_length(val);
-                style.contain_intrinsic_width = len;
-                style.contain_intrinsic_height = len;
+                let rare = style.rare_layout_mut();
+                rare.contain_intrinsic_width = len;
+                rare.contain_intrinsic_height = len;
             }
         },
         "content-visibility" => match val {
             Value::Overflow(Overflow::Hidden) => {
-                style.content_visibility = crate::values::ContentVisibility::Hidden;
+                style.rare_layout_mut().content_visibility =
+                    crate::values::ContentVisibility::Hidden;
             }
             Value::Overflow(Overflow::Auto) => {
-                style.content_visibility = crate::values::ContentVisibility::Auto;
+                style.rare_layout_mut().content_visibility = crate::values::ContentVisibility::Auto;
             }
             Value::Overflow(Overflow::Visible) => {
-                style.content_visibility = crate::values::ContentVisibility::Visible;
+                style.rare_layout_mut().content_visibility =
+                    crate::values::ContentVisibility::Visible;
             }
             Value::Visibility(Visibility::Hidden) => {
-                style.content_visibility = crate::values::ContentVisibility::Hidden;
+                style.rare_layout_mut().content_visibility =
+                    crate::values::ContentVisibility::Hidden;
             }
             Value::Visibility(Visibility::Visible) => {
-                style.content_visibility = crate::values::ContentVisibility::Visible;
+                style.rare_layout_mut().content_visibility =
+                    crate::values::ContentVisibility::Visible;
             }
             Value::Keyword(k) | Value::String(k) => {
-                style.content_visibility = match k.to_ascii_lowercase().as_str() {
+                style.rare_layout_mut().content_visibility = match k.to_ascii_lowercase().as_str() {
                     "auto" => crate::values::ContentVisibility::Auto,
                     "hidden" => crate::values::ContentVisibility::Hidden,
                     _ => crate::values::ContentVisibility::Visible,
@@ -338,7 +374,7 @@ pub(crate) fn apply_layout_property(style: &mut ComputedStyle, prop: &str, val: 
         }
         "resize" => {
             if let Value::Keyword(k) = val {
-                style.resize = match k.to_ascii_lowercase().as_str() {
+                style.rare_layout_mut().resize = match k.to_ascii_lowercase().as_str() {
                     "both" => crate::values::Resize::Both,
                     "horizontal" => crate::values::Resize::Horizontal,
                     "vertical" => crate::values::Resize::Vertical,
@@ -348,7 +384,7 @@ pub(crate) fn apply_layout_property(style: &mut ComputedStyle, prop: &str, val: 
         }
         "scrollbar-width" => {
             if let Value::Keyword(k) = val {
-                style.scrollbar_width = match k.to_ascii_lowercase().as_str() {
+                style.rare_layout_mut().scrollbar_width = match k.to_ascii_lowercase().as_str() {
                     "thin" => crate::values::ScrollbarWidth::Thin,
                     "none" => crate::values::ScrollbarWidth::None,
                     _ => crate::values::ScrollbarWidth::Auto,
@@ -376,11 +412,13 @@ pub(crate) fn apply_layout_property(style: &mut ComputedStyle, prop: &str, val: 
                     _ => None,
                 };
                 if let (Some(thumb), Some(track)) = (c1, c2) {
-                    style.scrollbar_color = Some((thumb, track));
+                    style.rare_layout_mut().scrollbar_color = Some((thumb, track));
                 }
             }
             Value::Keyword(k) if k.eq_ignore_ascii_case("auto") => {
-                style.scrollbar_color = None;
+                if let Some(rare) = &mut style.rare_layout {
+                    std::sync::Arc::make_mut(rare).scrollbar_color = None;
+                }
             }
             _ => {}
         },

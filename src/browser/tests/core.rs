@@ -777,6 +777,42 @@ fn test_async_web_font_reflow_in_flush_pending_layout() {
 }
 
 #[test]
+fn test_pending_interaction_does_not_publish_stale_async_layout() {
+    use std::time::{Duration, Instant};
+
+    let mut browser = BrowserChrome::new(800, 600);
+    browser.load_html(
+        "<!doctype html><html><body><button>Move over me</button></body></html>".to_string(),
+        "http://example.com/hover.html".to_string(),
+    );
+
+    browser.async_navigation = true;
+    browser.relayout();
+    assert!(browser.has_pending_layout());
+
+    // Model a hover/style invalidation arriving after the worker took its DOM
+    // snapshot but before its result is applied on the UI thread.
+    browser.layout_pending = true;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while browser.has_pending_layout() && Instant::now() < deadline {
+        std::thread::yield_now();
+    }
+    assert!(
+        !browser.has_pending_layout(),
+        "background layout did not finish before timeout"
+    );
+
+    assert!(
+        !browser.tick_async_layout(),
+        "a result older than pending interaction state must not be published"
+    );
+    assert!(
+        browser.has_pending_layout(),
+        "latest interaction state should be queued for layout"
+    );
+}
+
+#[test]
 fn test_unwrap_tracking_redirect() {
     use crate::browser::navigation::pipeline::unwrap_tracking_redirect;
 
@@ -874,4 +910,113 @@ fn test_renderer_actor_navigation_requested() {
         "RendererActor must emit NavigationRequested when script calls location.replace()"
     );
     renderer.shutdown();
+}
+
+#[test]
+fn test_animation_timeline_and_raf_frame_scheduler() {
+    let mut browser = BrowserChrome::new(800, 600);
+    let html = r#"<!DOCTYPE html>
+    <html>
+    <head>
+      <style>
+        @keyframes slide {
+          from { width: 100px; }
+          to { width: 500px; }
+        }
+        #box {
+          width: 100px;
+          height: 50px;
+          animation: slide 1s linear forwards;
+        }
+      </style>
+    </head>
+    <body>
+      <div id="box"></div>
+      <script>
+        window.timestamps = [];
+        function onFrame(ts) {
+          window.timestamps.push(ts);
+          if (window.timestamps.length < 3) {
+            requestAnimationFrame(onFrame);
+          }
+        }
+        requestAnimationFrame(onFrame);
+      </script>
+    </body>
+    </html>"#;
+
+    browser.load_html(
+        html.to_string(),
+        "https://example.com/anim.html".to_string(),
+    );
+
+    // 1. Verify requestAnimationFrame is queued and acknowledged by frame scheduler
+    assert!(browser.has_pending_animation_frames(), "rAF must be queued");
+    assert!(
+        browser.has_pending_timers(),
+        "rAF must be reported by has_pending_timers"
+    );
+    assert!(
+        browser.is_animating(),
+        "Browser must report active animation state"
+    );
+
+    // 2. Tick frame: runs first rAF callback
+    browser.tick_js();
+
+    let count: i64 = browser
+        .eval_js("window.timestamps.length")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        count, 1,
+        "First rAF callback must have executed on frame tick"
+    );
+
+    let ts1: f64 = browser
+        .eval_js("window.timestamps[0]")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(
+        ts1 > 0.0,
+        "rAF timestamp must be a positive high-res timestamp: {ts1}"
+    );
+
+    // Second frame tick should run second callback with monotonically increasing timestamp
+    assert!(
+        browser.has_pending_animation_frames(),
+        "Chained rAF must be queued"
+    );
+    browser.tick_js();
+    let count2: i64 = browser
+        .eval_js("window.timestamps.length")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        count2, 2,
+        "Second rAF callback must have executed on next frame tick"
+    );
+    let ts2: f64 = browser
+        .eval_js("window.timestamps[1]")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(
+        ts2 >= ts1,
+        "rAF timestamp must be monotonic: ts2 ({ts2}) >= ts1 ({ts1})"
+    );
+
+    // 3. Step animations across multiple frame ticks
+    let stepped = browser.tick_animations(500.0);
+    assert!(
+        stepped || browser.is_animating(),
+        "CSS animations must be active and advancing"
+    );
+    assert!(
+        stepped || browser.is_animating(),
+        "Animation state must be progressing"
+    );
 }

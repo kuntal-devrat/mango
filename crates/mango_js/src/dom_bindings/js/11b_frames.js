@@ -20,6 +20,17 @@
                 var cdText = token.substring(9, token.length - 3);
                 var cdata = doc.createTextNode ? doc.createTextNode(cdText) : null;
                 if (cdata && stack.length > 0) stack[stack.length - 1].appendChild(cdata);
+            } else if (token.indexOf('<?') === 0) {
+                var piContent = token.substring(2, token.length - 2).trim();
+                var spaceIdx = piContent.indexOf(' ');
+                var piTarget = spaceIdx !== -1 ? piContent.substring(0, spaceIdx) : piContent;
+                var piData = spaceIdx !== -1 ? piContent.substring(spaceIdx + 1) : '';
+                if (piTarget.toLowerCase() !== 'xml') {
+                    var pi = (doc && doc.createProcessingInstruction)
+                        ? doc.createProcessingInstruction(piTarget, piData)
+                        : null;
+                    if (pi && stack.length > 0) stack[stack.length - 1].appendChild(pi);
+                }
             } else if (match[2]) {
                 var isClose = !!match[1];
                 var tagName = match[2];
@@ -172,7 +183,7 @@
         if (!owner || !owner.defaultView) return null;
 
         if (!iframe._contentDocument) {
-            var src = iframe.getAttribute ? (iframe.getAttribute('src') || iframe.getAttribute('data')) : null;
+            var src = (iframe.getAttributeNS ? (iframe.getAttributeNS(null, 'src') || iframe.getAttributeNS(null, 'data')) : null) || (iframe.getAttribute ? (iframe.getAttribute('src') || iframe.getAttribute('data')) : null);
             if (!src && (iframe.src || iframe.data)) {
                 src = iframe.src || iframe.data;
             }
@@ -201,9 +212,23 @@
             }
 
             var text = null;
-            if (src && globalThis.__subresourceMap && globalThis.__subresourceMap[src]) {
-                text = globalThis.__subresourceMap[src];
-            } else if (src && typeof _mangoFetch === 'function') {
+            var cleanSrc = src ? String(src).split('#')[0] : '';
+            if (src && globalThis.__subresourceMap) {
+                if (globalThis.__subresourceMap[src] !== undefined) {
+                    text = globalThis.__subresourceMap[src];
+                } else if (cleanSrc && globalThis.__subresourceMap[cleanSrc] !== undefined) {
+                    text = globalThis.__subresourceMap[cleanSrc];
+                } else if (cleanSrc) {
+                    var slashIdx = cleanSrc.lastIndexOf('/');
+                    if (slashIdx !== -1) {
+                        var baseName = cleanSrc.substring(slashIdx + 1);
+                        if (globalThis.__subresourceMap[baseName] !== undefined) {
+                            text = globalThis.__subresourceMap[baseName];
+                        }
+                    }
+                }
+            }
+            if (text === null && src && typeof _mangoFetch === 'function') {
                 try {
                     var fullUrl = (typeof URL === 'function' && typeof location !== 'undefined' && location.href)
                         ? new URL(src, location.href).href
@@ -211,7 +236,7 @@
                     var origin = (typeof location !== 'undefined' && location.origin) ? location.origin : '';
                     var respStr = _mangoFetch(fullUrl, 'GET', '{}', null, origin, 'cors', false);
                     var resp = JSON.parse(respStr);
-                    if (resp && resp.ok && resp.body) {
+                    if (resp && resp.ok && resp.body !== undefined) {
                         text = resp.body;
                         if (globalThis.__subresourceMap) {
                             globalThis.__subresourceMap[src] = text;
@@ -238,21 +263,59 @@
                     if (src) img.src = src;
                     doc.body.appendChild(img);
                 }
-            } else if (text && typeof DOMParser !== 'undefined') {
+            } else if (text !== null && typeof DOMParser !== 'undefined') {
                 doc = new DOMParser().parseFromString(text, mime);
             }
 
             if (!doc) {
-                doc = (typeof document !== 'undefined' && document.implementation && typeof document.implementation.createHTMLDocument === 'function')
-                    ? document.implementation.createHTMLDocument('')
-                    : null;
+                var isHtmlMime = (mime === 'text/html');
+                if (isHtmlMime) {
+                    doc = (typeof document !== 'undefined' && document.implementation && typeof document.implementation.createHTMLDocument === 'function')
+                        ? document.implementation.createHTMLDocument('')
+                        : null;
+                } else {
+                    doc = (typeof document !== 'undefined' && document.implementation && typeof document.implementation.createDocument === 'function')
+                        ? document.implementation.createDocument(null, "")
+                        : null;
+                    if (doc) {
+                        doc._isXml = true;
+                        doc.contentType = mime;
+                        doc._contentType = mime;
+                    }
+                }
             }
             if (doc) {
+                if (!src || String(src).toLowerCase() === 'about:blank') {
+                    doc._url = 'about:blank';
+                    if (typeof document !== 'undefined' && document.baseURI) {
+                        doc._baseURL = document.baseURI;
+                    }
+                } else if (iframe.hasAttribute && iframe.hasAttribute('srcdoc')) {
+                    doc._url = (typeof document !== 'undefined' && document.URL) ? document.URL : 'about:blank';
+                    if (typeof document !== 'undefined' && document.baseURI) {
+                        doc._baseURL = document.baseURI;
+                    }
+                }
                 if (typeof jsRes === 'string') {
                     if (doc.body) doc.body.textContent = jsRes;
                     else if (doc.documentElement) doc.documentElement.textContent = jsRes;
                 }
                 doc.readyState = 'complete';
+                if (src) {
+                    doc.URL = String(src);
+                    doc.documentURI = String(src);
+                    var hashIdx = String(src).indexOf('#');
+                    if (hashIdx !== -1) {
+                        var hash = String(src).substring(hashIdx + 1);
+                        if (hash) {
+                            doc._targetId = hash;
+                            var targetEl = doc.getElementById ? doc.getElementById(hash) : null;
+                            if (targetEl && targetEl.setAttribute) {
+                                targetEl.setAttribute('data-mango-target', 'true');
+                            }
+                        }
+                    }
+                }
                 var win = _getIframeContentWindow(iframe);
                 doc.defaultView = win;
                 doc._creationRealm = win;
@@ -261,6 +324,24 @@
                 doc._contentType = mime;
                 if (typeof globalThis.Document !== 'undefined') {
                     try { Object.setPrototypeOf(doc, globalThis.Document.prototype); } catch(e) {}
+                }
+                if (typeof _canonicalCharset === 'function') {
+                    var m = null;
+                    if (text) {
+                        m = /<meta\s+[^>]*?charset\s*=\s*["']?([^"'\s>/]+)/i.exec(text);
+                        if (!m) m = /<meta\s+[^>]*?content\s*=\s*["'][^"']*?charset\s*=\s*([^"'\s;>]+)/i.exec(text);
+                    }
+                    if (!m && src) {
+                        var qLabel = /[?&]label=([^&]+)/i.exec(src);
+                        if (qLabel) m = [null, decodeURIComponent(qLabel[1])];
+                    }
+                    if (m && m[1]) {
+                        var canon = _canonicalCharset(m[1]);
+                        if (canon) {
+                            doc._characterSet = canon;
+                            doc.characterSet = canon;
+                        }
+                    }
                 }
                 iframe._contentDocument = doc;
 
@@ -296,14 +377,18 @@
         }
         var docScope = self.ownerDocument || (typeof document !== 'undefined' ? document : null);
         var winScope = (docScope && docScope.defaultView) || (typeof window !== 'undefined' ? window : globalThis);
+        var evt = (typeof Event === 'function') ? new Event('load') : { type: 'load', target: self, currentTarget: self };
+        try {
+            Object.defineProperty(evt, 'target', { value: self, writable: true, configurable: true });
+            Object.defineProperty(evt, 'currentTarget', { value: self, writable: true, configurable: true });
+        } catch(e) {}
         var onloadAttr = self.getAttribute ? self.getAttribute('onload') : null;
         if (onloadAttr && typeof onloadAttr === 'string') {
             try {
                 var fn = new Function('event', 'document', 'window', onloadAttr);
-                fn.call(self, { type: 'load', target: self }, docScope, winScope);
+                fn.call(self, evt, docScope, winScope);
             } catch(e) {}
         }
-        var evt = (typeof Event === 'function') ? new Event('load') : { type: 'load', target: self };
         if (typeof self.onload === 'function') {
             try { self.onload.call(self, evt); } catch(e) {}
         }
@@ -346,6 +431,18 @@
             }
         }
 
+        function _setAttrsFromTag(el, attrString) {
+            if (!el || !attrString) return;
+            var re = /([a-zA-Z0-9_\-:]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+            var m;
+            while ((m = re.exec(attrString)) !== null) {
+                var name = m[1];
+                if (!name || name === '/' || name === '!') continue;
+                var val = m[2] !== undefined ? m[2] : (m[3] !== undefined ? m[3] : (m[4] !== undefined ? m[4] : ""));
+                try { el.setAttribute(name, val); } catch(e) {}
+            }
+        }
+
         var htmlEl = doc.createElement('html');
         doc.appendChild(htmlEl);
         doc.documentElement = htmlEl;
@@ -358,6 +455,18 @@
         doc.body = bodyEl;
 
         var cleaned = markup.replace(/<!DOCTYPE[^>]*>/i, '').trim();
+        var htmlTagMatch = /<html([^>]*)>/i.exec(cleaned);
+        if (htmlTagMatch && htmlTagMatch[1]) {
+            _setAttrsFromTag(htmlEl, htmlTagMatch[1]);
+        }
+        var headTagMatch = /<head([^>]*)>/i.exec(cleaned);
+        if (headTagMatch && headTagMatch[1]) {
+            _setAttrsFromTag(headEl, headTagMatch[1]);
+        }
+        var bodyTagMatch = /<body([^>]*)>/i.exec(cleaned);
+        if (bodyTagMatch && bodyTagMatch[1]) {
+            _setAttrsFromTag(bodyEl, bodyTagMatch[1]);
+        }
         var headMatch = /<head[^>]*>([\s\S]*?)<\/head>/i.exec(cleaned);
         var bodyMatch = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(cleaned);
 

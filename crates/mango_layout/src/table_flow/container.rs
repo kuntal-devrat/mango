@@ -27,6 +27,7 @@ pub fn layout_table(
     containing_block: &Dimensions,
     float_ctx: &mut FloatContext,
 ) {
+    let t_table_start = std::time::Instant::now();
     if is_table_cell(table_box) {
         calculate_table_width(table_box, containing_block);
         let is_floated = table_box
@@ -105,6 +106,10 @@ pub fn layout_table(
 
     // 3. Lay out table captions, rows and cells
     layout_table_contents(table_box, containing_block, float_ctx);
+    let el = t_table_start.elapsed();
+    if el > std::time::Duration::from_millis(100) {
+        log::debug!("[SLOW_TABLE] {:?} took {:?}", table_box.tag_name, el);
+    }
 }
 
 /// Main layout function orchestrating captions, rows, cells, and border collapse.
@@ -114,8 +119,8 @@ pub(crate) fn layout_table_contents(
     _float_ctx: &mut FloatContext,
 ) {
     let style = table_box.style.clone().unwrap_or_default();
-    let is_collapse = style.border_collapse == BorderCollapse::Collapse;
-    let is_fixed = style.table_layout == TableLayout::Fixed;
+    let is_collapse = style.border_collapse() == BorderCollapse::Collapse;
+    let is_fixed = style.table_layout() == TableLayout::Fixed;
 
     let border_spacing = if is_collapse {
         0.0
@@ -125,7 +130,7 @@ pub(crate) fn layout_table_contents(
     {
         cs
     } else {
-        style.border_spacing
+        style.border_spacing()
     };
 
     let mut table_w = table_box.dimensions.content.width();
@@ -140,8 +145,8 @@ pub(crate) fn layout_table_contents(
             let side = child
                 .style
                 .as_ref()
-                .map(|s| s.caption_side)
-                .unwrap_or(style.caption_side);
+                .map(|s| s.caption_side())
+                .unwrap_or(style.caption_side());
             let is_bottom = side == CaptionSide::Bottom
                 || child
                     .get_attribute("align")
@@ -217,37 +222,54 @@ pub(crate) fn layout_table_contents(
 
     if row_refs.is_empty() {
         let mut max_child_w: f32 = 0.0;
-        for (idx, child) in table_box.children.iter_mut().enumerate() {
-            if top_caption_indices.contains(&idx) {
-                continue;
-            }
-            if bottom_caption_indices.contains(&idx) {
-                let mut caption_cb =
-                    Dimensions::new(Rect::new(table_x, current_y, table_w, 10000.0));
-                caption_cb.content.size.width = table_w;
-                let mut cap_float_ctx = FloatContext::new();
-                crate::block_flow::layout_block(child, &caption_cb, &mut cap_float_ctx);
-                current_y += child.dimensions.margin_box().height();
-                max_child_w = max_child_w.max(child.dimensions.margin_box().width());
-            } else {
-                let mut child_cb = Dimensions::new(Rect::new(table_x, current_y, table_w, 10000.0));
-                child_cb.content.size.width = table_w;
-                let mut child_float_ctx = FloatContext::new();
-                crate::block_flow::layout_block(child, &child_cb, &mut child_float_ctx);
-                current_y += child.dimensions.margin_box().height();
-                let cw = child.dimensions.border_box().width();
-                max_child_w = max_child_w.max(cw);
+        let mut bottom_captions_h = 0.0f32;
+        let has_inlines = table_box.children.iter().any(|c| c.is_inline());
+        if has_inlines {
+            let mut inline_float_ctx = FloatContext::new();
+            let inline_h = crate::inline_flow::layout_inline_children(table_box, &mut inline_float_ctx);
+            current_y += inline_h;
+            max_child_w = table_box.dimensions.content.width();
+        } else {
+            for (idx, child) in table_box.children.iter_mut().enumerate() {
+                if top_caption_indices.contains(&idx) {
+                    continue;
+                }
+                if bottom_caption_indices.contains(&idx) {
+                    let mut caption_cb =
+                        Dimensions::new(Rect::new(table_x, current_y, table_w, 10000.0));
+                    caption_cb.content.size.width = table_w;
+                    let mut cap_float_ctx = FloatContext::new();
+                    crate::block_flow::layout_block(child, &caption_cb, &mut cap_float_ctx);
+                    let ch = child.dimensions.margin_box().height();
+                    current_y += ch;
+                    bottom_captions_h += ch;
+                    max_child_w = max_child_w.max(child.dimensions.margin_box().width());
+                } else {
+                    let mut child_cb = Dimensions::new(Rect::new(table_x, current_y, table_w, 10000.0));
+                    child_cb.content.size.width = table_w;
+                    let mut child_float_ctx = FloatContext::new();
+                    crate::block_flow::layout_block(child, &child_cb, &mut child_float_ctx);
+                    current_y += child.dimensions.margin_box().height();
+                    let cw = child.dimensions.border_box().width();
+                    max_child_w = max_child_w.max(cw);
+                }
             }
         }
-        let is_auto_table_width =
-            style.width == Length::Auto && table_box.get_attribute("width").is_none();
+        let is_auto_table_width = style.width == Length::Auto
+            && table_box.get_attribute("width").is_none()
+            && !(table_box.is_independent_formatting_context
+                && table_box.dimensions.content.width() > 0.0);
         if is_auto_table_width && max_child_w > 0.0 {
             table_box.dimensions.content.size.width = max_child_w;
         }
         let font_size = style.font_size;
         let root_font_size = style.root_font_size;
         let (_, vp_h) = mango_css::get_current_viewport();
-        let explicit_h = if style.height != Length::Auto {
+        let explicit_h = if table_box.is_independent_formatting_context
+            && table_box.dimensions.content.height() > 0.0
+        {
+            table_box.dimensions.content.height()
+        } else if style.height != Length::Auto {
             let h_px = style
                 .height
                 .to_px_with_viewport(font_size, root_font_size, table_w, vp_h);
@@ -270,17 +292,24 @@ pub(crate) fn layout_table_contents(
         } else {
             0.0
         };
-        let raw_h = (current_y - table_box.dimensions.content.y()).max(
-            if max_child_w > 0.0 || explicit_h > 0.0 {
-                explicit_h
-            } else {
-                10.0
-            },
-        );
+        let top_captions_h = grid_start_y - table_box.dimensions.content.y();
+        let total_captions_h = top_captions_h + bottom_captions_h;
+        let content_span_h = current_y - table_box.dimensions.content.y();
+        let raw_h = if table_box.is_independent_formatting_context
+            && table_box.dimensions.content.height() > 0.0
+        {
+            content_span_h.max(table_box.dimensions.content.height())
+        } else if explicit_h > 0.0 {
+            content_span_h.max(explicit_h + total_captions_h)
+        } else if max_child_w > 0.0 {
+            content_span_h
+        } else {
+            content_span_h.max(0.0)
+        };
         let min_h = style
             .min_height
             .to_px_with_viewport(font_size, root_font_size, table_w, vp_h);
-        let mut final_h = raw_h.max(explicit_h).max(min_h);
+        let mut final_h = raw_h.max(min_h);
         let max_h = style
             .max_height
             .to_px_with_viewport(font_size, root_font_size, table_w, vp_h);
@@ -422,8 +451,10 @@ pub(crate) fn layout_table_contents(
     };
 
     let actual_table_w = col_widths.iter().sum::<f32>() + total_spacing;
-    let is_auto_table_width =
-        style.width == Length::Auto && table_box.get_attribute("width").is_none();
+    let is_auto_table_width = (style.width == Length::Auto
+        && table_box.get_attribute("width").is_none())
+        && !(table_box.is_independent_formatting_context
+            && table_box.dimensions.content.width() > 0.0);
     let new_table_w = if is_auto_table_width {
         // Shrink-to-fit, but never below the table's own min-width or above
         // its max-width (CSS 2.1 §17.5.2).
@@ -439,7 +470,12 @@ pub(crate) fn layout_table_contents(
         } else {
             f32::INFINITY
         };
-        actual_table_w.max(min_w).min(max_w)
+        let clamped_w = actual_table_w.max(min_w);
+        if max_w >= actual_table_w {
+            clamped_w.min(max_w)
+        } else {
+            clamped_w
+        }
     } else {
         // A specified width may still be widened by columns whose min-content
         // widths cannot be satisfied (CSS 2.1 §17.5.2).
@@ -484,12 +520,29 @@ pub(crate) fn layout_table_contents(
 
     // 7. Table row/cell percentage heights and vertical surplus distribution
     let top_captions_h = grid_start_y - table_box.dimensions.content.y();
+    let mut bottom_captions_h = 0.0f32;
+    for &cap_idx in &bottom_caption_indices {
+        let caption = &table_box.children[cap_idx];
+        let h = caption.dimensions.margin_box().height();
+        let h = if h > 0.0 {
+            h
+        } else if let Some(s) = &caption.style {
+            match s.height {
+                Length::Px(px) => px,
+                _ => 20.0,
+            }
+        } else {
+            20.0
+        };
+        bottom_captions_h += h;
+    }
+    let total_captions_h = top_captions_h + bottom_captions_h;
     distribute_row_percentage_and_surplus(
         table_box,
         containing_block,
         &row_refs,
         &mut row_natural_heights,
-        top_captions_h,
+        total_captions_h,
         border_spacing,
         num_rows,
     );
@@ -525,7 +578,11 @@ pub(crate) fn layout_table_contents(
     let font_size = style.font_size;
     let root_font_size = style.root_font_size;
     let (_, vp_h) = mango_css::get_current_viewport();
-    let explicit_h = if style.height != Length::Auto {
+    let explicit_h = if table_box.is_independent_formatting_context
+        && table_box.dimensions.content.height() > 0.0
+    {
+        table_box.dimensions.content.height()
+    } else if style.height != Length::Auto {
         let h_px = style
             .height
             .to_px_with_viewport(font_size, root_font_size, table_w, vp_h);
@@ -548,11 +605,16 @@ pub(crate) fn layout_table_contents(
     } else {
         0.0
     };
-    let raw_h = (current_y - table_box.dimensions.content.y()).max(if explicit_h > 0.0 {
-        explicit_h
+    let content_span_h = current_y - table_box.dimensions.content.y();
+    let raw_h = if table_box.is_independent_formatting_context
+        && table_box.dimensions.content.height() > 0.0
+    {
+        content_span_h.max(table_box.dimensions.content.height())
+    } else if explicit_h > 0.0 {
+        content_span_h.max(explicit_h + total_captions_h)
     } else {
-        10.0
-    });
+        content_span_h.max(0.0)
+    };
     let min_h = style
         .min_height
         .to_px_with_viewport(font_size, root_font_size, table_w, vp_h);

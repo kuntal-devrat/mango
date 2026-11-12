@@ -14,6 +14,7 @@ use mango_core::Atom;
 use mango_css::cascade::RuleIndex;
 use mango_css::computed::ComputedStyle;
 use mango_html::dom::{Document, ElementData, NodeId};
+use smallvec::SmallVec;
 
 /// Key uniquely identifying an element's cascaded style equivalence class.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -23,13 +24,13 @@ pub struct ElementStyleKey {
     /// Element tag name (canonical lowercase).
     pub tag_name: Atom,
     /// Element id attribute, if any.
-    pub id: Option<String>,
+    pub id: Option<Atom>,
     /// Element class attribute, if any.
-    pub class: Option<String>,
+    pub class: Option<Atom>,
     /// Element inline style attribute, if any.
-    pub inline_style: Option<String>,
+    pub inline_style: Option<Atom>,
     /// Remaining attributes that might affect attribute selectors.
-    pub other_attributes: Vec<(Atom, String)>,
+    pub other_attributes: SmallVec<[(Atom, Atom); 2]>,
     /// Positional classification (first-child, last-child, nth-child, etc.).
     pub positional_key: u32,
     /// Hover state.
@@ -44,10 +45,18 @@ pub struct StyleSharingCache<'a> {
     element_cache: HashMap<ElementStyleKey, Arc<ComputedStyle>>,
     /// Text node style cache keyed by parent style pointer address.
     text_cache: HashMap<usize, Arc<ComputedStyle>>,
+    /// Positional key cache for DOM elements.
+    positional_cache: HashMap<NodeId, u32>,
+    /// Node-specific style cache to avoid redundant cascade computation during sibling traversal.
+    node_style_cache: HashMap<NodeId, Arc<ComputedStyle>>,
     /// Reference to author rule index for checking targeted IDs and attributes.
     rule_index: &'a RuleIndex<'a>,
     /// Whether the stylesheet index contains any positional pseudo-class rules.
     has_positional_rules: bool,
+    has_first_rules: bool,
+    has_first_type_rules: bool,
+    has_last_rules: bool,
+    has_last_type_rules: bool,
     /// Whether the stylesheet index contains any nth-child / nth-of-type rules.
     has_nth_rules: bool,
     /// Whether the stylesheet index contains any :empty pseudo-class rules.
@@ -59,29 +68,26 @@ pub struct StyleSharingCache<'a> {
 impl<'a> StyleSharingCache<'a> {
     /// Creates a new style sharing cache configured for the given author stylesheet index.
     pub fn new(rule_index: &'a RuleIndex<'a>) -> Self {
-        let has_nth_rules = rule_index.has_pseudo_rules("nth-child")
-            || rule_index.has_pseudo_rules("nth-last-child")
-            || rule_index.has_pseudo_rules("nth-of-type")
-            || rule_index.has_pseudo_rules("nth-last-of-type");
-
-        let has_empty_rules = rule_index.has_pseudo_rules("empty");
-
-        let has_positional_rules = has_nth_rules
-            || has_empty_rules
-            || rule_index.has_pseudo_rules("first-child")
-            || rule_index.has_pseudo_rules("last-child")
-            || rule_index.has_pseudo_rules("only-child")
-            || rule_index.has_pseudo_rules("first-of-type")
-            || rule_index.has_pseudo_rules("last-of-type")
-            || rule_index.has_pseudo_rules("only-of-type")
-            || rule_index.has_pseudo_rules("root")
-            || rule_index.has_pseudo_rules("target");
+        let has_first_rules = rule_index.has_first_rules;
+        let has_first_type_rules = rule_index.has_first_rules;
+        let has_last_rules = rule_index.has_last_rules;
+        let has_last_type_rules = rule_index.has_last_rules;
+        let has_nth_rules = rule_index.has_nth_rules;
+        let has_empty_rules = rule_index.has_empty_rules;
+        let has_positional_rules =
+            has_first_rules || has_last_rules || has_nth_rules || has_empty_rules;
 
         Self {
             element_cache: HashMap::new(),
             text_cache: HashMap::new(),
+            positional_cache: HashMap::new(),
+            node_style_cache: HashMap::new(),
             rule_index,
             has_positional_rules,
+            has_first_rules,
+            has_first_type_rules,
+            has_last_rules,
+            has_last_type_rules,
             has_nth_rules,
             has_empty_rules,
             hits: 0,
@@ -132,9 +138,19 @@ impl<'a> StyleSharingCache<'a> {
         self.element_cache.insert(key, style);
     }
 
+    /// Retrieves the cached computed style for a specific DOM node, if previously computed.
+    pub fn get_node_style(&self, node_id: NodeId) -> Option<Arc<ComputedStyle>> {
+        self.node_style_cache.get(&node_id).cloned()
+    }
+
+    /// Stores the computed style for a specific DOM node.
+    pub fn insert_node_style(&mut self, node_id: NodeId, style: Arc<ComputedStyle>) {
+        self.node_style_cache.insert(node_id, style);
+    }
+
     /// Builds a cache key for an element node, if eligible for style sharing.
     pub fn make_element_key(
-        &self,
+        &mut self,
         doc: &Document,
         node_id: NodeId,
         el: &ElementData,
@@ -150,19 +166,19 @@ impl<'a> StyleSharingCache<'a> {
         let mut id = None;
         let mut class = None;
         let mut inline_style = None;
-        let mut other_attrs = Vec::new();
+        let mut other_attrs = SmallVec::<[(Atom, Atom); 2]>::new();
 
         for (name, val) in &el.attributes {
             if name.eq_ignore_ascii_case("id") {
                 if self.rule_index.has_id_rule(val) {
-                    id = Some(val.clone());
+                    id = Some(Atom::from(val.as_str()));
                 }
             } else if name.eq_ignore_ascii_case("class") {
-                class = Some(val.clone());
+                class = Some(Atom::from(val.as_str()));
             } else if name.eq_ignore_ascii_case("style") {
-                inline_style = Some(val.clone());
+                inline_style = Some(Atom::from(val.as_str()));
             } else if is_style_affecting_attribute(name, self.rule_index) {
-                other_attrs.push((name.clone(), val.clone()));
+                other_attrs.push((name.clone(), Atom::from(val.as_str())));
             }
         }
 
@@ -174,7 +190,7 @@ impl<'a> StyleSharingCache<'a> {
 
         Some(ElementStyleKey {
             parent_style_ptr: parent_ptr,
-            tag_name: Atom::from(el.tag_name.to_ascii_lowercase()),
+            tag_name: el.tag_name.clone(),
             id,
             class,
             inline_style,
@@ -185,82 +201,80 @@ impl<'a> StyleSharingCache<'a> {
         })
     }
 
-    fn compute_positional_key(&self, doc: &Document, node_id: NodeId, tag: &str) -> u32 {
+    fn compute_positional_key(&mut self, doc: &Document, node_id: NodeId, _tag: &str) -> u32 {
         let Some(parent_id) = doc.get(node_id).and_then(|n| n.parent) else {
             return 1; // Root element flag
         };
-        let _ = parent_id;
 
-        let mut key: u32 = 0;
-        let mut is_first = true;
-        let mut is_first_of_type = true;
-        let mut child_idx = 1;
-        let mut prev = doc.get(node_id).and_then(|n| n.prev_sibling);
+        if let Some(&k) = self.positional_cache.get(&node_id) {
+            return k;
+        }
 
-        while let Some(pid) = prev {
-            if let Some(pnode) = doc.get(pid) {
-                if let mango_html::dom::NodeData::Element(pe) = &pnode.data {
-                    is_first = false;
-                    if pe.tag_name.eq_ignore_ascii_case(tag) {
-                        is_first_of_type = false;
-                    }
-                    child_idx += 1;
-                    if !self.has_nth_rules && !is_first_of_type {
-                        break;
-                    }
+        // Collect all element children of parent in order
+        let mut elem_children: SmallVec<[(NodeId, &str); 16]> = SmallVec::new();
+        for child in doc.children(parent_id) {
+            if let mango_html::dom::NodeData::Element(ref ce) = child.data {
+                elem_children.push((child.id, ce.tag_name.as_str()));
+            }
+        }
+
+        let total = elem_children.len();
+        let mut first_of_type = SmallVec::<[bool; 16]>::new();
+        let mut last_of_type = SmallVec::<[bool; 16]>::new();
+        first_of_type.resize(total, false);
+        last_of_type.resize(total, false);
+
+        if self.has_first_type_rules {
+            let mut seen_tags: SmallVec<[&str; 16]> = SmallVec::new();
+            for (i, &(_, child_tag)) in elem_children.iter().enumerate() {
+                if !seen_tags.iter().any(|&t| t.eq_ignore_ascii_case(child_tag)) {
+                    seen_tags.push(child_tag);
+                    first_of_type[i] = true;
                 }
-                prev = pnode.prev_sibling;
-            } else {
-                break;
             }
         }
 
-        let mut next = doc.get(node_id).and_then(|n| n.next_sibling);
-        let mut is_last = true;
-        let mut is_last_of_type = true;
-        while let Some(nid) = next {
-            if let Some(nnode) = doc.get(nid) {
-                if let mango_html::dom::NodeData::Element(ne) = &nnode.data {
-                    is_last = false;
-                    if ne.tag_name.eq_ignore_ascii_case(tag) {
-                        is_last_of_type = false;
-                    }
-                    if !is_last_of_type {
-                        break;
-                    }
+        if self.has_last_type_rules {
+            let mut seen_tags: SmallVec<[&str; 16]> = SmallVec::new();
+            for (i, &(_, child_tag)) in elem_children.iter().enumerate().rev() {
+                if !seen_tags.iter().any(|&t| t.eq_ignore_ascii_case(child_tag)) {
+                    seen_tags.push(child_tag);
+                    last_of_type[i] = true;
                 }
-                next = nnode.next_sibling;
-            } else {
-                break;
             }
         }
 
-        if is_first {
-            key |= 1 << 0;
-        }
-        if is_last {
-            key |= 1 << 1;
-        }
-        if is_first_of_type {
-            key |= 1 << 2;
-        }
-        if is_last_of_type {
-            key |= 1 << 3;
-        }
-
-        if self.has_empty_rules {
-            let is_empty = doc.get(node_id).and_then(|n| n.first_child).is_none();
-            if is_empty {
-                key |= 1 << 4;
+        for (i, &(cid, _)) in elem_children.iter().enumerate() {
+            let mut k: u32 = 0;
+            let is_first = i == 0;
+            let is_last = i + 1 == total;
+            if self.has_first_rules && is_first {
+                k |= 1 << 0;
             }
+            if self.has_last_rules && is_last {
+                k |= 1 << 1;
+            }
+            if self.has_first_type_rules && first_of_type[i] {
+                k |= 1 << 2;
+            }
+            if self.has_last_type_rules && last_of_type[i] {
+                k |= 1 << 3;
+            }
+            if self.has_empty_rules {
+                let is_empty = doc.get(cid).and_then(|n| n.first_child).is_none();
+                if is_empty {
+                    k |= 1 << 4;
+                }
+            }
+            if self.has_nth_rules {
+                let parity = ((i + 1) % 2) as u32;
+                let small_idx = if i < 4 { (i + 1) as u32 } else { 4 };
+                k |= (parity | (small_idx << 1)) << 16;
+            }
+            self.positional_cache.insert(cid, k);
         }
 
-        if self.has_nth_rules {
-            // Encode 1-based child index into higher 16 bits
-            key |= (child_idx.min(65535) as u32) << 16;
-        }
-
-        key
+        self.positional_cache.get(&node_id).copied().unwrap_or(0)
     }
 }
 
@@ -327,7 +341,7 @@ pub fn derive_text_computed_style(parent_style: Option<&ComputedStyle>) -> Compu
 
     style.background_image = None;
     style.background_color = mango_core::Color::TRANSPARENT;
-    style.box_shadow = None;
+    style.rare_box = None;
     style.border_top_width = 0.0;
     style.border_right_width = 0.0;
     style.border_bottom_width = 0.0;

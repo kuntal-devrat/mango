@@ -31,6 +31,8 @@ impl WindowState {
         let size = window.inner_size();
         let mut browser = BrowserChrome::new(size.width, size.height);
         browser.async_navigation = true;
+        browser.sidebar_expanded = true;
+        browser.relayout();
         Self {
             surface,
             browser,
@@ -47,27 +49,17 @@ impl WindowState {
     /// Falls back to direct display list presentation in software mode.
     pub fn redraw(&mut self) {
         let size = self.surface.size();
-        if self.surface.is_gpu() {
-            let raster_pending = self.browser.update_layers(size);
-            if let Err(err) = self
-                .surface
-                .composite_and_present(&self.browser.layer_tree, self.browser.canvas_bg())
-            {
-                log::warn!("GPU composite error: {err}");
-            }
-            if raster_pending {
-                // Continue bounded tile raster work across separate event-loop
-                // turns so input and window events can run between batches.
-                self.window.request_redraw();
-            }
-        } else {
-            let dl = self.browser.build_display_list(size);
-            if let Err(err) = self
-                .surface
-                .present_display_list(&dl, self.browser.canvas_bg())
-            {
-                log::warn!("Presentation error: {err}");
-            }
+        let raster_pending = self.browser.update_layers(size);
+        if let Err(err) = self
+            .surface
+            .composite_and_present(&self.browser.layer_tree, self.browser.canvas_bg())
+        {
+            log::warn!("Composite error: {err}");
+        }
+        if raster_pending {
+            // Continue bounded tile raster work across separate event-loop
+            // turns so input and window events can run between batches.
+            self.window.request_redraw();
         }
     }
 }
@@ -300,27 +292,13 @@ impl ApplicationHandler for MangoApp {
             self.create_new_window(event_loop, Some(&url));
         }
 
-        // Frame-budgeted idle GC: use leftover frame time (<16ms) to incrementally
-        // collect unreferenced DOM wrappers and microtasks without frame drops.
-        let frame_duration = now.elapsed();
-        if frame_duration < Duration::from_millis(16) {
-            let leftover = Duration::from_millis(16) - frame_duration;
-            if leftover >= Duration::from_millis(2) {
-                for state in self.windows.values_mut() {
-                    if let Some(rt) = &mut state.browser.js_runtime {
-                        rt.perform_idle_gc_step();
-                    }
-                }
-            }
-        }
-
-        // Aggressive idle compaction: when no user input, animation, or background
-        // tasks have occurred for >= 2 seconds, trigger low-memory compaction
-        // and return cached allocator pages back to the OS.
+        // V8 runs its own incremental GC. Avoid requesting memory pressure on
+        // every spare frame; reserve explicit heap compaction for sustained idle.
+        // This keeps memory reclamation from repeatedly competing with rendering.
         if any_animating || any_smooth_scroll || any_background_work || any_pending_scripts {
             self.last_activity = now;
         } else if now.duration_since(self.last_activity) >= Duration::from_secs(2)
-            && now.duration_since(self.last_purge) >= Duration::from_secs(3)
+            && now.duration_since(self.last_purge) >= Duration::from_secs(30)
         {
             self.last_purge = now;
             for state in self.windows.values_mut() {
@@ -427,10 +405,7 @@ impl ApplicationHandler for MangoApp {
                             state.browser.handle_wheel_scroll_smooth(x, y);
                         }
                         MouseScrollDelta::PixelDelta(pos) => {
-                            state.browser.handle_wheel_scroll_smooth(
-                                (pos.x / 40.0) as f32,
-                                (pos.y / 40.0) as f32,
-                            );
+                            state.browser.handle_wheel_scroll_pixels(pos.x as f32, pos.y as f32);
                         }
                     }
                     state.window.request_redraw();
@@ -468,6 +443,15 @@ impl ApplicationHandler for MangoApp {
 
                     // Window-specific shortcuts
                     if let Some(win_state) = self.windows.get_mut(&window_id) {
+                        // Zen Sidebar Toggle (Ctrl+B)
+                        if key_event.modifiers.ctrl
+                            && matches!(&key_event.key, MangoKey::Char('b') | MangoKey::Char('B'))
+                        {
+                            win_state.browser.toggle_sidebar();
+                            win_state.window.request_redraw();
+                            return;
+                        }
+
                         // 3. Ctrl+T: New Tab
                         if key_event.modifiers.ctrl
                             && matches!(&key_event.key, MangoKey::Char('t') | MangoKey::Char('T'))

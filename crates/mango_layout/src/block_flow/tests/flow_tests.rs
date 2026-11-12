@@ -294,8 +294,8 @@ fn test_multicolumn_layout_balances_columns() {
     containing_block.content = Rect::new(0.0, 0.0, 500.0, 600.0);
 
     let mut multi_style = ComputedStyle::default();
-    multi_style.column_count = Some(2);
-    multi_style.column_gap = Length::Px(20.0);
+    multi_style.rare_layout_mut().column_count = Some(2);
+    multi_style.rare_flex_mut().column_gap = Length::Px(20.0);
     root.style = Some(multi_style.into());
 
     // 4 child items of height 40px each
@@ -335,7 +335,7 @@ fn test_replaced_element_aspect_ratio_auto_height_and_width() {
         crate::box_model::BoxType::ReplacedElement {
             intrinsic_width: 400.0,
             intrinsic_height: 200.0,
-            pixels: vec![],
+            pixels: vec![].into(),
         },
         None,
     );
@@ -360,7 +360,7 @@ fn test_replaced_element_aspect_ratio_auto_height_and_width() {
         crate::box_model::BoxType::ReplacedElement {
             intrinsic_width: 400.0,
             intrinsic_height: 200.0,
-            pixels: vec![],
+            pixels: vec![].into(),
         },
         None,
     );
@@ -385,14 +385,14 @@ fn test_replaced_element_aspect_ratio_auto_height_and_width() {
         crate::box_model::BoxType::ReplacedElement {
             intrinsic_width: 400.0,
             intrinsic_height: 200.0,
-            pixels: vec![],
+            pixels: vec![].into(),
         },
         None,
     );
     let mut style3 = ComputedStyle::default();
     style3.width = Length::Px(320.0);
     style3.height = Length::Auto;
-    style3.aspect_ratio = Some(16.0 / 9.0);
+    style3.rare_box_mut().aspect_ratio = Some(16.0 / 9.0);
     img_box3.style = Some(style3.into());
 
     let mut float_ctx3 = FloatContext::new();
@@ -410,14 +410,14 @@ fn test_replaced_element_aspect_ratio_auto_height_and_width() {
         crate::box_model::BoxType::ReplacedElement {
             intrinsic_width: 400.0,
             intrinsic_height: 200.0,
-            pixels: vec![],
+            pixels: vec![].into(),
         },
         None,
     );
     let mut style4 = ComputedStyle::default();
     style4.width = Length::Auto;
     style4.height = Length::Px(180.0);
-    style4.aspect_ratio = Some(16.0 / 9.0);
+    style4.rare_box_mut().aspect_ratio = Some(16.0 / 9.0);
     img_box4.style = Some(style4.into());
 
     let mut float_ctx4 = FloatContext::new();

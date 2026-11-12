@@ -44,6 +44,7 @@
     globalThis._syncWindowNamedProperties = _syncWindowNamedProperties;
     _syncWindowNamedProperties();
     document.querySelector = function(sel) {
+        if (arguments.length === 0) throw new TypeError("Failed to execute 'querySelector': 1 argument required, but only 0 present.");
         var id = _querySelector(0, String(sel));
         if (id !== null) return _wrapElement(id);
         var s = String(sel);
@@ -78,6 +79,7 @@
         return null;
     };
     document.querySelectorAll = function(sel) {
+        if (arguments.length === 0) throw new TypeError("Failed to execute 'querySelectorAll': 1 argument required, but only 0 present.");
         var ids = _querySelectorAll(0, String(sel)) || [];
         var list = ids.map(_wrapElement);
         return _createNodeList(function() { return list; });
@@ -89,10 +91,7 @@
         return (typeof _defaultGetElementsByTagNameNS === 'function') ? _defaultGetElementsByTagNameNS(document, ns, tag) : _createHTMLCollection(function() { return []; });
     };
     document.getElementsByClassName = function(cls) {
-        return _createHTMLCollection(function() {
-            var ids = _querySelectorAll(0, "." + String(cls)) || [];
-            return ids.map(_wrapElement);
-        });
+        return (typeof _defaultGetElementsByClassName === 'function') ? _defaultGetElementsByClassName(document, cls) : _createHTMLCollection(function() { return []; });
     };
     function _toAsciiLower(s) {
         return String(s).replace(/[A-Z]/g, function(c) { return String.fromCharCode(c.charCodeAt(0) + 32); });
@@ -113,12 +112,7 @@
             var DomEx = (globalThis && globalThis.DOMException) ? globalThis.DOMException : (typeof DOMException !== 'undefined' ? DOMException : Error);
             throw new DomEx("Invalid name", "InvalidCharacterError");
         }
-        if (/[\s\x00-\x1F\x7F]/.test(str)) {
-            var DomEx = (globalThis && globalThis.DOMException) ? globalThis.DOMException : (typeof DOMException !== 'undefined' ? DOMException : Error);
-            throw new DomEx("Invalid character in name: " + str, "InvalidCharacterError");
-        }
-        var c0 = str.charAt(0);
-        if ((c0 >= '0' && c0 <= '9') || c0 === '-' || c0 === '.' || c0 === '}' || c0 === '<' || str.slice(-1) === '>') {
+        if (!/^(?:[A-Za-z][^\0\t\n\f\r\u0020/>]*|[:_\u0080-\u{10FFFF}][A-Za-z0-9-.:_\u0080-\u{10FFFF}]*)$/u.test(str)) {
             var DomEx = (globalThis && globalThis.DOMException) ? globalThis.DOMException : (typeof DOMException !== 'undefined' ? DOMException : Error);
             throw new DomEx("Invalid character in name: " + str, "InvalidCharacterError");
         }
@@ -138,10 +132,9 @@
             var tagUpper = _toAsciiUpper(t);
             el._localName = tagLower;
             el.localName = tagLower;
-            el._tagName = tagUpper;
-            el.tagName = tagUpper;
-            el._nodeName = tagUpper;
-            el.nodeName = tagUpper;
+            el._qualifiedName = tagLower;
+            delete el.tagName;
+            delete el.nodeName;
             el._namespaceURI = "http://www.w3.org/1999/xhtml";
             el.namespaceURI = "http://www.w3.org/1999/xhtml";
             el._prefix = null;
@@ -243,23 +236,7 @@
         return el;
     };
 
-    document.addEventListener = function(type, listener, options) {
-        _addDOMEventListener(document, type, listener, options);
-        if (type === 'DOMContentLoaded' || type === 'load') {
-            setTimeout(function() {
-                try {
-                    if (typeof listener === 'function') listener.call(document, { type: type, target: document, bubbles: false });
-                    else if (listener && typeof listener.handleEvent === 'function') listener.handleEvent({ type: type, target: document, bubbles: false });
-                } catch(e) {}
-            }, 0);
-        }
-    };
-    document.removeEventListener = function(type, listener, options) {
-        _removeDOMEventListener(document, type, listener, options);
-    };
-    document.dispatchEvent = function(evt) {
-        return _dispatchDOMEvent(document, evt);
-    };
+    // Document inherits addEventListener, removeEventListener, dispatchEvent from EventTarget.prototype per WebIDL.
     // `document.cookie` — a live view over the shared, persisted cookie jar.
     // HttpOnly cookies never appear here; assignments are applied to the jar.
     Object.defineProperty(document, 'cookie', {
@@ -400,8 +377,12 @@
     Object.defineProperty(document, 'adoptedStyleSheets', {
         get: function() { return this._adoptedStyleSheets || []; },
         set: function(sheets) {
-            if (!Array.isArray(sheets)) throw new TypeError("adoptedStyleSheets must be an Array");
-            this._adoptedStyleSheets = sheets.slice();
+            if (typeof globalThis._setAdoptedForTarget === 'function') {
+                globalThis._setAdoptedForTarget(this, sheets);
+            } else {
+                if (!Array.isArray(sheets)) throw new TypeError("adoptedStyleSheets must be an Array");
+                this._adoptedStyleSheets = sheets.slice();
+            }
         },
         configurable: true,
         enumerable: true
@@ -442,6 +423,14 @@
         if (kids) {
             for (var j = 0; j < kids.length; j++) {
                 _adoptSubtree(kids[j], doc);
+            }
+        }
+        // HTML's template adopting steps move the template contents to a
+        // template-contents owner document alongside the adopted element.
+        if (node.nodeType === 1 && node.localName === 'template' && typeof _getTemplateContent === 'function') {
+            var fragId = _getTemplateContent(node._nodeId);
+            if (fragId !== null && fragId !== undefined) {
+                _adoptSubtree(_wrapElement(fragId), doc);
             }
         }
     }
@@ -507,7 +496,7 @@
     if (globalThis.HTMLDetailsElement && !globalThis.HTMLDetailsElement.prototype.hasOwnProperty('open')) {
         Object.defineProperty(globalThis.HTMLDetailsElement.prototype, 'open', {
             get: function() {
-                return this.hasAttribute('open');
+                return this.hasAttributeNS ? this.hasAttributeNS(null, 'open') : this.hasAttribute('open');
             },
             set: function(val) {
                 if (val) {
@@ -529,7 +518,7 @@
             el._hasScrollHook = true;
             if (el.tagName && el.tagName.toLowerCase() === 'details' && !('open' in el)) {
                 Object.defineProperty(el, 'open', {
-                    get: function() { return this.hasAttribute('open'); },
+                    get: function() { return this.hasAttributeNS ? this.hasAttributeNS(null, 'open') : this.hasAttribute('open'); },
                     set: function(val) {
                         if (val) this.setAttribute('open', '');
                         else this.removeAttribute('open');
@@ -631,6 +620,7 @@
         globalThis.Document.prototype.getElementById = function(id) {
             if (arguments.length === 0) return null;
             var targetId = String(id);
+            if (targetId === "") return null;
             if (this === document && typeof _origGetById === 'function') {
                 var nid = _origGetById(targetId);
                 if (nid !== -1 && nid !== undefined && nid !== 0 && nid !== null) return _wrapElement(nid);
@@ -660,6 +650,20 @@
         globalThis.Document.prototype.getElementsByClassName = function(cls) {
             return (typeof _defaultGetElementsByClassName === 'function') ? _defaultGetElementsByClassName(this, cls) : _createHTMLCollection(function() { return []; });
         };
+        globalThis.Document.prototype.closest = function(sel) {
+            if (arguments.length === 0 || sel === undefined) {
+                throw new TypeError("Failed to execute 'closest': 1 argument required, but only 0 present.");
+            }
+            return null;
+        };
+        if (typeof document !== 'undefined') {
+            document.closest = function(sel) {
+                if (arguments.length === 0 || sel === undefined) {
+                    throw new TypeError("Failed to execute 'closest': 1 argument required, but only 0 present.");
+                }
+                return null;
+            };
+        }
 
         Object.defineProperty(globalThis.Document.prototype, 'forms', {
             get: function() {
@@ -717,6 +721,38 @@
             configurable: true,
             enumerable: true
         });
+
+        globalThis.Document.prototype.getAnimations = function() {
+            var results = [];
+            if (typeof globalThis._activeWebAnimations !== 'undefined' && globalThis._activeWebAnimations) {
+                for (var a of globalThis._activeWebAnimations) {
+                    if (a && a.playState !== 'idle' && results.indexOf(a) === -1) {
+                        results.push(a);
+                    }
+                }
+            }
+            if (this && typeof this.querySelectorAll === 'function') {
+                try {
+                    var all = this.querySelectorAll('*');
+                    for (var i = 0; i < all.length; i++) {
+                        var el = all[i];
+                        if (el && el._animations && el._animations.length) {
+                            for (var j = 0; j < el._animations.length; j++) {
+                                var anim = el._animations[j];
+                                if (anim && anim.playState !== 'idle' && results.indexOf(anim) === -1) {
+                                    results.push(anim);
+                                }
+                            }
+                        }
+                    }
+                } catch(e) {}
+            }
+            return results;
+        };
+        document.getAnimations = globalThis.Document.prototype.getAnimations;
+        if (typeof globalThis.ShadowRoot !== 'undefined' && globalThis.ShadowRoot && globalThis.ShadowRoot.prototype) {
+            globalThis.ShadowRoot.prototype.getAnimations = globalThis.Document.prototype.getAnimations;
+        }
     }
 
 

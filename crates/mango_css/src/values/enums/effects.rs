@@ -19,6 +19,7 @@ pub enum BorderStyle {
     Ridge,
     Inset,
     Outset,
+    Auto,
 }
 
 /// CSS `background-repeat` property values.

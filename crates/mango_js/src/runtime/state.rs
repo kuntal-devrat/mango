@@ -34,13 +34,43 @@ impl JsRuntime {
         *self.layout_margins.borrow_mut() = margins;
     }
 
+    /// Clears and mutates existing layout bounds and margins in place, avoiding
+    /// allocating and deallocating large HashMaps on every relayout pass.
+    pub fn update_layout_bounds_and_margins<F>(&self, f: F)
+    where
+        F: FnOnce(
+            &mut std::collections::HashMap<u32, [f32; 4]>,
+            &mut std::collections::HashMap<u32, [f32; 4]>,
+        ),
+    {
+        let mut bounds = self.layout_bounds.borrow_mut();
+        let mut margins = self.layout_margins.borrow_mut();
+        bounds.clear();
+        margins.clear();
+        f(&mut bounds, &mut margins);
+    }
+
+    /// Returns the current viewport scroll offset `(scroll_x, scroll_y)`.
+    pub fn viewport_scroll(&self) -> (f32, f32) {
+        *self.viewport_scroll.borrow()
+    }
+
     /// Sets an on-demand layout provider callback that is invoked automatically
     /// when measurement APIs query geometry while the DOM/style tree is dirty.
     pub fn set_layout_callback<F>(&self, cb: F)
     where
-        F: Fn(&Document) -> std::collections::HashMap<u32, [f32; 4]> + 'static,
+        F: Fn(&Document, f32, f32) -> std::collections::HashMap<u32, [f32; 4]> + 'static,
     {
         *self.layout_callback.borrow_mut() = Some(Box::new(cb));
+    }
+
+    /// Sets an on-demand hit-test provider callback invoked when `document.elementFromPoint`
+    /// queries the layout tree.
+    pub fn set_hit_test_callback<F>(&self, cb: F)
+    where
+        F: Fn(&Document, f32, f32) -> Option<u32> + 'static,
+    {
+        *self.hit_test_callback.borrow_mut() = Some(Box::new(cb));
     }
 
     /// Sets cross-origin isolation status directly on the runtime.
@@ -80,6 +110,7 @@ impl JsRuntime {
     /// Clears the DOM dirty flag.
     pub fn clear_dom_dirty(&self) {
         *self.dom_dirty.borrow_mut() = false;
+        *self.cached_stylesheets.borrow_mut() = None;
     }
 
     /// Returns console messages captured since the last drain.
@@ -174,32 +205,15 @@ impl JsRuntime {
         value: &str,
     ) {
         let mut doc = self.document.borrow_mut();
-        if let Some(node) = doc.get_mut(node_id)
-            && let mango_html::dom::NodeData::Element(elem) = &mut node.data
-        {
-            if let Some((_, v)) = elem
-                .attributes
-                .iter_mut()
-                .find(|(k, _)| k.eq_ignore_ascii_case(name))
-            {
-                *v = value.to_string();
-            } else {
-                elem.attributes.push((name.into(), value.to_string()));
-            }
-            *self.dom_dirty.borrow_mut() = true;
-        }
+        doc.set_attribute(node_id, name, value);
+        *self.dom_dirty.borrow_mut() = true;
     }
 
     /// Removes an attribute from a node by NodeId and marks DOM as dirty.
     pub fn remove_node_attribute(&mut self, node_id: mango_html::dom::NodeId, name: &str) {
         let mut doc = self.document.borrow_mut();
-        if let Some(node) = doc.get_mut(node_id)
-            && let mango_html::dom::NodeData::Element(elem) = &mut node.data
-        {
-            elem.attributes
-                .retain(|(k, _)| !k.eq_ignore_ascii_case(name));
-            *self.dom_dirty.borrow_mut() = true;
-        }
+        doc.remove_attribute(node_id, name);
+        *self.dom_dirty.borrow_mut() = true;
     }
 
     /// Gets an attribute value from a node by NodeId.

@@ -17,8 +17,8 @@ fn test_grid_two_track_wikipedia_columns() {
     let mut c_style = ComputedStyle::default();
     c_style.display = Display::Grid;
     c_style.width = Length::Px(600.0);
-    c_style.column_gap = Length::Px(20.0);
-    c_style.grid_template_columns = vec![
+    c_style.rare_flex_mut().column_gap = Length::Px(20.0);
+    c_style.rare_grid_mut().grid_template_columns = vec![
         GridTrackSize::Length(Length::Px(200.0)),
         GridTrackSize::Fr(1.0),
     ];
@@ -71,16 +71,17 @@ fn test_grid_item_span_and_auto_wrapping() {
     let mut c_style = ComputedStyle::default();
     c_style.display = Display::Grid;
     c_style.width = Length::Px(400.0);
-    c_style.row_gap = Length::Px(10.0);
-    c_style.grid_template_columns = vec![GridTrackSize::Fr(1.0), GridTrackSize::Fr(1.0)];
+    c_style.rare_flex_mut().row_gap = Length::Px(10.0);
+    c_style.rare_grid_mut().grid_template_columns =
+        vec![GridTrackSize::Fr(1.0), GridTrackSize::Fr(1.0)];
     container.style = Some(c_style.into());
 
     // Item 1: Full-width Header spanning both columns (grid-column: 1 / 3)
     let mut header = LayoutBox::new(crate::box_model::BoxType::BlockNode, None);
     let mut h_style = ComputedStyle::default();
     h_style.height = Length::Px(60.0);
-    h_style.grid_column_start = GridPlacement::Line(1);
-    h_style.grid_column_end = GridPlacement::Line(3);
+    h_style.rare_grid_mut().grid_column_start = GridPlacement::Line(1);
+    h_style.rare_grid_mut().grid_column_end = GridPlacement::Line(3);
     header.style = Some(h_style.into());
 
     // Item 2: Col 0 on Row 1
@@ -134,12 +135,12 @@ fn test_grid_template_areas_named_placement() {
     let mut c_style = ComputedStyle::default();
     c_style.display = Display::Grid;
     c_style.width = Length::Px(1000.0);
-    c_style.column_gap = Length::Px(20.0);
-    c_style.grid_template_columns = vec![
+    c_style.rare_flex_mut().column_gap = Length::Px(20.0);
+    c_style.rare_grid_mut().grid_template_columns = vec![
         GridTrackSize::Fr(1.0),
         GridTrackSize::Length(Length::Px(200.0)),
     ];
-    c_style.grid_template_areas = vec![
+    c_style.rare_grid_mut().grid_template_areas = vec![
         vec!["titlebar".to_string(), "columnend".to_string()],
         vec!["content".to_string(), "columnend".to_string()],
     ];
@@ -148,24 +149,24 @@ fn test_grid_template_areas_named_placement() {
     // Sidebar placed in columnend
     let mut sidebar = LayoutBox::new(crate::box_model::BoxType::BlockNode, None);
     let mut s_style = ComputedStyle::default();
-    s_style.grid_column_start = GridPlacement::Area("columnend".to_string());
-    s_style.grid_row_start = GridPlacement::Area("columnend".to_string());
+    s_style.rare_grid_mut().grid_column_start = GridPlacement::Area("columnend".to_string());
+    s_style.rare_grid_mut().grid_row_start = GridPlacement::Area("columnend".to_string());
     s_style.height = Length::Px(300.0);
     sidebar.style = Some(s_style.into());
 
     // Titlebar placed in titlebar
     let mut titlebar = LayoutBox::new(crate::box_model::BoxType::BlockNode, None);
     let mut t_style = ComputedStyle::default();
-    t_style.grid_column_start = GridPlacement::Area("titlebar".to_string());
-    t_style.grid_row_start = GridPlacement::Area("titlebar".to_string());
+    t_style.rare_grid_mut().grid_column_start = GridPlacement::Area("titlebar".to_string());
+    t_style.rare_grid_mut().grid_row_start = GridPlacement::Area("titlebar".to_string());
     t_style.height = Length::Px(50.0);
     titlebar.style = Some(t_style.into());
 
     // Main content placed in content
     let mut content = LayoutBox::new(crate::box_model::BoxType::BlockNode, None);
     let mut m_style = ComputedStyle::default();
-    m_style.grid_column_start = GridPlacement::Area("content".to_string());
-    m_style.grid_row_start = GridPlacement::Area("content".to_string());
+    m_style.rare_grid_mut().grid_column_start = GridPlacement::Area("content".to_string());
+    m_style.rare_grid_mut().grid_row_start = GridPlacement::Area("content".to_string());
     m_style.height = Length::Px(400.0);
     content.style = Some(m_style.into());
 
@@ -215,8 +216,8 @@ fn test_grid_minmax_constrained_by_content_track() {
     let mut c_style = ComputedStyle::default();
     c_style.display = Display::Grid;
     c_style.width = Length::Px(972.0);
-    c_style.column_gap = Length::Px(24.0);
-    c_style.grid_template_columns = vec![
+    c_style.rare_flex_mut().column_gap = Length::Px(24.0);
+    c_style.rare_grid_mut().grid_template_columns = vec![
         GridTrackSize::MinMax(
             Box::new(GridTrackSize::Length(Length::Px(0.0))),
             Box::new(GridTrackSize::Length(Length::Px(948.0))),
@@ -262,8 +263,8 @@ fn test_grid_repeat_autofill_zero_min_size_no_oom() {
     let mut c_style = ComputedStyle::default();
     c_style.display = Display::Grid;
     c_style.width = Length::Px(500.0);
-    c_style.column_gap = Length::Px(0.0);
-    c_style.grid_template_columns = vec![GridTrackSize::RepeatAutoFill(Box::new(
+    c_style.rare_flex_mut().column_gap = Length::Px(0.0);
+    c_style.rare_grid_mut().grid_template_columns = vec![GridTrackSize::RepeatAutoFill(Box::new(
         GridTrackSize::Fr(1.0),
     ))];
     container.style = Some(c_style.into());
@@ -286,7 +287,7 @@ fn test_grid_order_modified_document_order() {
     let mut c_style = ComputedStyle::default();
     c_style.display = Display::Grid;
     c_style.width = Length::Px(300.0);
-    c_style.grid_template_columns = vec![
+    c_style.rare_grid_mut().grid_template_columns = vec![
         GridTrackSize::Length(Length::Px(100.0)),
         GridTrackSize::Length(Length::Px(100.0)),
         GridTrackSize::Length(Length::Px(100.0)),
@@ -296,19 +297,19 @@ fn test_grid_order_modified_document_order() {
     // Child 0: order: 2 (should be placed in track 2)
     let mut child0 = LayoutBox::new(crate::box_model::BoxType::BlockNode, None);
     let mut s0 = ComputedStyle::default();
-    s0.order = 2;
+    s0.rare_flex_mut().order = 2;
     child0.style = Some(s0.into());
 
     // Child 1: order: -1 (should be placed in track 0)
     let mut child1 = LayoutBox::new(crate::box_model::BoxType::BlockNode, None);
     let mut s1 = ComputedStyle::default();
-    s1.order = -1;
+    s1.rare_flex_mut().order = -1;
     child1.style = Some(s1.into());
 
     // Child 2: order: 0 (should be placed in track 1)
     let mut child2 = LayoutBox::new(crate::box_model::BoxType::BlockNode, None);
     let mut s2 = ComputedStyle::default();
-    s2.order = 0;
+    s2.rare_flex_mut().order = 0;
     child2.style = Some(s2.into());
 
     container.children.push(child0);
@@ -335,14 +336,14 @@ fn test_grid_implicit_column_track_expansion() {
     let mut c_style = ComputedStyle::default();
     c_style.display = Display::Grid;
     c_style.width = Length::Px(400.0);
-    c_style.grid_template_columns = vec![GridTrackSize::Length(Length::Px(50.0))];
+    c_style.rare_grid_mut().grid_template_columns = vec![GridTrackSize::Length(Length::Px(50.0))];
     container.style = Some(c_style.into());
 
     // Place an item at line 4 (grid-column: 4 / 5 -> track index 3)
     let mut item = LayoutBox::new(crate::box_model::BoxType::BlockNode, None);
     let mut i_style = ComputedStyle::default();
-    i_style.grid_column_start = GridPlacement::Line(4);
-    i_style.grid_column_end = GridPlacement::Line(5);
+    i_style.rare_grid_mut().grid_column_start = GridPlacement::Line(4);
+    i_style.rare_grid_mut().grid_column_end = GridPlacement::Line(5);
     i_style.width = Length::Px(60.0);
     item.style = Some(i_style.into());
     container.children.push(item);
@@ -365,7 +366,7 @@ fn test_grid_reverse_span_and_swapped_lines() {
     let mut c_style = ComputedStyle::default();
     c_style.display = Display::Grid;
     c_style.width = Length::Px(400.0);
-    c_style.grid_template_columns = vec![
+    c_style.rare_grid_mut().grid_template_columns = vec![
         GridTrackSize::Length(Length::Px(100.0)),
         GridTrackSize::Length(Length::Px(100.0)),
         GridTrackSize::Length(Length::Px(100.0)),
@@ -376,15 +377,15 @@ fn test_grid_reverse_span_and_swapped_lines() {
     // Item 1: grid-column: span 2 / 4 (ends at line 4, track index 3, starts at track 3 - 2 = 1)
     let mut item1 = LayoutBox::new(crate::box_model::BoxType::BlockNode, None);
     let mut s1 = ComputedStyle::default();
-    s1.grid_column_start = GridPlacement::Span(2);
-    s1.grid_column_end = GridPlacement::Line(4);
+    s1.rare_grid_mut().grid_column_start = GridPlacement::Span(2);
+    s1.rare_grid_mut().grid_column_end = GridPlacement::Line(4);
     item1.style = Some(s1.into());
 
     // Item 2: grid-column: 4 / 2 (swapped to start at line 2 = track 1, span 2)
     let mut item2 = LayoutBox::new(crate::box_model::BoxType::BlockNode, None);
     let mut s2 = ComputedStyle::default();
-    s2.grid_column_start = GridPlacement::Line(4);
-    s2.grid_column_end = GridPlacement::Line(2);
+    s2.rare_grid_mut().grid_column_start = GridPlacement::Line(4);
+    s2.rare_grid_mut().grid_column_end = GridPlacement::Line(2);
     item2.style = Some(s2.into());
 
     container.children.push(item1);
@@ -412,13 +413,13 @@ fn test_grid_justify_content_and_align_content() {
     c_style.display = Display::Grid;
     c_style.width = Length::Px(600.0);
     c_style.height = Length::Px(400.0);
-    c_style.justify_content = JustifyContent::Center;
-    c_style.align_content = AlignContent::Center;
-    c_style.grid_template_columns = vec![
+    c_style.rare_flex_mut().justify_content = JustifyContent::Center;
+    c_style.rare_flex_mut().align_content = AlignContent::Center;
+    c_style.rare_grid_mut().grid_template_columns = vec![
         GridTrackSize::Length(Length::Px(100.0)),
         GridTrackSize::Length(Length::Px(100.0)),
     ];
-    c_style.grid_template_rows = vec![
+    c_style.rare_grid_mut().grid_template_rows = vec![
         GridTrackSize::Length(Length::Px(100.0)),
         GridTrackSize::Length(Length::Px(100.0)),
     ];
@@ -450,8 +451,8 @@ fn test_grid_item_auto_margins() {
     c_style.display = Display::Grid;
     c_style.width = Length::Px(400.0);
     c_style.height = Length::Px(300.0);
-    c_style.grid_template_columns = vec![GridTrackSize::Length(Length::Px(400.0))];
-    c_style.grid_template_rows = vec![GridTrackSize::Length(Length::Px(300.0))];
+    c_style.rare_grid_mut().grid_template_columns = vec![GridTrackSize::Length(Length::Px(400.0))];
+    c_style.rare_grid_mut().grid_template_rows = vec![GridTrackSize::Length(Length::Px(300.0))];
     container.style = Some(c_style.into());
 
     let mut item = LayoutBox::new(crate::box_model::BoxType::BlockNode, None);
@@ -484,9 +485,10 @@ fn test_grid_definite_height_row_fr() {
     c_style.display = Display::Grid;
     c_style.width = Length::Px(400.0);
     c_style.height = Length::Px(320.0);
-    c_style.row_gap = Length::Px(20.0);
-    c_style.grid_template_columns = vec![GridTrackSize::Fr(1.0)];
-    c_style.grid_template_rows = vec![GridTrackSize::Fr(1.0), GridTrackSize::Fr(2.0)];
+    c_style.rare_flex_mut().row_gap = Length::Px(20.0);
+    c_style.rare_grid_mut().grid_template_columns = vec![GridTrackSize::Fr(1.0)];
+    c_style.rare_grid_mut().grid_template_rows =
+        vec![GridTrackSize::Fr(1.0), GridTrackSize::Fr(2.0)];
     container.style = Some(c_style.into());
 
     let mut item1 = LayoutBox::new(crate::box_model::BoxType::BlockNode, None);
@@ -570,8 +572,8 @@ fn test_subgrid_column_track_inheritance() {
     let mut c_style = ComputedStyle::default();
     c_style.display = Display::Grid;
     c_style.width = Length::Px(500.0);
-    c_style.column_gap = Length::Px(10.0);
-    c_style.grid_template_columns = vec![
+    c_style.rare_flex_mut().column_gap = Length::Px(10.0);
+    c_style.rare_grid_mut().grid_template_columns = vec![
         GridTrackSize::Length(Length::Px(100.0)),
         GridTrackSize::Length(Length::Px(150.0)),
         GridTrackSize::Length(Length::Px(200.0)),
@@ -582,9 +584,9 @@ fn test_subgrid_column_track_inheritance() {
     let mut subgrid = LayoutBox::new(crate::box_model::BoxType::BlockNode, None);
     let mut sub_style = ComputedStyle::default();
     sub_style.display = Display::Grid;
-    sub_style.grid_column_start = GridPlacement::Line(2);
-    sub_style.grid_column_end = GridPlacement::Line(4);
-    sub_style.grid_template_columns = vec![GridTrackSize::Subgrid];
+    sub_style.rare_grid_mut().grid_column_start = GridPlacement::Line(2);
+    sub_style.rare_grid_mut().grid_column_end = GridPlacement::Line(4);
+    sub_style.rare_grid_mut().grid_template_columns = vec![GridTrackSize::Subgrid];
     subgrid.style = Some(sub_style.into());
 
     // Child 1 inside subgrid (col 0 of subgrid -> 150px)
@@ -624,9 +626,9 @@ fn test_subgrid_row_track_inheritance() {
     c_style.display = Display::Grid;
     c_style.width = Length::Px(400.0);
     c_style.height = Length::Px(300.0);
-    c_style.row_gap = Length::Px(15.0);
-    c_style.grid_template_columns = vec![GridTrackSize::Length(Length::Px(400.0))];
-    c_style.grid_template_rows = vec![
+    c_style.rare_flex_mut().row_gap = Length::Px(15.0);
+    c_style.rare_grid_mut().grid_template_columns = vec![GridTrackSize::Length(Length::Px(400.0))];
+    c_style.rare_grid_mut().grid_template_rows = vec![
         GridTrackSize::Length(Length::Px(80.0)),
         GridTrackSize::Length(Length::Px(160.0)),
     ];
@@ -636,9 +638,9 @@ fn test_subgrid_row_track_inheritance() {
     let mut subgrid = LayoutBox::new(crate::box_model::BoxType::BlockNode, None);
     let mut sub_style = ComputedStyle::default();
     sub_style.display = Display::Grid;
-    sub_style.grid_row_start = GridPlacement::Line(1);
-    sub_style.grid_row_end = GridPlacement::Line(3);
-    sub_style.grid_template_rows = vec![GridTrackSize::Subgrid];
+    sub_style.rare_grid_mut().grid_row_start = GridPlacement::Line(1);
+    sub_style.rare_grid_mut().grid_row_end = GridPlacement::Line(3);
+    sub_style.rare_grid_mut().grid_template_rows = vec![GridTrackSize::Subgrid];
     subgrid.style = Some(sub_style.into());
 
     // Child 1 on Row 0 of subgrid (should inherit 80px)
@@ -672,13 +674,13 @@ fn test_subgrid_bidirectional_track_alignment() {
     c_style.display = Display::Grid;
     c_style.width = Length::Px(500.0);
     c_style.height = Length::Px(250.0);
-    c_style.column_gap = Length::Px(10.0);
-    c_style.row_gap = Length::Px(10.0);
-    c_style.grid_template_columns = vec![
+    c_style.rare_flex_mut().column_gap = Length::Px(10.0);
+    c_style.rare_flex_mut().row_gap = Length::Px(10.0);
+    c_style.rare_grid_mut().grid_template_columns = vec![
         GridTrackSize::Length(Length::Px(200.0)),
         GridTrackSize::Length(Length::Px(290.0)),
     ];
-    c_style.grid_template_rows = vec![
+    c_style.rare_grid_mut().grid_template_rows = vec![
         GridTrackSize::Length(Length::Px(100.0)),
         GridTrackSize::Length(Length::Px(140.0)),
     ];
@@ -687,12 +689,12 @@ fn test_subgrid_bidirectional_track_alignment() {
     let mut subgrid = LayoutBox::new(crate::box_model::BoxType::BlockNode, None);
     let mut sub_style = ComputedStyle::default();
     sub_style.display = Display::Grid;
-    sub_style.grid_column_start = GridPlacement::Line(1);
-    sub_style.grid_column_end = GridPlacement::Line(3);
-    sub_style.grid_row_start = GridPlacement::Line(1);
-    sub_style.grid_row_end = GridPlacement::Line(3);
-    sub_style.grid_template_columns = vec![GridTrackSize::Subgrid];
-    sub_style.grid_template_rows = vec![GridTrackSize::Subgrid];
+    sub_style.rare_grid_mut().grid_column_start = GridPlacement::Line(1);
+    sub_style.rare_grid_mut().grid_column_end = GridPlacement::Line(3);
+    sub_style.rare_grid_mut().grid_row_start = GridPlacement::Line(1);
+    sub_style.rare_grid_mut().grid_row_end = GridPlacement::Line(3);
+    sub_style.rare_grid_mut().grid_template_columns = vec![GridTrackSize::Subgrid];
+    sub_style.rare_grid_mut().grid_template_rows = vec![GridTrackSize::Subgrid];
     subgrid.style = Some(sub_style.into());
 
     // 4 items inside subgrid

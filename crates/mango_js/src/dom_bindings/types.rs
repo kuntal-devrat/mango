@@ -49,9 +49,9 @@ impl std::ops::Deref for LayoutMargins {
     }
 }
 
-/// Cached parsed stylesheets for the document to accelerate `getComputedStyle`.
+/// Cached parsed stylesheets and author index for the document to accelerate `getComputedStyle`.
 #[derive(Clone, Default)]
-pub struct CachedStylesheets(pub Rc<RefCell<Option<Vec<mango_css::parser::Stylesheet>>>>);
+pub struct CachedStylesheets(pub Rc<RefCell<Option<mango_css::PageStyleIndex>>>);
 
 impl CachedStylesheets {
     pub fn new() -> Self {
@@ -60,16 +60,22 @@ impl CachedStylesheets {
 }
 
 impl std::ops::Deref for CachedStylesheets {
-    type Target = RefCell<Option<Vec<mango_css::parser::Stylesheet>>>;
+    type Target = RefCell<Option<mango_css::PageStyleIndex>>;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
+/// Current window/viewport scroll offset `(scroll_x, scroll_y)`.
+pub type ViewportScroll = Rc<RefCell<(f32, f32)>>;
+
 /// Optional layout provider callback invoked on demand when layout is dirty and
 /// a measurement API (`getBoundingClientRect`, `offsetWidth`, etc.) is accessed.
 pub type LayoutCallback =
-    Rc<RefCell<Option<Box<dyn Fn(&Document) -> std::collections::HashMap<u32, [f32; 4]>>>>>;
+    Rc<RefCell<Option<Box<dyn Fn(&Document, f32, f32) -> std::collections::HashMap<u32, [f32; 4]>>>>>;
+
+/// Callback to hit-test a point against the laid out document, returning the deepest matching raw `NodeId`.
+pub type HitTestCallback = Rc<RefCell<Option<Box<dyn Fn(&Document, f32, f32) -> Option<u32>>>>>;
 
 /// Shared cookie jar backing `document.cookie`.
 ///

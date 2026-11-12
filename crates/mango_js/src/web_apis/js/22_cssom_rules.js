@@ -29,11 +29,16 @@
     CSSRule.prototype.type = 0;
 
     CSSRule.prototype._notifyMutate = function() {
-        if (this.parentRule && typeof this.parentRule._notifyMutate === 'function') {
-            this.parentRule._notifyMutate();
-        } else if (this.parentStyleSheet && typeof this.parentStyleSheet._onMutate === 'function') {
-            this.parentStyleSheet._hasManualRules = true;
-            this.parentStyleSheet._onMutate();
+        var cur = this;
+        while (cur.parentRule) {
+            cur = cur.parentRule;
+        }
+        var sheet = cur.parentStyleSheet || this.parentStyleSheet;
+        if (sheet && typeof sheet._onMutate === 'function') {
+            sheet._hasManualRules = true;
+            sheet._onMutate();
+        } else {
+            globalThis._domMutationVersion = (globalThis._domMutationVersion || 0) + 1;
         }
     };
 
@@ -157,6 +162,17 @@
 
     Object.defineProperty(CSSSupportsRule.prototype, 'cssText', {
         get: function() { return this._serialize(); },
+        configurable: true,
+        enumerable: true
+    });
+
+    Object.defineProperty(CSSSupportsRule.prototype, 'matches', {
+        get: function() {
+            if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function') {
+                return CSS.supports(this._conditionText);
+            }
+            return false;
+        },
         configurable: true,
         enumerable: true
     });
@@ -311,6 +327,23 @@
     });
 
     // ── CSSStyleRule ─────────────────────────────────────────────────────────
+    function _normalizeNestedSelector(sel, parentRule) {
+        sel = String(sel || '').trim();
+        if (/^[>+~]/.test(sel)) {
+            var cur = parentRule;
+            while (cur) {
+                if (cur instanceof CSSStyleRule) {
+                    return '& ' + sel;
+                }
+                if (cur instanceof CSSScopeRule) {
+                    return sel;
+                }
+                cur = cur.parentRule;
+            }
+        }
+        return sel;
+    }
+
     function CSSStyleRule(sel, bodyText) {
         CSSGroupingRule.call(this);
         this.type = CSSRule.STYLE_RULE;
@@ -327,6 +360,7 @@
     CSSStyleRule.prototype.constructor = CSSStyleRule;
 
     CSSStyleRule.prototype._serialize = function() {
+        var sel = _normalizeNestedSelector(this._selectorText, this.parentRule);
         var parts = [];
         var props = this._style._props || {};
         for (var k in props) {
@@ -345,18 +379,18 @@
             }
         }
         if (inner.length === 0) {
-            return this._selectorText + ' { }';
+            return sel + ' { }';
         }
         if (this._rules && this._rules.length > 0) {
-            return this._selectorText + ' {\n  ' + inner.join('\n  ') + '\n}';
+            return sel + ' {\n  ' + inner.join('\n  ') + '\n}';
         }
-        return this._selectorText + ' { ' + inner.join(' ') + ' }';
+        return sel + ' { ' + inner.join(' ') + ' }';
     };
 
     Object.defineProperty(CSSStyleRule.prototype, 'selectorText', {
-        get: function() { return this._selectorText; },
+        get: function() { return _normalizeNestedSelector(this._selectorText, this.parentRule); },
         set: function(val) {
-            this._selectorText = String(val).trim();
+            this._selectorText = _normalizeNestedSelector(val, this.parentRule);
             this._notifyMutate();
         },
         configurable: true,
@@ -378,7 +412,181 @@
         enumerable: true
     });
 
-    // ── CSSPositionTryRule (CSS Anchor Positioning § 5) ─────────────────────
+    // ── CSSCounterStyleRule (CSS Counter Styles § 5) ────────────────────────
+    function _isValidCounterStyleName(name) {
+        if (!name || typeof name !== 'string') return false;
+        name = name.trim();
+        if (!name) return false;
+        var lower = name.toLowerCase();
+        if (lower === 'none' || lower === 'decimal' || lower === 'disc' || lower === 'circle' || lower === 'square') {
+            return false;
+        }
+        return /^([a-zA-Z_]|-[a-zA-Z_]|--)[a-zA-Z0-9_-]*$/.test(name);
+    }
+
+    function CSSCounterStyleRule(name, bodyText) {
+        CSSRule.call(this);
+        this.type = CSSRule.COUNTER_STYLE_RULE; // 11
+        this._name = String(name || '').trim();
+        this._descriptors = {};
+        if (bodyText) {
+            this._setDescriptors(bodyText);
+        }
+    }
+    CSSCounterStyleRule.prototype = Object.create(CSSRule.prototype);
+    CSSCounterStyleRule.prototype.constructor = CSSCounterStyleRule;
+
+    Object.defineProperty(CSSCounterStyleRule.prototype, 'name', {
+        get: function() { return this._name || ''; },
+        set: function(val) {
+            var n = String(val || '').trim();
+            if (_isValidCounterStyleName(n)) {
+                this._name = n;
+                this._notifyMutate();
+            }
+        },
+        configurable: true,
+        enumerable: true
+    });
+
+    var COUNTER_STYLE_DESCS = [
+        'system', 'symbols', 'additiveSymbols', 'negative',
+        'prefix', 'suffix', 'range', 'pad', 'speakAs', 'fallback'
+    ];
+    COUNTER_STYLE_DESCS.forEach(function(desc) {
+        var cssName = desc.replace(/[A-Z]/g, function(m) { return '-' + m.toLowerCase(); });
+        Object.defineProperty(CSSCounterStyleRule.prototype, desc, {
+            get: function() { return this._descriptors[cssName] || ''; },
+            set: function(val) {
+                var s = String(val || '').trim();
+                // Basic validation for pad
+                if (desc === 'pad') {
+                    if (s.startsWith('-') || /^\d+$/.test(s) || /^\d+\s+"[^"]+"\s+"[^"]+"/.test(s)) {
+                        return; // invalid pad, leave unchanged
+                    }
+                }
+                this._descriptors[cssName] = s;
+                this._notifyMutate();
+            },
+            configurable: true,
+            enumerable: true
+        });
+    });
+
+    CSSCounterStyleRule.prototype._setDescriptors = function(raw) {
+        this._descriptors = {};
+        var decls = String(raw).split(';');
+        for (var i = 0; i < decls.length; i++) {
+            var d = decls[i].trim();
+            if (!d) continue;
+            var colon = d.indexOf(':');
+            if (colon !== -1) {
+                var prop = d.slice(0, colon).trim().toLowerCase();
+                var val = d.slice(colon + 1).trim();
+                this._descriptors[prop] = val;
+            }
+        }
+    };
+
+    CSSCounterStyleRule.prototype._serialize = function() {
+        var parts = [];
+        for (var k in this._descriptors) {
+            if (this._descriptors[k]) {
+                parts.push(k + ': ' + this._descriptors[k] + ';');
+            }
+        }
+        return '@counter-style ' + this._name + ' { ' + parts.join(' ') + ' }';
+    };
+
+    Object.defineProperty(CSSCounterStyleRule.prototype, 'cssText', {
+        get: function() { return this._serialize(); },
+        set: function(val) {
+            var m = String(val || '').match(/@counter-style\s+([^{\s]+)\s*\{([^}]*)\}/i);
+            if (m) {
+                var newName = m[1].trim();
+                if (_isValidCounterStyleName(newName)) {
+                    this._name = newName;
+                }
+                this._setDescriptors(m[2]);
+            }
+            this._notifyMutate();
+        },
+        configurable: true,
+        enumerable: true
+    });
+
+    Object.defineProperty(CSSCounterStyleRule.prototype, Symbol.toStringTag, {
+        value: 'CSSCounterStyleRule',
+        configurable: true
+    });
+
+    // ── CSSFontFaceRule (CSS Fonts § 6) ──────────────────────────────────────
+    function CSSFontFaceRule(bodyText) {
+        CSSRule.call(this);
+        this.type = CSSRule.FONT_FACE_RULE; // 5
+        this._style = (typeof globalThis.CSSStyleDeclaration === 'function')
+            ? new globalThis.CSSStyleDeclaration()
+            : { _props: {}, setProperty: function(p, v) { this._props[p] = v; }, getPropertyValue: function(p) { return this._props[p] || ''; } };
+        this._style._rule = this;
+        if (bodyText) {
+            var decls = String(bodyText).split(';');
+            for (var i = 0; i < decls.length; i++) {
+                var d = decls[i].trim();
+                if (!d) continue;
+                var colon = d.indexOf(':');
+                if (colon !== -1) {
+                    this._style.setProperty(d.slice(0, colon).trim(), d.slice(colon + 1).trim());
+                }
+            }
+        }
+    }
+    CSSFontFaceRule.prototype = Object.create(CSSRule.prototype);
+    CSSFontFaceRule.prototype.constructor = CSSFontFaceRule;
+
+    Object.defineProperty(CSSFontFaceRule.prototype, 'style', {
+        get: function() { return this._style; },
+        configurable: true,
+        enumerable: true
+    });
+    Object.defineProperty(CSSFontFaceRule.prototype, 'cssText', {
+        get: function() {
+            var parts = [];
+            var props = this._style._props || {};
+            for (var k in props) {
+                if (props[k]) parts.push(k + ': ' + props[k] + ';');
+            }
+            return '@font-face { ' + parts.join(' ') + ' }';
+        },
+        set: function(val) { this._notifyMutate(); },
+        configurable: true,
+        enumerable: true
+    });
+    Object.defineProperty(CSSFontFaceRule.prototype, Symbol.toStringTag, {
+        value: 'CSSFontFaceRule',
+        configurable: true
+    });
+
+    // ── CSSFontFeatureValuesRule (CSS Fonts § 7) ─────────────────────────────
+    function CSSFontFeatureValuesRule(fontFamily, bodyText) {
+        CSSRule.call(this);
+        this.type = CSSRule.FONT_FEATURE_VALUES_RULE; // 14
+        this.fontFamily = String(fontFamily || '').trim();
+        this._bodyText = bodyText || '';
+    }
+    CSSFontFeatureValuesRule.prototype = Object.create(CSSRule.prototype);
+    CSSFontFeatureValuesRule.prototype.constructor = CSSFontFeatureValuesRule;
+    Object.defineProperty(CSSFontFeatureValuesRule.prototype, 'cssText', {
+        get: function() { return '@font-feature-values ' + this.fontFamily + ' { ' + this._bodyText + ' }'; },
+        set: function(v) { this._notifyMutate(); },
+        configurable: true,
+        enumerable: true
+    });
+    Object.defineProperty(CSSFontFeatureValuesRule.prototype, Symbol.toStringTag, {
+        value: 'CSSFontFeatureValuesRule',
+        configurable: true
+    });
+
+    // ── CSSPositionTryDescriptors (CSS Anchor Positioning § 5) ──────────────
     var POSITION_TRY_ALLOWED = {
         'top': 1, 'left': 1, 'right': 1, 'bottom': 1, 'inset': 1,
         'inset-block': 1, 'inset-inline': 1, 'inset-block-start': 1, 'inset-block-end': 1,
@@ -392,25 +600,145 @@
         'position-anchor': 1, 'position-area': 1, 'position-try-order': 1
     };
 
-    function CSSPositionTryRule(name) {
+    function CSSPositionTryDescriptors() {
+        if (typeof globalThis.CSSStyleDeclaration === 'function') {
+            globalThis.CSSStyleDeclaration.call(this);
+        } else {
+            this._props = {};
+        }
+    }
+    if (typeof globalThis.CSSStyleDeclaration === 'function') {
+        CSSPositionTryDescriptors.prototype = Object.create(globalThis.CSSStyleDeclaration.prototype);
+    } else {
+        CSSPositionTryDescriptors.prototype = Object.create(Object.prototype);
+    }
+    Object.defineProperty(CSSPositionTryDescriptors.prototype, 'constructor', {
+        value: CSSPositionTryDescriptors,
+        writable: true,
+        enumerable: false,
+        configurable: true
+    });
+    Object.defineProperty(CSSPositionTryDescriptors, 'length', {
+        value: 0,
+        writable: false,
+        enumerable: false,
+        configurable: true
+    });
+    try {
+        Object.defineProperty(CSSPositionTryDescriptors, 'prototype', {
+            writable: false,
+            enumerable: false,
+            configurable: false
+        });
+    } catch(e) {}
+    Object.defineProperty(CSSPositionTryDescriptors.prototype, Symbol.toStringTag, {
+        value: 'CSSPositionTryDescriptors',
+        configurable: true
+    });
+
+    for (var ptry in POSITION_TRY_ALLOWED) {
+        (function(kebab) {
+            var camel = kebab.replace(/-([a-z])/g, function(g) { return g[1].toUpperCase(); });
+            var getCamel = function() {
+                if (!(this instanceof CSSPositionTryDescriptors)) throw new TypeError("Illegal invocation");
+                return this.getPropertyValue ? this.getPropertyValue(kebab) : (this._props ? this._props[kebab] || '' : '');
+            };
+            Object.defineProperty(getCamel, 'name', { value: 'get ' + camel });
+            var setCamel = function(val) {
+                if (!(this instanceof CSSPositionTryDescriptors)) throw new TypeError("Illegal invocation");
+                if (this.setProperty) this.setProperty(kebab, val);
+                else if (this._props) this._props[kebab] = val;
+            };
+            Object.defineProperty(setCamel, 'name', { value: 'set ' + camel });
+            Object.defineProperty(CSSPositionTryDescriptors.prototype, camel, {
+                get: getCamel,
+                set: setCamel,
+                enumerable: true,
+                configurable: true
+            });
+            if (camel !== kebab) {
+                var getKebab = function() {
+                    if (!(this instanceof CSSPositionTryDescriptors)) throw new TypeError("Illegal invocation");
+                    return this.getPropertyValue ? this.getPropertyValue(kebab) : (this._props ? this._props[kebab] || '' : '');
+                };
+                Object.defineProperty(getKebab, 'name', { value: 'get ' + kebab });
+                var setKebab = function(val) {
+                    if (!(this instanceof CSSPositionTryDescriptors)) throw new TypeError("Illegal invocation");
+                    if (this.setProperty) this.setProperty(kebab, val);
+                    else if (this._props) this._props[kebab] = val;
+                };
+                Object.defineProperty(setKebab, 'name', { value: 'set ' + kebab });
+                Object.defineProperty(CSSPositionTryDescriptors.prototype, kebab, {
+                    get: getKebab,
+                    set: setKebab,
+                    enumerable: false,
+                    configurable: true
+                });
+            }
+        })(ptry);
+    }
+
+    // ── CSSPositionTryRule (CSS Anchor Positioning § 5) ─────────────────────
+    function CSSPositionTryRule() {
         CSSRule.call(this);
-        this.name = String(name || '').trim();
-        this._style = (typeof globalThis.CSSStyleDeclaration === 'function')
-            ? new globalThis.CSSStyleDeclaration()
-            : { _props: {}, setProperty: function(p, v) { this._props[p] = v; } };
+        var name = arguments[0];
+        this._name = String(name || '').trim();
+        this._style = new CSSPositionTryDescriptors();
         this._style._rule = this;
-        var origSet = this._style.setProperty.bind(this._style);
-        this._style.setProperty = function(prop, val, prio) {
-            var p = String(prop || '').trim().toLowerCase();
-            if (!POSITION_TRY_ALLOWED[p]) return;
-            origSet(prop, val, prio);
-        };
+        var origSet = this._style.setProperty ? this._style.setProperty.bind(this._style) : null;
+        if (origSet) {
+            this._style.setProperty = function(prop, val, prio) {
+                var p = String(prop || '').trim().toLowerCase();
+                if (!POSITION_TRY_ALLOWED[p]) return;
+                origSet(prop, val, prio);
+            };
+        }
     }
     CSSPositionTryRule.prototype = Object.create(CSSRule.prototype);
-    CSSPositionTryRule.prototype.constructor = CSSPositionTryRule;
+    Object.defineProperty(CSSPositionTryRule.prototype, 'constructor', {
+        value: CSSPositionTryRule,
+        writable: true,
+        enumerable: false,
+        configurable: true
+    });
+    Object.defineProperty(CSSPositionTryRule, 'length', {
+        value: 0,
+        writable: false,
+        enumerable: false,
+        configurable: true
+    });
+    try {
+        Object.defineProperty(CSSPositionTryRule, 'prototype', {
+            writable: false,
+            enumerable: false,
+            configurable: false
+        });
+    } catch(e) {}
 
+    var getTryName = function() {
+        if (!(this instanceof CSSPositionTryRule)) throw new TypeError("Illegal invocation");
+        return this._name || '';
+    };
+    Object.defineProperty(getTryName, 'name', { value: 'get name' });
+    var setTryName = function(val) {
+        if (!(this instanceof CSSPositionTryRule)) throw new TypeError("Illegal invocation");
+        this._name = String(val || '').trim();
+    };
+    Object.defineProperty(setTryName, 'name', { value: 'set name' });
+    Object.defineProperty(CSSPositionTryRule.prototype, 'name', {
+        get: getTryName,
+        set: setTryName,
+        configurable: true,
+        enumerable: true
+    });
+
+    var getTryStyle = function() {
+        if (!(this instanceof CSSPositionTryRule)) throw new TypeError("Illegal invocation");
+        return this._style;
+    };
+    Object.defineProperty(getTryStyle, 'name', { value: 'get style' });
     Object.defineProperty(CSSPositionTryRule.prototype, 'style', {
-        get: function() { return this._style; },
+        get: getTryStyle,
         configurable: true,
         enumerable: true
     });
@@ -423,7 +751,7 @@
                     parts.push(k + ': ' + props[k] + ';');
                 }
             }
-            return '@position-try ' + this.name + ' { ' + parts.join(' ') + ' }';
+            return '@position-try ' + this._name + ' { ' + parts.join(' ') + ' }';
         },
         set: function(val) {
             this._style._props = {};
@@ -435,16 +763,17 @@
                 if (!item) continue;
                 var colon = item.indexOf(':');
                 if (colon !== -1) {
-                    var p = item.slice(0, colon).trim().toLowerCase();
-                    if (POSITION_TRY_ALLOWED[p]) {
-                        this._style.setProperty(p, item.slice(colon + 1).trim());
-                    }
+                    this._style.setProperty(item.slice(0, colon).trim(), item.slice(colon + 1).trim());
                 }
             }
             this._notifyMutate();
         },
         configurable: true,
         enumerable: true
+    });
+    Object.defineProperty(CSSPositionTryRule.prototype, Symbol.toStringTag, {
+        value: 'CSSPositionTryRule',
+        configurable: true
     });
 
     // ── CSSPageRule (CSS Paged Media § 3) ────────────────────────────────────
@@ -582,7 +911,7 @@
 
     CSSStyleSheet.prototype._syncFromOwnerNode = function() {
         if (!this._ownerNode) return;
-        var text = this._ownerNode.textContent || '';
+        var text = (typeof globalThis._getChildTextContent === 'function') ? globalThis._getChildTextContent(this._ownerNode) : (this._ownerNode.textContent || '');
         this._lastParsedText = text;
         this._rules.length = 0;
         if (text && typeof _parseCssStatements === 'function') {
@@ -597,7 +926,7 @@
     Object.defineProperty(CSSStyleSheet.prototype, 'cssRules', {
         get: function() {
             if (this._ownerNode && !this._hasManualRules) {
-                var curText = this._ownerNode.textContent || '';
+                var curText = (typeof globalThis._getChildTextContent === 'function') ? globalThis._getChildTextContent(this._ownerNode) : (this._ownerNode.textContent || '');
                 if (curText !== this._lastParsedText) {
                     this._syncFromOwnerNode();
                 }
@@ -634,6 +963,9 @@
     });
 
     CSSStyleSheet.prototype._serialize = function() {
+        if (!this._hasManualRules && this._rawText !== undefined) {
+            return this._rawText;
+        }
         var lines = [];
         for (var i = 0; i < this._rules.length; i++) {
             var r = this._rules[i];
@@ -644,13 +976,20 @@
     };
 
     CSSStyleSheet.prototype._onMutate = function() {
+        globalThis._domMutationVersion = (globalThis._domMutationVersion || 0) + 1;
         if (this._ownerNode) {
             var text = this._serialize();
             this._ownerNode._sheetText = text;
-            if (this._hasManualRules && this._ownerNode._nodeId !== undefined && typeof _setTextContent === 'function') {
+            var setTextFn = (typeof _setTextContent === 'function') ? _setTextContent : (typeof globalThis !== 'undefined' ? globalThis._setTextContent : null);
+            if (this._ownerNode._nodeId !== undefined && typeof setTextFn === 'function') {
                 try {
-                    _setTextContent(this._ownerNode._nodeId, text);
+                    setTextFn(this._ownerNode._nodeId, text);
                 } catch(e) {}
+            }
+        }
+        if (this._adopters && this._adopters.length > 0 && typeof globalThis._syncAdoptedTarget === 'function') {
+            for (var a = 0; a < this._adopters.length; a++) {
+                try { globalThis._syncAdoptedTarget(this._adopters[a]); } catch(e) {}
             }
         }
     };

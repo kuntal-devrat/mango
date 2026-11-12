@@ -1,3 +1,6 @@
+# Upstream WPT checkout (fetched by tools/wpt/run_wpt.sh)
+/.wpt/
+
 # Rust / Cargo
 /target/
 **/*.rs.bk

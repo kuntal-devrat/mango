@@ -6,7 +6,7 @@ use super::has::{get_or_parse_complex_selector, matches_has, matches_simple_patt
 use super::nth::{matches_an_plus_b, parse_and_match_nth_child};
 use super::types::{current_host_element, current_scope_root};
 use super::validation::{
-    element_is_read_write, element_is_valid, form_is_valid, is_in_disabled_fieldset,
+    container_is_valid, element_is_read_write, element_is_valid_with_doc, is_in_disabled_fieldset,
     is_submittable_candidate,
 };
 
@@ -236,21 +236,21 @@ pub(crate) fn matches_pseudo_class(
         }
         "valid" => {
             let tag = el.tag_name.to_ascii_lowercase();
-            if tag == "form" {
-                form_is_valid(node_id, doc)
+            if tag == "form" || tag == "fieldset" {
+                container_is_valid(node_id, doc)
             } else if matches!(tag.as_str(), "input" | "select" | "textarea") {
-                element_is_valid(node_id, el)
+                element_is_valid_with_doc(node_id, el, Some(doc))
             } else {
                 false
             }
         }
         "invalid" => {
             let tag = el.tag_name.to_ascii_lowercase();
-            if tag == "form" {
-                !form_is_valid(node_id, doc)
+            if tag == "form" || tag == "fieldset" {
+                !container_is_valid(node_id, doc)
             } else if matches!(tag.as_str(), "input" | "select" | "textarea") {
                 is_submittable_candidate(el)
-                    && !element_is_valid(node_id, el)
+                    && !element_is_valid_with_doc(node_id, el, Some(doc))
                     && el.get_attribute("disabled").is_none()
             } else {
                 false

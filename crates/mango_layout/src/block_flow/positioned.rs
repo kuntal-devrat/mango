@@ -29,30 +29,34 @@ pub fn layout_positioned_children_with_cb(
     containing_block: &Dimensions,
     float_ctx: &mut FloatContext,
 ) {
-    collect_anchors(box_node);
+    if box_node.children.is_empty() || crate::scratchpad::is_intrinsic_measuring() {
+        return;
+    }
+
+    let traps = |s: &mango_css::ComputedStyle| {
+        !s.transform().is_identity()
+            || !s.filter().is_empty()
+            || !s.backdrop_filter().is_empty()
+            || matches!(
+                s.contain(),
+                mango_css::values::Contain::Paint
+                    | mango_css::values::Contain::Strict
+                    | mango_css::values::Contain::Layout
+                    | mango_css::values::Contain::Content
+            )
+            || s.will_change()
+    };
+    let box_traps_fixed = box_node.style.as_ref().map(|s| traps(s)).unwrap_or(false);
+    // Memoized per box (and reset whenever styles change), unlike the previous
+    // uncached recursive scan that ran for every block during layout.
+    let has_pos_child = box_node.has_positioned_descendant();
+
     let is_positioned_ancestor = box_node
         .style
         .as_ref()
-        .map(|s| {
-            !matches!(s.position, Position::Static)
-                || !s.transform.is_identity()
-                || !s.filter.is_empty()
-                || !s.backdrop_filter.is_empty()
-                || matches!(
-                    s.contain,
-                    mango_css::values::Contain::Paint
-                        | mango_css::values::Contain::Strict
-                        | mango_css::values::Contain::Layout
-                        | mango_css::values::Contain::Content
-                )
-                || s.will_change
-        })
+        .map(|s| !matches!(s.position, Position::Static) || traps(s))
         .unwrap_or(false);
-    let container_dims = if is_positioned_ancestor {
-        box_node.dimensions
-    } else {
-        *containing_block
-    };
+
     let cb_wm = if is_positioned_ancestor {
         box_node
             .style
@@ -64,23 +68,45 @@ pub fn layout_positioned_children_with_cb(
             .containing_block_writing_mode
             .unwrap_or(WritingMode::HorizontalTb)
     };
-    let box_traps_fixed = box_node
-        .style
-        .as_ref()
-        .map(|s| {
-            !s.transform.is_identity()
-                || !s.filter.is_empty()
-                || !s.backdrop_filter.is_empty()
-                || matches!(
-                    s.contain,
-                    mango_css::values::Contain::Paint
-                        | mango_css::values::Contain::Strict
-                        | mango_css::values::Contain::Layout
-                        | mango_css::values::Contain::Content
-                )
-                || s.will_change
-        })
-        .unwrap_or(false);
+    let cb_dir = if is_positioned_ancestor {
+        box_node
+            .style
+            .as_ref()
+            .map(|s| s.direction)
+            .unwrap_or(Direction::Ltr)
+    } else {
+        box_node
+            .containing_block_direction
+            .unwrap_or(Direction::Ltr)
+    };
+
+    if !has_pos_child
+        && !box_traps_fixed
+        && box_node.fixed_containing_block.is_none()
+        && cb_wm == WritingMode::HorizontalTb
+        && cb_dir == Direction::Ltr
+    {
+        return;
+    }
+
+    let needs_anchors = has_pos_child
+        && box_node.children.iter().any(|c| {
+            c.style.as_ref().is_some_and(|s| {
+                matches!(s.top, Length::Anchor { .. })
+                    || matches!(s.bottom, Length::Anchor { .. })
+                    || matches!(s.left, Length::Anchor { .. })
+                    || matches!(s.right, Length::Anchor { .. })
+                    || s.position_anchor().is_some()
+            })
+        });
+    if needs_anchors {
+        collect_anchors(box_node);
+    }
+    let container_dims = if is_positioned_ancestor {
+        box_node.dimensions
+    } else {
+        *containing_block
+    };
     for child in box_node.children.iter_mut() {
         if box_traps_fixed {
             child.fixed_containing_block = Some(box_node.dimensions);
@@ -97,6 +123,7 @@ pub fn layout_positioned_children_with_cb(
                 continue;
             }
             child.containing_block_writing_mode = Some(cb_wm);
+            child.containing_block_direction = Some(cb_dir);
             let child_custom_cb = if child.containing_inline_id.is_some() {
                 child.custom_containing_block
             } else {
@@ -110,7 +137,409 @@ pub fn layout_positioned_children_with_cb(
             layout_positioned_element(child, cb, float_ctx);
         } else {
             child.containing_block_writing_mode = Some(cb_wm);
+            child.containing_block_direction = Some(cb_dir);
+            let child_is_pos_ancestor = child
+                .style
+                .as_ref()
+                .map(|s| !matches!(s.position, Position::Static) || traps(s))
+                .unwrap_or(false);
+            if !child_is_pos_ancestor {
+                layout_positioned_children_with_cb(child, &container_dims, float_ctx);
+            }
         }
+    }
+}
+
+pub(crate) fn resolve_logical_insets(
+    style: &mut mango_css::ComputedStyle,
+    cb_wm: WritingMode,
+    cb_dir: Direction,
+) {
+    let ibs = style.inset_block_start();
+    let ibe = style.inset_block_end();
+    let iis = style.inset_inline_start();
+    let iie = style.inset_inline_end();
+
+    if ibs.is_none() && ibe.is_none() && iis.is_none() && iie.is_none() {
+        return;
+    }
+
+    match cb_wm {
+        WritingMode::HorizontalTb => {
+            if let Some(l) = ibs {
+                style.top = l;
+            }
+            if let Some(l) = ibe {
+                style.bottom = l;
+            }
+            if cb_dir == Direction::Rtl {
+                if let Some(l) = iis {
+                    style.right = l;
+                }
+                if let Some(l) = iie {
+                    style.left = l;
+                }
+            } else {
+                if let Some(l) = iis {
+                    style.left = l;
+                }
+                if let Some(l) = iie {
+                    style.right = l;
+                }
+            }
+        }
+        WritingMode::VerticalRl | WritingMode::SidewaysRl => {
+            if let Some(l) = ibs {
+                style.right = l;
+            }
+            if let Some(l) = ibe {
+                style.left = l;
+            }
+            if cb_dir == Direction::Rtl {
+                if let Some(l) = iis {
+                    style.bottom = l;
+                }
+                if let Some(l) = iie {
+                    style.top = l;
+                }
+            } else {
+                if let Some(l) = iis {
+                    style.top = l;
+                }
+                if let Some(l) = iie {
+                    style.bottom = l;
+                }
+            }
+        }
+        WritingMode::VerticalLr | WritingMode::SidewaysLr => {
+            if let Some(l) = ibs {
+                style.left = l;
+            }
+            if let Some(l) = ibe {
+                style.right = l;
+            }
+            if cb_dir == Direction::Rtl {
+                if let Some(l) = iis {
+                    style.bottom = l;
+                }
+                if let Some(l) = iie {
+                    style.top = l;
+                }
+            } else {
+                if let Some(l) = iis {
+                    style.top = l;
+                }
+                if let Some(l) = iie {
+                    style.bottom = l;
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResolvedAlignment {
+    Start,
+    End,
+    Center,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OverflowMode {
+    Default,
+    Safe,
+    Unsafe,
+}
+
+fn resolve_alignment_axis(
+    is_block_axis: bool,
+    style: &mango_css::ComputedStyle,
+    cb_wm: WritingMode,
+    cb_dir: Direction,
+    elem_wm: WritingMode,
+    elem_dir: Direction,
+) -> (ResolvedAlignment, OverflowMode) {
+    if is_block_axis {
+        let align = style.align_self();
+        match align {
+            AlignSelf::Auto | AlignSelf::Normal | AlignSelf::Stretch => {
+                (ResolvedAlignment::Start, OverflowMode::Default)
+            }
+            AlignSelf::FlexStart | AlignSelf::Start | AlignSelf::Baseline => {
+                (ResolvedAlignment::Start, OverflowMode::Default)
+            }
+            AlignSelf::FlexEnd | AlignSelf::End | AlignSelf::LastBaseline => {
+                (ResolvedAlignment::End, OverflowMode::Default)
+            }
+            AlignSelf::Center => (ResolvedAlignment::Center, OverflowMode::Default),
+            AlignSelf::SelfStart => {
+                let start_is_start = if cb_wm.is_vertical() {
+                    let cb_is_rl = matches!(cb_wm, WritingMode::VerticalRl | WritingMode::SidewaysRl);
+                    let elem_is_rl = if elem_wm.is_vertical() {
+                        matches!(elem_wm, WritingMode::VerticalRl | WritingMode::SidewaysRl)
+                    } else {
+                        elem_dir == Direction::Rtl
+                    };
+                    cb_is_rl == elem_is_rl
+                } else if elem_wm.is_vertical() {
+                    elem_dir != Direction::Rtl && elem_wm != WritingMode::SidewaysLr
+                } else {
+                    true
+                };
+                if start_is_start {
+                    (ResolvedAlignment::Start, OverflowMode::Default)
+                } else {
+                    (ResolvedAlignment::End, OverflowMode::Default)
+                }
+            }
+            AlignSelf::SelfEnd => {
+                let start_is_start = if cb_wm.is_vertical() {
+                    let cb_is_rl = matches!(cb_wm, WritingMode::VerticalRl | WritingMode::SidewaysRl);
+                    let elem_is_rl = if elem_wm.is_vertical() {
+                        matches!(elem_wm, WritingMode::VerticalRl | WritingMode::SidewaysRl)
+                    } else {
+                        elem_dir == Direction::Rtl
+                    };
+                    cb_is_rl == elem_is_rl
+                } else if elem_wm.is_vertical() {
+                    elem_dir != Direction::Rtl && elem_wm != WritingMode::SidewaysLr
+                } else {
+                    true
+                };
+                if !start_is_start {
+                    (ResolvedAlignment::Start, OverflowMode::Default)
+                } else {
+                    (ResolvedAlignment::End, OverflowMode::Default)
+                }
+            }
+            AlignSelf::SafeCenter => (ResolvedAlignment::Center, OverflowMode::Safe),
+            AlignSelf::SafeFlexStart | AlignSelf::SafeStart => {
+                (ResolvedAlignment::Start, OverflowMode::Safe)
+            }
+            AlignSelf::SafeFlexEnd | AlignSelf::SafeEnd => {
+                (ResolvedAlignment::End, OverflowMode::Safe)
+            }
+            AlignSelf::SafeSelfStart => {
+                let mut s = (*style).clone();
+                s.rare_flex_mut().align_self = AlignSelf::SelfStart;
+                let (r, _) = resolve_alignment_axis(is_block_axis, &s, cb_wm, cb_dir, elem_wm, elem_dir);
+                (r, OverflowMode::Safe)
+            }
+            AlignSelf::SafeSelfEnd => {
+                let mut s = (*style).clone();
+                s.rare_flex_mut().align_self = AlignSelf::SelfEnd;
+                let (r, _) = resolve_alignment_axis(is_block_axis, &s, cb_wm, cb_dir, elem_wm, elem_dir);
+                (r, OverflowMode::Safe)
+            }
+            AlignSelf::UnsafeCenter => (ResolvedAlignment::Center, OverflowMode::Unsafe),
+            AlignSelf::UnsafeFlexStart | AlignSelf::UnsafeStart => {
+                (ResolvedAlignment::Start, OverflowMode::Unsafe)
+            }
+            AlignSelf::UnsafeFlexEnd | AlignSelf::UnsafeEnd => {
+                (ResolvedAlignment::End, OverflowMode::Unsafe)
+            }
+            AlignSelf::UnsafeSelfStart => {
+                let mut s = (*style).clone();
+                s.rare_flex_mut().align_self = AlignSelf::SelfStart;
+                let (r, _) = resolve_alignment_axis(is_block_axis, &s, cb_wm, cb_dir, elem_wm, elem_dir);
+                (r, OverflowMode::Unsafe)
+            }
+            AlignSelf::UnsafeSelfEnd => {
+                let mut s = (*style).clone();
+                s.rare_flex_mut().align_self = AlignSelf::SelfEnd;
+                let (r, _) = resolve_alignment_axis(is_block_axis, &s, cb_wm, cb_dir, elem_wm, elem_dir);
+                (r, OverflowMode::Unsafe)
+            }
+        }
+    } else {
+        // Inline axis
+        let justify = style.justify_self();
+        match justify {
+            JustifySelf::Auto | JustifySelf::Normal | JustifySelf::Stretch => {
+                (ResolvedAlignment::Start, OverflowMode::Default)
+            }
+            JustifySelf::FlexStart | JustifySelf::Start | JustifySelf::Baseline => {
+                (ResolvedAlignment::Start, OverflowMode::Default)
+            }
+            JustifySelf::FlexEnd | JustifySelf::End | JustifySelf::LastBaseline => {
+                (ResolvedAlignment::End, OverflowMode::Default)
+            }
+            JustifySelf::Center => (ResolvedAlignment::Center, OverflowMode::Default),
+            JustifySelf::Left => {
+                if cb_wm.is_vertical() {
+                    (ResolvedAlignment::Start, OverflowMode::Default)
+                } else if cb_dir == Direction::Rtl {
+                    (ResolvedAlignment::End, OverflowMode::Default)
+                } else {
+                    (ResolvedAlignment::Start, OverflowMode::Default)
+                }
+            }
+            JustifySelf::Right => {
+                if cb_wm.is_vertical() {
+                    (ResolvedAlignment::End, OverflowMode::Default)
+                } else if cb_dir == Direction::Rtl {
+                    (ResolvedAlignment::Start, OverflowMode::Default)
+                } else {
+                    (ResolvedAlignment::End, OverflowMode::Default)
+                }
+            }
+            JustifySelf::SelfStart => {
+                let start_is_start = if cb_wm.is_vertical() {
+                    let cb_is_bottom = cb_dir == Direction::Rtl;
+                    let elem_is_bottom = if elem_wm.is_vertical() {
+                        elem_dir == Direction::Rtl || elem_wm == WritingMode::SidewaysLr
+                    } else {
+                        false
+                    };
+                    cb_is_bottom == elem_is_bottom
+                } else {
+                    let cb_is_right = cb_dir == Direction::Rtl;
+                    let elem_is_right = if elem_wm.is_vertical() {
+                        matches!(elem_wm, WritingMode::VerticalRl | WritingMode::SidewaysRl)
+                    } else {
+                        elem_dir == Direction::Rtl
+                    };
+                    cb_is_right == elem_is_right
+                };
+                if start_is_start {
+                    (ResolvedAlignment::Start, OverflowMode::Default)
+                } else {
+                    (ResolvedAlignment::End, OverflowMode::Default)
+                }
+            }
+            JustifySelf::SelfEnd => {
+                let start_is_start = if cb_wm.is_vertical() {
+                    let cb_is_bottom = cb_dir == Direction::Rtl;
+                    let elem_is_bottom = if elem_wm.is_vertical() {
+                        elem_dir == Direction::Rtl || elem_wm == WritingMode::SidewaysLr
+                    } else {
+                        false
+                    };
+                    cb_is_bottom == elem_is_bottom
+                } else {
+                    let cb_is_right = cb_dir == Direction::Rtl;
+                    let elem_is_right = if elem_wm.is_vertical() {
+                        matches!(elem_wm, WritingMode::VerticalRl | WritingMode::SidewaysRl)
+                    } else {
+                        elem_dir == Direction::Rtl
+                    };
+                    cb_is_right == elem_is_right
+                };
+                if !start_is_start {
+                    (ResolvedAlignment::Start, OverflowMode::Default)
+                } else {
+                    (ResolvedAlignment::End, OverflowMode::Default)
+                }
+            }
+            JustifySelf::SafeCenter => (ResolvedAlignment::Center, OverflowMode::Safe),
+            JustifySelf::SafeFlexStart | JustifySelf::SafeStart => {
+                (ResolvedAlignment::Start, OverflowMode::Safe)
+            }
+            JustifySelf::SafeFlexEnd | JustifySelf::SafeEnd => {
+                (ResolvedAlignment::End, OverflowMode::Safe)
+            }
+            JustifySelf::SafeSelfStart => {
+                let mut s = (*style).clone();
+                s.rare_flex_mut().justify_self = JustifySelf::SelfStart;
+                let (r, _) = resolve_alignment_axis(is_block_axis, &s, cb_wm, cb_dir, elem_wm, elem_dir);
+                (r, OverflowMode::Safe)
+            }
+            JustifySelf::SafeSelfEnd => {
+                let mut s = (*style).clone();
+                s.rare_flex_mut().justify_self = JustifySelf::SelfEnd;
+                let (r, _) = resolve_alignment_axis(is_block_axis, &s, cb_wm, cb_dir, elem_wm, elem_dir);
+                (r, OverflowMode::Safe)
+            }
+            JustifySelf::UnsafeCenter => (ResolvedAlignment::Center, OverflowMode::Unsafe),
+            JustifySelf::UnsafeFlexStart | JustifySelf::UnsafeStart => {
+                (ResolvedAlignment::Start, OverflowMode::Unsafe)
+            }
+            JustifySelf::UnsafeFlexEnd | JustifySelf::UnsafeEnd => {
+                (ResolvedAlignment::End, OverflowMode::Unsafe)
+            }
+            JustifySelf::UnsafeSelfStart => {
+                let mut s = (*style).clone();
+                s.rare_flex_mut().justify_self = JustifySelf::SelfStart;
+                let (r, _) = resolve_alignment_axis(is_block_axis, &s, cb_wm, cb_dir, elem_wm, elem_dir);
+                (r, OverflowMode::Unsafe)
+            }
+            JustifySelf::UnsafeSelfEnd => {
+                let mut s = (*style).clone();
+                s.rare_flex_mut().justify_self = JustifySelf::SelfEnd;
+                let (r, _) = resolve_alignment_axis(is_block_axis, &s, cb_wm, cb_dir, elem_wm, elem_dir);
+                (r, OverflowMode::Unsafe)
+            }
+        }
+    }
+}
+
+fn compute_aligned_offset(
+    imcb_min: f32,
+    imcb_max: f32,
+    cb_min: f32,
+    cb_max: f32,
+    item_border_box_size: f32,
+    margin_start: f32,
+    margin_end: f32,
+    alignment: ResolvedAlignment,
+    overflow: OverflowMode,
+    start_is_min_coord: bool,
+) -> f32 {
+    let item_margin_box_size = item_border_box_size + margin_start + margin_end;
+    let imcb_size = (imcb_max - imcb_min).max(0.0);
+    let limit_min = imcb_min.min(cb_min);
+    let limit_max = imcb_max.max(cb_max);
+
+    // If safe alignment and item overflows IMCB, fall back to Start
+    let effective_alignment = if overflow == OverflowMode::Safe && item_margin_box_size > imcb_size {
+        ResolvedAlignment::Start
+    } else {
+        alignment
+    };
+
+    let target_min = match (effective_alignment, start_is_min_coord) {
+        (ResolvedAlignment::Start, true) | (ResolvedAlignment::End, false) => imcb_min,
+        (ResolvedAlignment::End, true) | (ResolvedAlignment::Start, false) => {
+            imcb_max - item_margin_box_size
+        }
+        (ResolvedAlignment::Center, _) => imcb_min + (imcb_size - item_margin_box_size) / 2.0,
+    };
+
+    let resolved_min = match overflow {
+        OverflowMode::Unsafe => target_min,
+        OverflowMode::Safe => {
+            if start_is_min_coord {
+                target_min.max(limit_min)
+            } else {
+                target_min.min(limit_max - item_margin_box_size)
+            }
+        }
+        OverflowMode::Default => {
+            if start_is_min_coord {
+                let target_max = target_min + item_margin_box_size;
+                if target_max > limit_max {
+                    let shifted = target_min - (target_max - limit_max);
+                    shifted.max(limit_min)
+                } else if target_min < limit_min {
+                    limit_min
+                } else {
+                    target_min
+                }
+            } else if target_min < limit_min {
+                let shifted = target_min + (limit_min - target_min);
+                shifted.min(limit_max - item_margin_box_size)
+            } else if target_min + item_margin_box_size > limit_max {
+                limit_max - item_margin_box_size
+            } else {
+                target_min
+            }
+        }
+    };
+
+    if start_is_min_coord {
+        resolved_min + margin_start
+    } else {
+        resolved_min + margin_end
     }
 }
 
@@ -120,19 +549,6 @@ pub(crate) fn layout_positioned_element(
     containing_block: &Dimensions,
     float_ctx: &mut FloatContext,
 ) {
-    if std::env::var("WPT_TEST_FILTER")
-        .map(|f| f.contains("vrl-rtl-rtl-in-multicol"))
-        .unwrap_or(false)
-    {
-        eprintln!(
-            "LAYOUT_POSITIONED_ELEMENT ENTRY: tag={:?} id={:?} inline_id={:?} current_origin={:?} static_pos={:?}",
-            box_node.tag_name,
-            box_node.node_id,
-            box_node.containing_inline_id,
-            box_node.dimensions.content.origin,
-            box_node.static_position
-        );
-    }
     if box_node.static_position.is_none() {
         box_node.static_position = Some(box_node.dimensions.content.origin);
     }
@@ -142,7 +558,10 @@ pub(crate) fn layout_positioned_element(
     let static_x = static_pt.x;
     let static_y = static_pt.y;
 
-    let style = box_node.style.clone().unwrap_or_default();
+    let style = box_node
+        .style
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(mango_css::ComputedStyle::default()));
     let font_size = style.font_size;
     let root_font_size = style.root_font_size;
     let (vp_w, vp_h) = mango_css::values::get_current_viewport();
@@ -185,7 +604,41 @@ pub(crate) fn layout_positioned_element(
         cb.padding_box()
     };
 
-    let abspos_cb = Dimensions::new(pad_box);
+    let cb_wm = if style.position == Position::Fixed && custom_cb_copy.is_none() && !is_top_layer {
+        WritingMode::HorizontalTb
+    } else {
+        box_node
+            .containing_block_writing_mode
+            .unwrap_or(WritingMode::HorizontalTb)
+    };
+    let cb_dir = box_node
+        .containing_block_direction
+        .unwrap_or(style.direction);
+
+    let mut style_mut = (*style).clone();
+    let elem_wm = style_mut.writing_mode;
+    let elem_dir = style_mut.direction;
+    resolve_logical_insets(&mut style_mut, cb_wm, elem_dir);
+    let style = std::sync::Arc::new(style_mut);
+    box_node.style = Some(style.clone());
+
+    let is_x_block_axis = cb_wm.is_vertical();
+    let start_is_min_x = if is_x_block_axis {
+        !matches!(cb_wm, WritingMode::VerticalRl | WritingMode::SidewaysRl)
+    } else {
+        cb_dir != Direction::Rtl
+    };
+
+    let is_y_block_axis = !cb_wm.is_vertical();
+    let start_is_min_y = if is_y_block_axis {
+        true
+    } else {
+        cb_dir != Direction::Rtl
+    };
+
+    let mut abspos_cb = Dimensions::new(pad_box);
+    abspos_cb.writing_mode = cb_wm;
+    abspos_cb.direction = cb_dir;
     let sizing_cb = if style.position == Position::Absolute {
         &abspos_cb
     } else {
@@ -200,53 +653,59 @@ pub(crate) fn layout_positioned_element(
     let pad_w = pad_box.width();
     let pad_h = pad_box.height();
 
+    let implicit_anchor = box_node.get_attribute("anchor").map(str::to_string);
+    let default_anchor = style
+        .position_anchor()
+        .filter(|a| *a != "auto")
+        .or(implicit_anchor.as_deref());
+
     let calc_left_px = |l: &Length| -> f32 {
-        if let Some(target_x) = resolve_anchor_coord(l, true, style.position_anchor.as_ref()) {
+        if let Some(target_x) = resolve_anchor_coord(l, true, default_anchor) {
             target_x - pad_box.x()
         } else {
             l.to_px_with_viewport(font_size, root_font_size, pad_w, pad_h)
         }
     };
     let calc_right_px = |l: &Length| -> f32 {
-        if let Some(target_x) = resolve_anchor_coord(l, true, style.position_anchor.as_ref()) {
+        if let Some(target_x) = resolve_anchor_coord(l, true, default_anchor) {
             pad_box.right() - target_x
         } else {
             l.to_px_with_viewport(font_size, root_font_size, pad_w, pad_h)
         }
     };
     let calc_top_px = |l: &Length| -> f32 {
-        if let Some(target_y) = resolve_anchor_coord(l, false, style.position_anchor.as_ref()) {
+        if let Some(target_y) = resolve_anchor_coord(l, false, default_anchor) {
             target_y - pad_box.y()
         } else {
             l.to_px_with_viewport(font_size, root_font_size, pad_h, pad_h)
         }
     };
     let calc_bottom_px = |l: &Length| -> f32 {
-        if let Some(target_y) = resolve_anchor_coord(l, false, style.position_anchor.as_ref()) {
+        if let Some(target_y) = resolve_anchor_coord(l, false, default_anchor) {
             pad_box.bottom() - target_y
         } else {
             l.to_px_with_viewport(font_size, root_font_size, pad_h, pad_h)
         }
     };
-
-    let cb_wm = if style.position == Position::Fixed && custom_cb_copy.is_none() && !is_top_layer {
-        WritingMode::HorizontalTb
-    } else {
-        box_node
-            .containing_block_writing_mode
-            .unwrap_or(WritingMode::HorizontalTb)
-    };
     let is_table =
         matches!(style.display, Display::Table) || box_node.tag_name.as_deref() == Some("table");
     let (allows_stretch_w, allows_stretch_h) = if cb_wm.is_vertical() {
         (
-            !is_table && matches!(style.align_self, AlignSelf::Auto | AlignSelf::Stretch),
-            !is_table && matches!(style.justify_self, JustifySelf::Auto | JustifySelf::Stretch),
+            !is_table && matches!(style.align_self(), AlignSelf::Auto | AlignSelf::Stretch),
+            !is_table
+                && matches!(
+                    style.justify_self(),
+                    JustifySelf::Auto | JustifySelf::Stretch
+                ),
         )
     } else {
         (
-            !is_table && matches!(style.justify_self, JustifySelf::Auto | JustifySelf::Stretch),
-            !is_table && matches!(style.align_self, AlignSelf::Auto | AlignSelf::Stretch),
+            !is_table
+                && matches!(
+                    style.justify_self(),
+                    JustifySelf::Auto | JustifySelf::Stretch
+                ),
+            !is_table && matches!(style.align_self(), AlignSelf::Auto | AlignSelf::Stretch),
         )
     };
 
@@ -380,6 +839,8 @@ pub(crate) fn layout_positioned_element(
     let border_box_w = box_node.dimensions.border_box().width();
     let border_box_h = box_node.dimensions.border_box().height();
 
+    let is_bottom_anchored_static_y = box_node.is_static_bottom_anchored;
+
     let border_box_x = if !is_left_auto && !is_right_auto {
         let left_px = calc_left_px(&style.left);
         let right_px = calc_right_px(&style.right);
@@ -402,7 +863,26 @@ pub(crate) fn layout_positioned_element(
         } else {
             box_node.dimensions.margin.left = margin_l;
             box_node.dimensions.margin.right = margin_r;
-            pad_box.x() + left_px + margin_l
+            let (align_x, overflow_x) = resolve_alignment_axis(
+                is_x_block_axis,
+                &style,
+                cb_wm,
+                cb_dir,
+                elem_wm,
+                elem_dir,
+            );
+            compute_aligned_offset(
+                pad_box.x() + left_px,
+                pad_box.right() - right_px,
+                pad_box.x(),
+                pad_box.right(),
+                border_box_w,
+                if start_is_min_x { margin_l } else { margin_r },
+                if start_is_min_x { margin_r } else { margin_l },
+                align_x,
+                overflow_x,
+                start_is_min_x,
+            )
         }
     } else if !is_left_auto {
         let left_px = calc_left_px(&style.left);
@@ -433,7 +913,11 @@ pub(crate) fn layout_positioned_element(
             || static_x != 0.0
             || containing_block.content.x() == 0.0
         {
-            static_x
+            if !style.writing_mode.is_vertical() && is_bottom_anchored_static_y {
+                static_x - border_box_w
+            } else {
+                static_x
+            }
         } else {
             containing_block.content.x()
         };
@@ -442,8 +926,6 @@ pub(crate) fn layout_positioned_element(
 
     let is_bottom_anchored_auto_height =
         is_top_auto && !is_bottom_auto && style.height == Length::Auto;
-
-    let is_bottom_anchored_static_y = box_node.is_static_bottom_anchored;
 
     let border_box_y = if !is_top_auto && !is_bottom_auto {
         let top_px = calc_top_px(&style.top);
@@ -467,7 +949,26 @@ pub(crate) fn layout_positioned_element(
         } else {
             box_node.dimensions.margin.top = margin_t;
             box_node.dimensions.margin.bottom = margin_b;
-            pad_box.y() + top_px + margin_t
+            let (align_y, overflow_y) = resolve_alignment_axis(
+                is_y_block_axis,
+                &style,
+                cb_wm,
+                cb_dir,
+                elem_wm,
+                elem_dir,
+            );
+            compute_aligned_offset(
+                pad_box.y() + top_px,
+                pad_box.bottom() - bottom_px,
+                pad_box.y(),
+                pad_box.bottom(),
+                border_box_h,
+                if start_is_min_y { margin_t } else { margin_b },
+                if start_is_min_y { margin_b } else { margin_t },
+                align_y,
+                overflow_y,
+                start_is_min_y,
+            )
         }
     } else if !is_top_auto {
         let top_px = calc_top_px(&style.top);
@@ -540,8 +1041,8 @@ pub(crate) fn layout_positioned_element(
         || final_box_x + border_box_w > pad_box.right()
         || final_box_x < pad_box.x();
 
-    if overflows && !style.position_try_fallbacks.is_empty() {
-        for fallback in &style.position_try_fallbacks {
+    if overflows && !style.position_try_fallbacks().is_empty() {
+        for fallback in style.position_try_fallbacks() {
             let fb_clean = fallback.trim();
             if fb_clean.eq_ignore_ascii_case("flip-block") {
                 if let Length::Anchor {
@@ -562,7 +1063,7 @@ pub(crate) fn layout_positioned_element(
                             offset,
                         },
                         false,
-                        style.position_anchor.as_ref(),
+                        default_anchor,
                     ) {
                         let test_y = if side == mango_css::values::AnchorSide::Bottom {
                             target_y - margin_b - border_box_h
@@ -594,7 +1095,7 @@ pub(crate) fn layout_positioned_element(
                             offset,
                         },
                         true,
-                        style.position_anchor.as_ref(),
+                        default_anchor,
                     ) {
                         let test_x = if side == mango_css::values::AnchorSide::Right {
                             target_x - margin_r - border_box_w
@@ -616,16 +1117,6 @@ pub(crate) fn layout_positioned_element(
         final_box_x + box_node.dimensions.border.left + box_node.dimensions.padding.left;
     let content_y = final_box_y + box_node.dimensions.border.top + box_node.dimensions.padding.top;
     box_node.dimensions.content.origin = Point::new(content_x, content_y);
-
-    // A positioned element may have been laid out once at its static position
-    // before its containing block and offsets were resolved. Rebuild its
-    // formatting descendants from the preserved source children so stale
-    // text/inline boxes are not painted at both the static and final origins.
-    if let Some(ref raw_children) = box_node.raw_children {
-        box_node.children = raw_children.clone();
-    } else if !box_node.children.is_empty() {
-        box_node.raw_children = Some(box_node.children.clone());
-    }
 
     let is_flex_or_grid = matches!(
         style.display,
@@ -698,7 +1189,26 @@ pub(crate) fn layout_positioned_element(
         } else {
             box_node.dimensions.margin.top = margin_t;
             box_node.dimensions.margin.bottom = margin_b;
-            pad_box.y() + top_px + margin_t
+            let (align_y, overflow_y) = resolve_alignment_axis(
+                is_y_block_axis,
+                &style,
+                cb_wm,
+                cb_dir,
+                elem_wm,
+                elem_dir,
+            );
+            compute_aligned_offset(
+                pad_box.y() + top_px,
+                pad_box.bottom() - bottom_px,
+                pad_box.y(),
+                pad_box.bottom(),
+                actual_border_box_h,
+                if start_is_min_y { margin_t } else { margin_b },
+                if start_is_min_y { margin_b } else { margin_t },
+                align_y,
+                overflow_y,
+                start_is_min_y,
+            )
         };
         let actual_content_y =
             actual_box_y + box_node.dimensions.border.top + box_node.dimensions.padding.top;
@@ -732,7 +1242,26 @@ pub(crate) fn layout_positioned_element(
         } else {
             box_node.dimensions.margin.left = margin_l;
             box_node.dimensions.margin.right = margin_r;
-            pad_box.x() + left_px + margin_l
+            let (align_x, overflow_x) = resolve_alignment_axis(
+                is_x_block_axis,
+                &style,
+                cb_wm,
+                cb_dir,
+                elem_wm,
+                elem_dir,
+            );
+            compute_aligned_offset(
+                pad_box.x() + left_px,
+                pad_box.right() - right_px,
+                pad_box.x(),
+                pad_box.right(),
+                actual_border_box_w,
+                if start_is_min_x { margin_l } else { margin_r },
+                if start_is_min_x { margin_r } else { margin_l },
+                align_x,
+                overflow_x,
+                start_is_min_x,
+            )
         };
         let actual_content_x =
             actual_box_x + box_node.dimensions.border.left + box_node.dimensions.padding.left;
@@ -744,31 +1273,67 @@ pub(crate) fn layout_positioned_element(
     }
 
     let is_static_y = is_top_auto && is_bottom_auto;
-    if is_static_y
-        && !is_top_layer
-        && style.writing_mode.is_vertical()
-        && is_bottom_anchored_static_y
-    {
-        let actual_border_box_h = box_node.dimensions.border_box().height();
-        let actual_box_y = static_y - actual_border_box_h + margin_t;
-        let actual_content_y =
-            actual_box_y + box_node.dimensions.border.top + box_node.dimensions.padding.top;
-        let dy = actual_content_y - box_node.dimensions.content.y();
-        if dy.abs() > 0.001 {
-            box_node.dimensions.content.origin.y = actual_content_y;
-            shift_descendants(box_node, 0.0, dy);
+    if is_static_y && !is_top_layer {
+        if let Some(sp_rect) = box_node.static_position_rect {
+            let (align_y, _) = resolve_alignment_axis(
+                is_y_block_axis,
+                &style,
+                cb_wm,
+                cb_dir,
+                elem_wm,
+                elem_dir,
+            );
+            let actual_border_box_h = box_node.dimensions.border_box().height();
+            let actual_base_y = if is_y_block_axis {
+                match align_y {
+                    ResolvedAlignment::Start => sp_rect.y(),
+                    ResolvedAlignment::End => sp_rect.y() - actual_border_box_h,
+                    ResolvedAlignment::Center => sp_rect.y() - actual_border_box_h / 2.0,
+                }
+            } else {
+                let span_h = sp_rect.height();
+                if start_is_min_y {
+                    match align_y {
+                        ResolvedAlignment::Start => sp_rect.y(),
+                        ResolvedAlignment::End => sp_rect.y() + span_h - actual_border_box_h,
+                        ResolvedAlignment::Center => sp_rect.y() + (span_h - actual_border_box_h) / 2.0,
+                    }
+                } else {
+                    match align_y {
+                        ResolvedAlignment::Start => sp_rect.y() + span_h - actual_border_box_h,
+                        ResolvedAlignment::End => sp_rect.y(),
+                        ResolvedAlignment::Center => sp_rect.y() + (span_h - actual_border_box_h) / 2.0,
+                    }
+                }
+            };
+            let actual_box_y = actual_base_y + margin_t;
+            let actual_content_y =
+                actual_box_y + box_node.dimensions.border.top + box_node.dimensions.padding.top;
+            let dy = actual_content_y - box_node.dimensions.content.y();
+            if dy.abs() > 0.001 {
+                box_node.dimensions.content.origin.y = actual_content_y;
+                shift_descendants(box_node, 0.0, dy);
+            }
+        } else if style.writing_mode.is_vertical() && is_bottom_anchored_static_y {
+            let actual_border_box_h = box_node.dimensions.border_box().height();
+            let actual_box_y = static_y - actual_border_box_h + margin_t;
+            let actual_content_y =
+                actual_box_y + box_node.dimensions.border.top + box_node.dimensions.padding.top;
+            let dy = actual_content_y - box_node.dimensions.content.y();
+            if dy.abs() > 0.001 {
+                box_node.dimensions.content.origin.y = actual_content_y;
+                shift_descendants(box_node, 0.0, dy);
+            }
         }
     }
 
-    if let Some(name) = &style.anchor_name {
+    if let Some(name) = style.anchor_name() {
         register_anchor(name, box_node.dimensions.border_box());
     }
+    collect_anchors(box_node);
 
     // Flex and Grid already lay out their out-of-flow positioned children at the end of their pass
     if !is_flex_or_grid {
         layout_positioned_children(box_node, float_ctx);
     }
-
-    // Release unflattened static backup children now that positioned layout is complete
-    box_node.raw_children = None;
 }

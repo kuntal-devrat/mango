@@ -189,7 +189,7 @@ fn test_position_sticky_4_directions() {
 fn test_column_span_all_partitioning() {
     let mut container = LayoutBox::new(BoxType::BlockNode, None);
     let mut style = ComputedStyle::default();
-    style.column_count = Some(2);
+    style.rare_layout_mut().column_count = Some(2);
     style.width = Length::Px(400.0);
     container.style = Some(style.into());
     container.dimensions.content = Rect::new(0.0, 0.0, 400.0, 0.0);
@@ -203,7 +203,7 @@ fn test_column_span_all_partitioning() {
     // Item 2: spanning element across all columns
     let mut span_all = LayoutBox::new(BoxType::BlockNode, None);
     let mut s2 = ComputedStyle::default();
-    s2.column_span = ColumnSpan::All;
+    s2.rare_layout_mut().column_span = ColumnSpan::All;
     s2.height = Length::Px(40.0);
     span_all.style = Some(s2.into());
 
@@ -239,7 +239,7 @@ fn test_column_span_all_partitioning() {
 fn test_block_fragmentation_with_break_avoid() {
     let mut container = LayoutBox::new(BoxType::BlockNode, None);
     let mut style = ComputedStyle::default();
-    style.column_count = Some(2);
+    style.rare_layout_mut().column_count = Some(2);
     style.width = Length::Px(400.0);
     container.style = Some(style.into());
     container.dimensions.content = Rect::new(0.0, 0.0, 400.0, 0.0);
@@ -254,7 +254,7 @@ fn test_block_fragmentation_with_break_avoid() {
     let mut item2 = LayoutBox::new(BoxType::BlockNode, None);
     let mut s2 = ComputedStyle::default();
     s2.height = Length::Px(60.0);
-    s2.break_inside = BreakInside::Avoid;
+    s2.rare_layout_mut().break_inside = BreakInside::Avoid;
     item2.style = Some(s2.into());
 
     container.children.push(item1);
@@ -335,7 +335,7 @@ fn test_block_aspect_ratio_derives_height() {
     let mut style = ComputedStyle::default();
     style.width = Length::Px(300.0);
     style.height = Length::Auto;
-    style.aspect_ratio = Some(16.0 / 9.0);
+    style.rare_box_mut().aspect_ratio = Some(16.0 / 9.0);
     div.style = Some(style.into());
 
     let mut float_ctx = FloatContext::new();
@@ -352,7 +352,7 @@ fn test_block_aspect_ratio_derives_width() {
     let mut style = ComputedStyle::default();
     style.width = Length::Auto;
     style.height = Length::Px(168.75);
-    style.aspect_ratio = Some(16.0 / 9.0);
+    style.rare_box_mut().aspect_ratio = Some(16.0 / 9.0);
     div.style = Some(style.into());
 
     let mut float_ctx = FloatContext::new();

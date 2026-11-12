@@ -57,6 +57,7 @@ pub struct RenderLayer {
     pub pixels: Option<Vec<u32>>,
     pub is_dirty: bool,
     pub opacity: f32,
+    pub transform: Option<[f32; 6]>,
     pub version: u64,
     pub promotion_reason: Option<LayerPromotionReason>,
 }
@@ -78,6 +79,7 @@ impl RenderLayer {
             pixels: Some(vec![0; num_pixels]),
             is_dirty: true,
             opacity: 1.0,
+            transform: None,
             version: 0,
             promotion_reason: None,
         }
@@ -101,6 +103,7 @@ impl RenderLayer {
             pixels: None,
             is_dirty: true,
             opacity: 1.0,
+            transform: None,
             version: 0,
             promotion_reason: None,
         }
@@ -118,11 +121,12 @@ impl RenderLayer {
             bounds,
             scroll_offset: (0.0, 0.0),
             display_list: DisplayList::new(),
-            damage: DamageRegion::from_rect(bounds),
+            damage: DamageRegion::full(w as f32, h as f32),
             tile_grid: None,
             pixels: Some(vec![0; num_pixels]),
             is_dirty: true,
             opacity: 1.0,
+            transform: None,
             version: 0,
             promotion_reason: None,
         }
@@ -140,13 +144,30 @@ impl RenderLayer {
             bounds,
             scroll_offset: (0.0, 0.0),
             display_list: DisplayList::new(),
-            damage: DamageRegion::from_rect(bounds),
+            damage: DamageRegion::full(w as f32, h as f32),
             tile_grid: None,
             pixels: Some(vec![0; num_pixels]),
             is_dirty: true,
             opacity: 1.0,
+            transform: None,
             version: 0,
             promotion_reason: Some(reason),
+        }
+    }
+
+    /// Updates the transform matrix of this layer without invalidating cached rasterized pixels.
+    pub fn set_transform(&mut self, transform: Option<[f32; 6]>) {
+        if self.transform != transform {
+            self.transform = transform;
+            self.version = self.version.wrapping_add(1);
+        }
+    }
+
+    /// Updates the opacity of this layer without invalidating cached rasterized pixels.
+    pub fn set_opacity(&mut self, opacity: f32) {
+        if (self.opacity - opacity).abs() > f32::EPSILON {
+            self.opacity = opacity;
+            self.version = self.version.wrapping_add(1);
         }
     }
 
@@ -161,7 +182,7 @@ impl RenderLayer {
 
     /// Marks the entire layer as damaged.
     pub fn invalidate_all(&mut self) {
-        self.damage = DamageRegion::from_rect(self.bounds);
+        self.damage = DamageRegion::full(self.bounds.width(), self.bounds.height());
         self.is_dirty = true;
         if let Some(grid) = &mut self.tile_grid {
             grid.invalidate_all();
@@ -203,7 +224,7 @@ impl RenderLayer {
                         current_frame,
                         max_tiles,
                     );
-                    grid.prune_unused_tiles(current_frame, 15);
+                    grid.prune_unused_tiles(current_frame, 120);
                     pending = grid.has_dirty_visible_tiles(viewport);
                 }
                 self.version = self.version.wrapping_add(1);
@@ -426,5 +447,29 @@ mod tests {
         assert!(grid.get_tile(crate::tile::TileCoord::new(0, 15)).is_some());
         // Tile (0, 0) idle for 199 frames (> 120 max_idle) must be pruned to save RAM!
         assert!(grid.get_tile(crate::tile::TileCoord::new(0, 0)).is_none());
+    }
+
+    #[test]
+    fn test_promoted_layer_transform_and_opacity_update_without_dirtying() {
+        let mut layer = RenderLayer::new_promoted(
+            Rect::new(10.0, 10.0, 50.0, 50.0),
+            LayerPromotionReason::WillChangeTransform,
+        );
+        layer.rasterize_if_dirty(Color::WHITE, 1);
+        assert!(!layer.is_dirty);
+        assert!(layer.damage.is_empty());
+        let v0 = layer.version;
+
+        // Updating transform bumps version for compositor quad upload, but does NOT mark dirty or damage
+        layer.set_transform(Some([1.0, 0.0, 0.0, 1.0, 25.0, 30.0]));
+        assert_eq!(layer.version, v0 + 1);
+        assert!(!layer.is_dirty);
+        assert!(layer.damage.is_empty());
+
+        // Updating opacity bumps version as well
+        layer.set_opacity(0.75);
+        assert_eq!(layer.version, v0 + 2);
+        assert!(!layer.is_dirty);
+        assert!(layer.damage.is_empty());
     }
 }

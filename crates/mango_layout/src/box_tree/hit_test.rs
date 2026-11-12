@@ -7,17 +7,17 @@ use super::types::{FormControlHit, LayoutBox, MediaClickAction, MediaControlHit}
 
 fn map_point_through_transform(b: &LayoutBox, point: Point) -> Option<Point> {
     if let Some(s) = &b.style {
-        if !s.transform.is_identity() {
+        if !s.transform().is_identity() {
             let border_box = b.dimensions.border_box();
             let [a, b_mat, c, d, e, f] = s
-                .transform
+                .transform()
                 .to_matrix_with_size(border_box.width(), border_box.height());
             let ox = crate::display_list::types::resolve_origin(
-                s.transform_origin_x,
+                s.transform_origin_x(),
                 border_box.width(),
             );
             let oy = crate::display_list::types::resolve_origin(
-                s.transform_origin_y,
+                s.transform_origin_y(),
                 border_box.height(),
             );
             let cx = border_box.x() + ox;
@@ -46,7 +46,7 @@ fn box_clips_descendants(b: &LayoutBox) -> bool {
     }
     if let Some(s) = &b.style {
         matches!(
-            s.contain,
+            s.contain(),
             mango_css::values::Contain::Paint | mango_css::values::Contain::Strict
         )
     } else {
@@ -56,14 +56,18 @@ fn box_clips_descendants(b: &LayoutBox) -> bool {
 
 fn is_point_inside_box_clip(b: &LayoutBox, point: Point) -> bool {
     if let Some(s) = &b.style {
-        if s.clip_path != mango_css::values::ClipPath::None {
+        if *s.clip_path() != mango_css::values::ClipPath::None {
             let border_box = b.dimensions.border_box();
-            if !mango_render::is_point_inside_clip_path(&s.clip_path, &border_box, point.x, point.y)
-            {
+            if !mango_render::is_point_inside_clip_path(
+                &s.clip_path(),
+                &border_box,
+                point.x,
+                point.y,
+            ) {
                 return false;
             }
         }
-        if s.clip != mango_css::values::ClipRect::Auto
+        if s.clip() != mango_css::values::ClipRect::Auto
             && matches!(
                 s.position,
                 mango_css::values::Position::Absolute | mango_css::values::Position::Fixed
@@ -74,7 +78,7 @@ fn is_point_inside_box_clip(b: &LayoutBox, point: Point) -> bool {
                 right,
                 bottom,
                 left,
-            } = s.clip
+            } = s.clip()
             {
                 let fs = s.font_size;
                 let rfs = s.root_font_size;
@@ -131,14 +135,18 @@ fn point_hits_box(b: &LayoutBox, point: Point) -> bool {
         if s.pointer_events == mango_css::values::PointerEvents::None {
             return false;
         }
-        if s.clip_path != mango_css::values::ClipPath::None {
+        if *s.clip_path() != mango_css::values::ClipPath::None {
             let border_box = b.dimensions.border_box();
-            if !mango_render::is_point_inside_clip_path(&s.clip_path, &border_box, point.x, point.y)
-            {
+            if !mango_render::is_point_inside_clip_path(
+                &s.clip_path(),
+                &border_box,
+                point.x,
+                point.y,
+            ) {
                 return false;
             }
         }
-        if s.clip != mango_css::values::ClipRect::Auto
+        if s.clip() != mango_css::values::ClipRect::Auto
             && matches!(
                 s.position,
                 mango_css::values::Position::Absolute | mango_css::values::Position::Fixed
@@ -149,7 +157,7 @@ fn point_hits_box(b: &LayoutBox, point: Point) -> bool {
                 right,
                 bottom,
                 left,
-            } = s.clip
+            } = s.clip()
             {
                 let fs = s.font_size;
                 let rfs = s.root_font_size;
@@ -197,6 +205,9 @@ fn is_stacking_context_box(b: &LayoutBox) -> bool {
     b.tag_name
         .as_deref()
         .is_some_and(|t| t.eq_ignore_ascii_case("html"))
+        || b.style
+            .as_ref()
+            .is_some_and(|style| style.position != mango_css::values::Position::Static)
         || crate::display_list::paint_layer::creates_stacking_context(b, false)
 }
 
@@ -220,54 +231,54 @@ fn child_point(parent: &LayoutBox, child: &LayoutBox, local_pt: Point) -> Point 
     }
 }
 
-fn sorted_children_for_hit_test<'a>(
-    parent: &'a LayoutBox,
-) -> (Vec<&'a LayoutBox>, Vec<&'a LayoutBox>) {
+fn sorted_children_for_hit_test(parent: &LayoutBox) -> (&[usize], &[usize]) {
     if parent.children.is_empty() {
-        return (Vec::new(), Vec::new());
+        return (&[], &[]);
     }
-    let is_flex_or_grid = parent.style.as_ref().is_some_and(|s| {
-        matches!(
-            s.display,
-            mango_css::values::Display::Flex
-                | mango_css::values::Display::InlineFlex
-                | mango_css::values::Display::Grid
-                | mango_css::values::Display::InlineGrid
-        )
-    });
-    let mut sorted: Vec<(usize, &'a LayoutBox)> = parent.children.iter().enumerate().collect();
-    sorted.sort_by(|(idx_a, a), (idx_b, b)| {
-        let is_item_a = is_flex_or_grid && !a.is_out_of_flow();
-        let is_item_b = is_flex_or_grid && !b.is_out_of_flow();
-        let layer_a = crate::display_list::paint_layer::paint_layer_of(a, is_item_a);
-        let layer_b = crate::display_list::paint_layer::paint_layer_of(b, is_item_b);
-        if layer_a != layer_b {
-            return layer_b.cmp(&layer_a); // Descending paint order: top layer first
-        }
-        if is_flex_or_grid {
-            let order_a = a.style.as_ref().map(|s| s.order).unwrap_or(0);
-            let order_b = b.style.as_ref().map(|s| s.order).unwrap_or(0);
-            if order_a != order_b {
-                return order_b.cmp(&order_a);
+    let order = parent.hit_test_child_order.get_or_init(|| {
+        use crate::display_list::paint_layer::{PaintLayer, paint_layer_of};
+        let is_flex_or_grid = parent.style.as_ref().is_some_and(|s| {
+            matches!(
+                s.display,
+                mango_css::values::Display::Flex
+                    | mango_css::values::Display::InlineFlex
+                    | mango_css::values::Display::Grid
+                    | mango_css::values::Display::InlineGrid
+            )
+        });
+        let mut sorted: Vec<(usize, PaintLayer, i32)> = parent
+            .children
+            .iter()
+            .enumerate()
+            .map(|(idx, child)| {
+                let is_item = is_flex_or_grid && !child.is_out_of_flow();
+                let layer = paint_layer_of(child, is_item);
+                let order = if is_flex_or_grid {
+                    child.style.as_ref().map(|s| s.order()).unwrap_or(0)
+                } else {
+                    0
+                };
+                (idx, layer, order)
+            })
+            .collect();
+        sorted.sort_by(|(idx_a, layer_a, order_a), (idx_b, layer_b, order_b)| {
+            layer_b
+                .cmp(layer_a)
+                .then_with(|| order_b.cmp(order_a))
+                .then_with(|| idx_b.cmp(idx_a))
+        });
+
+        let mut result = super::types::HitTestChildOrder::default();
+        for (idx, layer, _) in sorted {
+            if matches!(layer, PaintLayer::NegativeZ(_)) {
+                result.negative.push(idx);
+            } else {
+                result.non_negative.push(idx);
             }
         }
-        idx_b.cmp(idx_a)
+        result
     });
-
-    let mut non_neg = Vec::with_capacity(sorted.len());
-    let mut neg = Vec::new();
-    for (_, child) in sorted {
-        let is_item = is_flex_or_grid && !child.is_out_of_flow();
-        if matches!(
-            crate::display_list::paint_layer::paint_layer_of(child, is_item),
-            crate::display_list::paint_layer::PaintLayer::NegativeZ(_)
-        ) {
-            neg.push(child);
-        } else {
-            non_neg.push(child);
-        }
-    }
-    (non_neg, neg)
+    (&order.non_negative, &order.negative)
 }
 
 impl LayoutBox {
@@ -280,7 +291,8 @@ impl LayoutBox {
 
         if inside_clip {
             let (non_neg, neg) = sorted_children_for_hit_test(self);
-            for child in non_neg {
+            for &child_idx in non_neg {
+                let child = &self.children[child_idx];
                 let child_pt = child_point(self, child, local_pt);
                 if let Some(hit) = child.hit_test(child_pt) {
                     return Some(hit);
@@ -288,7 +300,8 @@ impl LayoutBox {
             }
 
             if is_sc {
-                for child in neg {
+                for &child_idx in neg {
+                    let child = &self.children[child_idx];
                     let child_pt = child_point(self, child, local_pt);
                     if let Some(hit) = child.hit_test(child_pt) {
                         return Some(hit);
@@ -301,7 +314,8 @@ impl LayoutBox {
                 if point_hits_box(self, local_pt) {
                     return self.node_id;
                 }
-                for child in neg {
+                for &child_idx in neg {
+                    let child = &self.children[child_idx];
                     let child_pt = child_point(self, child, local_pt);
                     if let Some(hit) = child.hit_test(child_pt) {
                         return Some(hit);
@@ -344,7 +358,8 @@ impl LayoutBox {
 
         if inside_clip {
             let (non_neg, neg) = sorted_children_for_hit_test(self);
-            for child in non_neg {
+            for &child_idx in non_neg {
+                let child = &self.children[child_idx];
                 let child_pt = child_point(self, child, local_pt);
                 if let Some(target) = child.hit_test_link_full(child_pt) {
                     return Some(target);
@@ -352,7 +367,8 @@ impl LayoutBox {
             }
 
             if is_sc {
-                for child in neg {
+                for &child_idx in neg {
+                    let child = &self.children[child_idx];
                     let child_pt = child_point(self, child, local_pt);
                     if let Some(target) = child.hit_test_link_full(child_pt) {
                         return Some(target);
@@ -365,7 +381,8 @@ impl LayoutBox {
                 if let Some(target) = self_link() {
                     return Some(target);
                 }
-                for child in neg {
+                for &child_idx in neg {
+                    let child = &self.children[child_idx];
                     let child_pt = child_point(self, child, local_pt);
                     if let Some(target) = child.hit_test_link_full(child_pt) {
                         return Some(target);
@@ -417,9 +434,11 @@ impl LayoutBox {
                         })
                         .to_ascii_lowercase();
                     let click_offset_x = (local_pt.x - b.dimensions.content.x()).max(0.0);
-                    let checked = b.get_attribute("checked").is_some()
-                        || b.get_attribute("data-mango-checked")
-                            .is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1");
+                    let checked = if let Some(v) = b.get_attribute("data-mango-checked") {
+                        v.eq_ignore_ascii_case("true") || v == "1"
+                    } else {
+                        b.get_attribute("checked").is_some()
+                    };
                     return Some(FormControlHit {
                         node_id: b.node_id,
                         tag_name: tag_lower,
@@ -440,7 +459,8 @@ impl LayoutBox {
 
         if inside_clip {
             let (non_neg, neg) = sorted_children_for_hit_test(self);
-            for child in non_neg {
+            for &child_idx in non_neg {
+                let child = &self.children[child_idx];
                 let child_pt = child_point(self, child, local_pt);
                 if let Some(hit) = child.hit_test_form_control(child_pt) {
                     return Some(hit);
@@ -448,7 +468,8 @@ impl LayoutBox {
             }
 
             if is_sc {
-                for child in neg {
+                for &child_idx in neg {
+                    let child = &self.children[child_idx];
                     let child_pt = child_point(self, child, local_pt);
                     if let Some(hit) = child.hit_test_form_control(child_pt) {
                         return Some(hit);
@@ -461,7 +482,8 @@ impl LayoutBox {
                 if let Some(hit) = self_fc(self) {
                     return Some(hit);
                 }
-                for child in neg {
+                for &child_idx in neg {
+                    let child = &self.children[child_idx];
                     let child_pt = child_point(self, child, local_pt);
                     if let Some(hit) = child.hit_test_form_control(child_pt) {
                         return Some(hit);
@@ -580,7 +602,8 @@ impl LayoutBox {
 
         if inside_clip {
             let (non_neg, neg) = sorted_children_for_hit_test(self);
-            for child in non_neg {
+            for &child_idx in non_neg {
+                let child = &self.children[child_idx];
                 let child_pt = child_point(self, child, local_pt);
                 if let Some(hit) = child.hit_test_media_control(child_pt) {
                     return Some(hit);
@@ -588,7 +611,8 @@ impl LayoutBox {
             }
 
             if is_sc {
-                for child in neg {
+                for &child_idx in neg {
+                    let child = &self.children[child_idx];
                     let child_pt = child_point(self, child, local_pt);
                     if let Some(hit) = child.hit_test_media_control(child_pt) {
                         return Some(hit);
@@ -601,7 +625,8 @@ impl LayoutBox {
                 if let Some(hit) = self_media(self) {
                     return Some(hit);
                 }
-                for child in neg {
+                for &child_idx in neg {
+                    let child = &self.children[child_idx];
                     let child_pt = child_point(self, child, local_pt);
                     if let Some(hit) = child.hit_test_media_control(child_pt) {
                         return Some(hit);

@@ -415,7 +415,7 @@ fn test_anchor_positioning_and_fallbacks() {
     let mut anchor_box = LayoutBox::new(crate::box_model::BoxType::BlockNode, None);
     anchor_box.dimensions.content = Rect::new(100.0, 200.0, 120.0, 40.0);
     let mut anchor_style = ComputedStyle::default();
-    anchor_style.anchor_name = Some("--my-button".to_string());
+    anchor_style.rare_layout_mut().anchor_name = Some("--my-button".to_string());
     anchor_box.style = Some(anchor_style.into());
 
     register_anchor("--my-button", anchor_box.dimensions.border_box());
@@ -425,7 +425,7 @@ fn test_anchor_positioning_and_fallbacks() {
     tooltip_box.dimensions.content = Rect::new(0.0, 0.0, 80.0, 30.0);
     let mut tooltip_style = ComputedStyle::default();
     tooltip_style.position = Position::Absolute;
-    tooltip_style.position_anchor = Some("--my-button".to_string());
+    tooltip_style.rare_layout_mut().position_anchor = Some("--my-button".to_string());
     tooltip_style.top = Length::parse("anchor(bottom)").expect("parse anchor(bottom)");
     tooltip_style.left = Length::parse("anchor(left)").expect("parse anchor(left)");
     tooltip_box.style = Some(tooltip_style.into());
@@ -448,10 +448,10 @@ fn test_anchor_positioning_and_fallbacks() {
     flipping_tooltip.dimensions.content = Rect::new(0.0, 0.0, 100.0, 50.0);
     let mut flip_style = ComputedStyle::default();
     flip_style.position = Position::Absolute;
-    flip_style.position_anchor = Some("--bottom-btn".to_string());
+    flip_style.rare_layout_mut().position_anchor = Some("--bottom-btn".to_string());
     flip_style.top = Length::parse("anchor(bottom)").unwrap();
     // If bottom overflow occurs, flip-block should place it above the anchor (at 560 - 50 = 510)
-    flip_style.position_try_fallbacks = vec!["flip-block".to_string()];
+    flip_style.rare_layout_mut().position_try_fallbacks = vec!["flip-block".to_string()];
     flipping_tooltip.style = Some(flip_style.into());
 
     layout_positioned_element(&mut flipping_tooltip, &containing_block, &mut float_ctx);

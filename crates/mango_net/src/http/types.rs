@@ -11,6 +11,7 @@ use crate::url::Url;
 pub enum NetworkError {
     DnsResolutionFailed(String),
     ConnectionFailed(String),
+    NetworkUnreachable(String),
     TlsError(String),
     Timeout,
     HttpError(u16, String),
@@ -25,6 +26,7 @@ impl fmt::Display for NetworkError {
         match self {
             NetworkError::DnsResolutionFailed(msg) => write!(f, "DNS resolution failed: {msg}"),
             NetworkError::ConnectionFailed(msg) => write!(f, "Connection failed: {msg}"),
+            NetworkError::NetworkUnreachable(msg) => write!(f, "Network is unreachable: {msg}"),
             NetworkError::TlsError(msg) => write!(f, "TLS handshake failed: {msg}"),
             NetworkError::Timeout => write!(f, "Network request timed out"),
             NetworkError::HttpError(code, text) => write!(f, "HTTP error {code}: {text}"),
@@ -159,9 +161,33 @@ pub(crate) fn read_body_capped(body: ureq::Body) -> Result<Vec<u8>, NetworkError
             ureq::Error::ConnectionFailed => {
                 NetworkError::ConnectionFailed("Connection failed".to_string())
             }
+            ureq::Error::Io(err) => {
+                let msg = err.to_string();
+                if err.kind() == std::io::ErrorKind::NetworkUnreachable
+                    || msg.to_ascii_lowercase().contains("network is unreachable")
+                    || msg.to_ascii_lowercase().contains("network unreachable")
+                {
+                    NetworkError::NetworkUnreachable(msg)
+                } else if err.kind() == std::io::ErrorKind::ConnectionRefused {
+                    NetworkError::ConnectionFailed(format!("Connection refused: {err}"))
+                } else if err.kind() == std::io::ErrorKind::TimedOut {
+                    NetworkError::Timeout
+                } else {
+                    NetworkError::IoError(format!("Failed to read response body: {err}"))
+                }
+            }
             ureq::Error::Tls(msg) => NetworkError::TlsError(msg.to_string()),
             ureq::Error::StatusCode(code) => NetworkError::HttpError(*code, format!("HTTP {code}")),
-            other => NetworkError::IoError(format!("Failed to read response body: {other}")),
+            other => {
+                let msg = other.to_string();
+                if msg.to_ascii_lowercase().contains("network is unreachable")
+                    || msg.to_ascii_lowercase().contains("network unreachable")
+                {
+                    NetworkError::NetworkUnreachable(msg)
+                } else {
+                    NetworkError::IoError(format!("Failed to read response body: {other}"))
+                }
+            }
         })
 }
 /// Reads a ureq body in chunks up to a 50MB cap, passing each chunk to `on_chunk`.
@@ -206,15 +232,58 @@ pub(crate) fn map_ureq_error(e: ureq::Error, url: &Url) -> NetworkError {
             "Host not found: {}",
             url.host.as_deref().unwrap_or("")
         )),
-        ureq::Error::ConnectionFailed => {
-            NetworkError::ConnectionFailed("Connection failed".to_string())
+        ureq::Error::ConnectionFailed => NetworkError::ConnectionFailed(format!(
+            "Connection failed to {}",
+            url.host.as_deref().unwrap_or("server")
+        )),
+        ureq::Error::Io(err) => {
+            let msg = err.to_string();
+            let lower = msg.to_ascii_lowercase();
+            if err.kind() == std::io::ErrorKind::NetworkUnreachable
+                || lower.contains("network is unreachable")
+                || lower.contains("network unreachable")
+            {
+                NetworkError::NetworkUnreachable(format!(
+                    "Cannot reach network host {}: {}",
+                    url.host.as_deref().unwrap_or(""),
+                    err
+                ))
+            } else if lower.contains("name resolution")
+                || lower.contains("failed to lookup")
+                || lower.contains("address information")
+            {
+                NetworkError::DnsResolutionFailed(format!(
+                    "DNS lookup failed for '{}': {}",
+                    url.host.as_deref().unwrap_or(""),
+                    err
+                ))
+            } else if err.kind() == std::io::ErrorKind::ConnectionRefused {
+                NetworkError::ConnectionFailed(format!("Connection refused: {err}"))
+            } else if err.kind() == std::io::ErrorKind::TimedOut {
+                NetworkError::Timeout
+            } else {
+                NetworkError::IoError(err.to_string())
+            }
         }
         ureq::Error::Tls(msg) => NetworkError::TlsError(msg.to_string()),
         ureq::Error::StatusCode(code) => NetworkError::HttpError(code, format!("HTTP {code}")),
         ureq::Error::BodyExceedsLimit(limit) => NetworkError::Other(format!(
             "Response body exceeds {limit} byte cap (DoS protection)"
         )),
-        other => NetworkError::Other(other.to_string()),
+        other => {
+            let msg = other.to_string();
+            if msg.to_ascii_lowercase().contains("network is unreachable")
+                || msg.to_ascii_lowercase().contains("network unreachable")
+            {
+                NetworkError::NetworkUnreachable(format!(
+                    "Cannot reach network host {}: {}",
+                    url.host.as_deref().unwrap_or(""),
+                    msg
+                ))
+            } else {
+                NetworkError::Other(msg)
+            }
+        }
     }
 }
 
@@ -222,12 +291,12 @@ pub(crate) fn create_pooled_agent(timeout: Duration) -> std::sync::Arc<ureq::Age
     let config = ureq::config::Config::builder()
         .http_status_as_error(false)
         .no_delay(true)
-        .max_idle_connections(256)
-        .max_idle_connections_per_host(32)
-        .max_idle_age(Duration::from_secs(60))
+        .max_idle_connections(64)
+        .max_idle_connections_per_host(8)
+        .max_idle_age(Duration::from_secs(30))
         .timeout_global(Some(timeout))
-        .timeout_connect(Some(Duration::from_secs(10)))
-        .timeout_resolve(Some(Duration::from_secs(30)))
+        .timeout_connect(Some(Duration::from_secs(5)))
+        .timeout_resolve(Some(Duration::from_secs(4)))
         .build();
     std::sync::Arc::new(ureq::Agent::new_with_config(config))
 }

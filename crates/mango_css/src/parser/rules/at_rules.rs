@@ -1,7 +1,120 @@
 use super::super::stream::CssParser;
 use crate::parser::types::*;
+use crate::selectors::SelectorList;
 use crate::tokenizer::Token;
 use crate::values::Value;
+
+pub(crate) fn is_valid_layer_ident(ident: &str) -> bool {
+    if ident.is_empty() {
+        return false;
+    }
+    let mut chars = ident.chars();
+    let first = chars.next().unwrap();
+    if first == '-' {
+        match chars.next() {
+            Some(c) if c.is_alphabetic() || c == '_' || c == '-' || !c.is_ascii() => {}
+            _ => return false,
+        }
+    } else if !(first.is_alphabetic() || first == '_' || !first.is_ascii()) {
+        return false;
+    }
+    for c in chars {
+        if !(c.is_alphanumeric() || c == '_' || c == '-' || !c.is_ascii()) {
+            return false;
+        }
+    }
+    true
+}
+
+pub(crate) fn is_valid_layer_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    for part in trimmed.split('.') {
+        let p = part.trim();
+        if p.is_empty() || p.len() != part.len() || !is_valid_layer_ident(p) {
+            return false;
+        }
+    }
+    true
+}
+
+pub(crate) fn parse_scope_prelude(tokens: &[Token]) -> (Option<SelectorList>, Option<SelectorList>) {
+    let mut i = 0;
+    while i < tokens.len() && matches!(tokens[i], Token::Whitespace | Token::Comment(_)) {
+        i += 1;
+    }
+    if i >= tokens.len() {
+        return (None, None);
+    }
+    let mut root = None;
+    if tokens[i] == Token::OpenParen {
+        i += 1;
+        let mut depth = 1;
+        let mut root_tokens = Vec::new();
+        while i < tokens.len() && depth > 0 {
+            match &tokens[i] {
+                Token::OpenParen => {
+                    depth += 1;
+                    root_tokens.push(tokens[i].clone());
+                }
+                Token::CloseParen => {
+                    depth -= 1;
+                    if depth > 0 {
+                        root_tokens.push(tokens[i].clone());
+                    }
+                }
+                tok => {
+                    root_tokens.push(tok.clone());
+                }
+            }
+            i += 1;
+        }
+        let mut root_parser = CssParser::new(root_tokens);
+        root = Some(root_parser.parse_selector_list().unwrap_or_else(|| SelectorList::new(Vec::new())));
+    }
+    while i < tokens.len() && matches!(tokens[i], Token::Whitespace | Token::Comment(_)) {
+        i += 1;
+    }
+    let mut limit = None;
+    if i < tokens.len() {
+        if let Token::Ident(to_kw) = &tokens[i] {
+            if to_kw.eq_ignore_ascii_case("to") {
+                i += 1;
+                while i < tokens.len() && matches!(tokens[i], Token::Whitespace | Token::Comment(_)) {
+                    i += 1;
+                }
+                if i < tokens.len() && tokens[i] == Token::OpenParen {
+                    i += 1;
+                    let mut depth = 1;
+                    let mut limit_tokens = Vec::new();
+                    while i < tokens.len() && depth > 0 {
+                        match &tokens[i] {
+                            Token::OpenParen => {
+                                depth += 1;
+                                limit_tokens.push(tokens[i].clone());
+                            }
+                            Token::CloseParen => {
+                                depth -= 1;
+                                if depth > 0 {
+                                    limit_tokens.push(tokens[i].clone());
+                                }
+                            }
+                            tok => {
+                                limit_tokens.push(tok.clone());
+                            }
+                        }
+                        i += 1;
+                    }
+                    let mut limit_parser = CssParser::new(limit_tokens);
+                    limit = Some(limit_parser.parse_selector_list().unwrap_or_else(|| SelectorList::new(Vec::new())));
+                }
+            }
+        }
+    }
+    (root, limit)
+}
 
 impl CssParser {
     pub(crate) fn parse_rule_list(&mut self, is_nested_block: bool) -> Vec<Rule> {
@@ -69,7 +182,9 @@ impl CssParser {
                     let mut layer_name = None;
                     let mut supports_str = None;
                     let mut supports_matches = true;
+                    let mut scope_rule = None;
                     let mut media_parts: Vec<String> = Vec::new();
+                    let mut is_invalid = false;
 
                     let mut i = 0;
                     while i < cond_tokens.len() {
@@ -78,6 +193,14 @@ impl CssParser {
                                 i += 1;
                             }
                             Token::Ident(name) if name.eq_ignore_ascii_case("layer") => {
+                                if layer_name.is_some()
+                                    || supports_str.is_some()
+                                    || scope_rule.is_some()
+                                    || !media_parts.is_empty()
+                                {
+                                    is_invalid = true;
+                                    break;
+                                }
                                 i += 1;
                                 while i < cond_tokens.len()
                                     && matches!(
@@ -106,6 +229,10 @@ impl CssParser {
                                 }
                             }
                             Token::Ident(name) if name.eq_ignore_ascii_case("supports") => {
+                                if supports_str.is_some() || scope_rule.is_some() || !media_parts.is_empty() {
+                                    is_invalid = true;
+                                    break;
+                                }
                                 i += 1;
                                 while i < cond_tokens.len()
                                     && matches!(
@@ -145,7 +272,7 @@ impl CssParser {
                                     let has_outer_paren = eval_tokens
                                         .iter()
                                         .find(|t| {
-                                            !matches!(t, Token::Whitespace | Token::Comment(_))
+                                             !matches!(t, Token::Whitespace | Token::Comment(_))
                                         })
                                         .is_some_and(|t| matches!(t, Token::OpenParen));
                                     if !has_outer_paren {
@@ -154,6 +281,50 @@ impl CssParser {
                                     }
                                     supports_matches = self.eval_supports_condition(&eval_tokens);
                                     supports_str = Some(s_str.trim().to_string());
+                                }
+                            }
+                            Token::Ident(name) if name.eq_ignore_ascii_case("scope") => {
+                                if scope_rule.is_some() || !media_parts.is_empty() {
+                                    is_invalid = true;
+                                    break;
+                                }
+                                i += 1;
+                                while i < cond_tokens.len()
+                                    && matches!(
+                                        cond_tokens[i],
+                                        Token::Whitespace | Token::Comment(_)
+                                    )
+                                {
+                                    i += 1;
+                                }
+                                if i < cond_tokens.len() && cond_tokens[i] == Token::OpenParen {
+                                    i += 1;
+                                    let mut depth = 1usize;
+                                    let mut scope_inner_tokens: Vec<Token> = Vec::new();
+                                    while i < cond_tokens.len() && depth > 0 {
+                                        match &cond_tokens[i] {
+                                            Token::OpenParen => {
+                                                depth += 1;
+                                                scope_inner_tokens.push(cond_tokens[i].clone());
+                                            }
+                                            Token::CloseParen => {
+                                                depth -= 1;
+                                                if depth > 0 {
+                                                    scope_inner_tokens.push(cond_tokens[i].clone());
+                                                }
+                                            }
+                                            tok => {
+                                                scope_inner_tokens.push(tok.clone());
+                                            }
+                                        }
+                                        i += 1;
+                                    }
+                                    let (root, limit) = parse_scope_prelude(&scope_inner_tokens);
+                                    scope_rule = Some(ScopeRule {
+                                        root,
+                                        limit,
+                                        rules: Vec::new(),
+                                    });
                                 }
                             }
                             tok => {
@@ -169,6 +340,10 @@ impl CssParser {
                         Some(media_parts.join("").trim().to_string())
                     };
 
+                    if is_invalid {
+                        continue;
+                    }
+
                     let trimmed = path.trim().to_string();
                     if !trimmed.is_empty() {
                         rules.push(Rule::Import(ImportRule {
@@ -177,6 +352,7 @@ impl CssParser {
                             supports: supports_str,
                             media: media_str,
                             supports_matches,
+                            scope: scope_rule,
                         }));
                     }
                     continue;
@@ -353,16 +529,24 @@ impl CssParser {
                         }
                     }
                     if has_block {
-                        let mut support_rules = Vec::new();
-                        self.parse_nested_style_rules_into(&mut support_rules, 0);
-                        if *self.peek() == Token::CloseCurly {
-                            self.advance();
-                        }
-                        if self.eval_supports_condition(&condition_tokens) {
-                            rules.push(Rule::Media(MediaRule {
-                                query: "all".to_string(),
-                                rules: support_rules,
-                            }));
+                        let is_supported = self.eval_supports_condition(&condition_tokens);
+                        if is_supported {
+                            let nested_rules = self.parse_rule_list(true);
+                            let mut style_rules = Vec::new();
+                            for r in nested_rules {
+                                match r {
+                                    Rule::Style(sr) => style_rules.push(sr),
+                                    other => rules.push(other),
+                                }
+                            }
+                            if !style_rules.is_empty() {
+                                rules.push(Rule::Media(MediaRule {
+                                    query: "all".to_string(),
+                                    rules: style_rules,
+                                }));
+                            }
+                        } else {
+                            let _ = self.parse_rule_list(true);
                         }
                     }
                     continue;
@@ -411,8 +595,15 @@ impl CssParser {
                     if has_block {
                         let layer_name = if preamble_str.is_empty() {
                             None
-                        } else {
+                        } else if is_valid_layer_name(preamble_str) {
                             Some(preamble_str.to_string())
+                        } else {
+                            // Invalid layer name: per CSS Cascade 5, discard the block
+                            let _ = self.parse_rule_list(true);
+                            if *self.peek() == Token::CloseCurly {
+                                self.advance();
+                            }
+                            continue;
                         };
                         let layer_rules = self.parse_rule_list(true);
                         if *self.peek() == Token::CloseCurly {
@@ -424,11 +615,21 @@ impl CssParser {
                         }));
                     } else {
                         // Statement syntax: @layer base, components, utilities;
+                        let mut valid_names = Vec::new();
+                        let mut all_valid = true;
                         for part in preamble_str.split(',') {
                             let name = part.trim();
-                            if !name.is_empty() {
+                            if !name.is_empty() && is_valid_layer_name(name) {
+                                valid_names.push(name.to_string());
+                            } else {
+                                all_valid = false;
+                                break;
+                            }
+                        }
+                        if all_valid && !valid_names.is_empty() {
+                            for name in valid_names {
                                 rules.push(Rule::Layer(LayerRule {
-                                    name: Some(name.to_string()),
+                                    name: Some(name),
                                     rules: Vec::new(),
                                 }));
                             }
@@ -439,76 +640,11 @@ impl CssParser {
 
                 if kw.eq_ignore_ascii_case("scope") {
                     self.skip_whitespace_and_comments();
-                    let mut root = None;
-                    let mut limit = None;
-
-                    // 1. Optional root selector: (root)
-                    if *self.peek() == Token::OpenParen {
-                        self.advance();
-                        let mut root_tokens = Vec::new();
-                        let mut depth = 1;
-                        while *self.peek() != Token::Eof && depth > 0 {
-                            match self.peek() {
-                                Token::OpenParen => {
-                                    depth += 1;
-                                    root_tokens.push(self.advance());
-                                }
-                                Token::CloseParen => {
-                                    depth -= 1;
-                                    if depth > 0 {
-                                        root_tokens.push(self.advance());
-                                    } else {
-                                        self.advance();
-                                        break;
-                                    }
-                                }
-                                _ => {
-                                    root_tokens.push(self.advance());
-                                }
-                            }
-                        }
-                        let mut root_parser = CssParser::new(root_tokens);
-                        root = root_parser.parse_selector_list();
+                    let mut prelude_tokens = Vec::new();
+                    while *self.peek() != Token::OpenCurly && *self.peek() != Token::Eof {
+                        prelude_tokens.push(self.advance());
                     }
-
-                    self.skip_whitespace_and_comments();
-
-                    // 2. Optional limit selector: to (limit)
-                    if let Token::Ident(to_kw) = self.peek().clone() {
-                        if to_kw.eq_ignore_ascii_case("to") {
-                            self.advance();
-                            self.skip_whitespace_and_comments();
-                            if *self.peek() == Token::OpenParen {
-                                self.advance();
-                                let mut limit_tokens = Vec::new();
-                                let mut depth = 1;
-                                while *self.peek() != Token::Eof && depth > 0 {
-                                    match self.peek() {
-                                        Token::OpenParen => {
-                                            depth += 1;
-                                            limit_tokens.push(self.advance());
-                                        }
-                                        Token::CloseParen => {
-                                            depth -= 1;
-                                            if depth > 0 {
-                                                limit_tokens.push(self.advance());
-                                            } else {
-                                                self.advance();
-                                                break;
-                                            }
-                                        }
-                                        _ => {
-                                            limit_tokens.push(self.advance());
-                                        }
-                                    }
-                                }
-                                let mut limit_parser = CssParser::new(limit_tokens);
-                                limit = limit_parser.parse_selector_list();
-                            }
-                        }
-                    }
-
-                    self.skip_whitespace_and_comments();
+                    let (root, limit) = parse_scope_prelude(&prelude_tokens);
 
                     // 3. Nested style rules block: { ... }
                     if *self.peek() == Token::OpenCurly {

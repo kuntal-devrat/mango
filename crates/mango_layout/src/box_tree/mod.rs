@@ -1,3 +1,4 @@
+pub mod attributes;
 pub mod builder;
 pub mod hit_test;
 pub mod margin_trim;
@@ -10,6 +11,7 @@ pub mod types;
 #[cfg(test)]
 mod tests;
 
+pub use attributes::CompactAttributes;
 pub use builder::{
     build_box_tree, build_box_tree_with_maps, collect_child_boxes, collect_child_boxes_with_maps,
 };

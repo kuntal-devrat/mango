@@ -70,7 +70,6 @@ impl FontManager {
             let data: Arc<[u8]> = filenames
                 .iter()
                 .find_map(|&f| load_system_font_bytes(f))
-                .map(Arc::from)
                 .unwrap_or_else(|| Arc::from(embedded));
             let font =
                 Arc::new(Font::from_bytes(&data[..], settings).expect("Failed to parse font"));
@@ -254,11 +253,71 @@ impl FontManager {
         self.select_font_data(family, weight)
     }
 
-    fn try_load_fallback(&self, name: &str) -> Option<Arc<Font>> {
-        let bytes = load_system_font_bytes(name)?;
-        let font = Font::from_bytes(&bytes[..], FontSettings::default()).ok()?;
+    fn try_load_fallback(&self, name: &str, ch: char) -> Option<Arc<Font>> {
+        let trace = std::env::var_os("MANGO_FONT_TRACE").is_some_and(|v| v == "1")
+            || std::env::var_os("MANGO_LAYOUT_TRACE").is_some_and(|v| v == "1");
+        let started = std::time::Instant::now();
+        let font_data = load_system_font_bytes(name)?;
+        let byte_len = font_data.len();
+        // Check the font's cmap before fontdue expands every glyph outline.
+        // A fallback font that cannot render this character must never incur
+        // the large per-glyph geometry cost or remain resident in the manager.
+        let has_glyph = rustybuzz::ttf_parser::Face::parse(&font_data, 0)
+            .ok()
+            .is_some_and(|face| face.glyph_index(ch).is_some());
+        if !has_glyph {
+            if trace {
+                eprintln!(
+                    "[FONT TRACE] fallback_skip={} bytes={} reason=no-glyph char=U+{:04X} elapsed={:?}",
+                    name,
+                    byte_len,
+                    ch as u32,
+                    started.elapsed()
+                );
+            }
+            return None;
+        }
+
+        // CJK collections contain tens of thousands of outlines. Full scale
+        // subdivision and GSUB alternates make fontdue eagerly expand them to
+        // hundreds of MiB even though browser fallback text is normally 16px.
+        // CJK is not GSUB-shaped in this engine, so keep its fallback geometry
+        // tuned to common text sizes and omit substitution-only outlines.
+        let is_large_cjk = name.contains("CJK") || name == "DroidSansFallbackFull.ttf";
+        let settings = if is_large_cjk {
+            FontSettings {
+                scale: 16.0,
+                load_substitutions: false,
+                ..FontSettings::default()
+            }
+        } else {
+            FontSettings::default()
+        };
+        let parsed = Font::from_bytes(Arc::clone(&font_data), settings);
+        if trace {
+            let rss_kib = std::fs::read_to_string("/proc/self/status")
+                .ok()
+                .and_then(|status| {
+                    status.lines().find_map(|line| {
+                        line.strip_prefix("VmRSS:")
+                            .and_then(|value| value.split_whitespace().next())
+                            .and_then(|value| value.parse::<usize>().ok())
+                    })
+                })
+                .unwrap_or(0);
+            eprintln!(
+                "[FONT TRACE] fallback_attempt={} bytes={} parsed={} scale={} substitutions={} rss={} KiB elapsed={:?}",
+                name,
+                byte_len,
+                parsed.is_ok(),
+                settings.scale,
+                settings.load_substitutions,
+                rss_kib,
+                started.elapsed()
+            );
+        }
+        let font = parsed.ok()?;
         let font = Arc::new(font);
-        let font_data: Arc<[u8]> = Arc::from(bytes);
         if let Ok(mut loaded) = self.fallback_fonts.write() {
             loaded.push(Arc::clone(&font));
         }
@@ -330,7 +389,7 @@ impl FontManager {
                         .position(|&name| name.eq_ignore_ascii_case(target_name))
                     {
                         let name = pending.remove(pos);
-                        if let Some(font) = self.try_load_fallback(name) {
+                        if let Some(font) = self.try_load_fallback(name, ch) {
                             if font.lookup_glyph_index(ch) != 0 {
                                 found_font = Some(font);
                                 break;
@@ -344,7 +403,7 @@ impl FontManager {
                 let mut remaining = Vec::with_capacity(pending.len());
                 for name in pending.drain(..) {
                     if found_font.is_none() {
-                        if let Some(font) = self.try_load_fallback(name) {
+                        if let Some(font) = self.try_load_fallback(name, ch) {
                             if font.lookup_glyph_index(ch) != 0 {
                                 found_font = Some(font);
                                 continue;
@@ -647,9 +706,8 @@ impl FontManager {
                     if let Ok(reg_font) = Font::from_bytes(&reg_bytes[..], FontSettings::default())
                     {
                         let reg_font = Arc::new(reg_font);
-                        let reg_data: Arc<[u8]> = Arc::from(reg_bytes);
-                        let bold_data: Option<Arc<[u8]>> =
-                            load_system_font_bytes(bold_file).map(Arc::from);
+                        let reg_data: Arc<[u8]> = Arc::clone(&reg_bytes);
+                        let bold_data: Option<Arc<[u8]>> = load_system_font_bytes(bold_file);
                         let bold_font: Option<Arc<Font>> = bold_data.as_ref().and_then(|b| {
                             Font::from_bytes(&b[..], FontSettings::default())
                                 .ok()

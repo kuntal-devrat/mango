@@ -24,6 +24,15 @@ pub(crate) fn paint_border(
     transform: [f32; 6],
     active_blend: mango_css::values::BlendMode,
 ) {
+    if color.a == 0
+        || (widths.top <= 0.0
+            && widths.bottom <= 0.0
+            && widths.left <= 0.0
+            && widths.right <= 0.0)
+    {
+        return;
+    }
+
     let eff_rect = if is_identity(transform) {
         *rect
     } else if let Some((tx, ty)) = is_pure_translation(transform) {
@@ -65,7 +74,11 @@ pub(crate) fn paint_border(
         return;
     };
 
-    if radii.iter().any(|&r| r > 0.0) {
+    let all_sides_have_borders = widths.top > 0.0
+        && widths.bottom > 0.0
+        && widths.left > 0.0
+        && widths.right > 0.0;
+    if radii.iter().any(|&r| r > 0.0) && all_sides_have_borders {
         let inner_x = eff_rect.x() + widths.left;
         let inner_y = eff_rect.y() + widths.top;
         let inner_w = (eff_rect.width() - widths.left - widths.right).max(0.0);
@@ -244,41 +257,44 @@ pub(crate) fn paint_border(
     let snap_h = (snap_b - snap_y).max(0.0);
 
     let snap_top = if widths.top > 0.0 {
-        widths.top.round().max(1.0)
+        ((y + widths.top).round() - snap_y).max(1.0)
     } else {
         0.0
     };
     let snap_bottom = if widths.bottom > 0.0 {
-        widths.bottom.round().max(1.0)
+        (snap_b - (y + h - widths.bottom).round()).max(1.0)
     } else {
         0.0
     };
     let snap_left = if widths.left > 0.0 {
-        widths.left.round().max(1.0)
+        ((x + widths.left).round() - snap_x).max(1.0)
     } else {
         0.0
     };
     let snap_right = if widths.right > 0.0 {
-        widths.right.round().max(1.0)
+        (snap_r - (x + w - widths.right).round()).max(1.0)
     } else {
         0.0
+    };
+
+    // Helper to fill rectangle with subpixel snapping
+    let fill_snapped_rect = |buf: &mut [u32], r: Rect| {
+        let x0 = r.x().round() as i32;
+        let y0 = r.y().round() as i32;
+        let x1 = (r.x() + r.width()).round() as i32;
+        let y1 = (r.y() + r.height()).round() as i32;
+        let rw = (x1 - x0).max(0) as u32;
+        let rh = (y1 - y0).max(0) as u32;
+        if rw > 0 && rh > 0 {
+            fill_rect_mode(buf, buf_width, buf_height, x0, y0, rw, rh, color, active_blend);
+        }
     };
 
     // Top border
     if snap_top > 0.0 {
         let top_rect = intersect_rect(active_clip, Rect::new(snap_x, snap_y, snap_w, snap_top));
         if top_rect.width() > 0.0 && top_rect.height() > 0.0 {
-            fill_rect_mode(
-                buffer,
-                buf_width,
-                buf_height,
-                top_rect.x().round() as i32,
-                top_rect.y().round() as i32,
-                top_rect.width().round() as u32,
-                top_rect.height().round() as u32,
-                color,
-                active_blend,
-            );
+            fill_snapped_rect(buffer, top_rect);
         }
     }
     // Bottom border
@@ -288,17 +304,7 @@ pub(crate) fn paint_border(
             Rect::new(snap_x, snap_b - snap_bottom, snap_w, snap_bottom),
         );
         if bottom_rect.width() > 0.0 && bottom_rect.height() > 0.0 {
-            fill_rect_mode(
-                buffer,
-                buf_width,
-                buf_height,
-                bottom_rect.x().round() as i32,
-                bottom_rect.y().round() as i32,
-                bottom_rect.width().round() as u32,
-                bottom_rect.height().round() as u32,
-                color,
-                active_blend,
-            );
+            fill_snapped_rect(buffer, bottom_rect);
         }
     }
     // Left border
@@ -307,17 +313,7 @@ pub(crate) fn paint_border(
         let side_h = (snap_h - snap_top - snap_bottom).max(0.0);
         let left_rect = intersect_rect(active_clip, Rect::new(snap_x, side_y, snap_left, side_h));
         if left_rect.width() > 0.0 && left_rect.height() > 0.0 {
-            fill_rect_mode(
-                buffer,
-                buf_width,
-                buf_height,
-                left_rect.x().round() as i32,
-                left_rect.y().round() as i32,
-                left_rect.width().round() as u32,
-                left_rect.height().round() as u32,
-                color,
-                active_blend,
-            );
+            fill_snapped_rect(buffer, left_rect);
         }
     }
     // Right border
@@ -329,17 +325,7 @@ pub(crate) fn paint_border(
             Rect::new(snap_r - snap_right, side_y, snap_right, side_h),
         );
         if right_rect.width() > 0.0 && right_rect.height() > 0.0 {
-            fill_rect_mode(
-                buffer,
-                buf_width,
-                buf_height,
-                right_rect.x().round() as i32,
-                right_rect.y().round() as i32,
-                right_rect.width().round() as u32,
-                right_rect.height().round() as u32,
-                color,
-                active_blend,
-            );
+            fill_snapped_rect(buffer, right_rect);
         }
     }
 }

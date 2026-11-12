@@ -5,6 +5,7 @@
 
 use std::sync::OnceLock;
 
+use quick_cache::Equivalent;
 use quick_cache::sync::Cache;
 
 use smol_str::SmolStr;
@@ -12,6 +13,73 @@ use smol_str::SmolStr;
 use super::emoji::is_emoji_char;
 use super::manager::FontManager;
 use super::types::{FontFamily, FontWeight, web_font_epoch};
+
+struct MeasureMemoryTrace {
+    enabled: bool,
+    text: Option<String>,
+    rss_start_kib: usize,
+    started: Option<std::time::Instant>,
+}
+
+impl MeasureMemoryTrace {
+    fn new(text: &str) -> Self {
+        static ENABLED: OnceLock<bool> = OnceLock::new();
+        let enabled = *ENABLED.get_or_init(|| {
+            std::env::var_os("MANGO_FONT_TRACE").is_some_and(|value| value == "1")
+                || std::env::var_os("MANGO_LAYOUT_TRACE").is_some_and(|value| value == "1")
+        });
+        if !enabled {
+            return Self {
+                enabled: false,
+                text: None,
+                rss_start_kib: 0,
+                started: None,
+            };
+        }
+        Self {
+            enabled: true,
+            text: Some(text.chars().take(32).collect()),
+            rss_start_kib: measure_process_rss_kib(),
+            started: Some(std::time::Instant::now()),
+        }
+    }
+}
+
+impl Drop for MeasureMemoryTrace {
+    fn drop(&mut self) {
+        if !self.enabled {
+            return;
+        }
+        let Some(started) = self.started else {
+            return;
+        };
+        let rss_end_kib = measure_process_rss_kib();
+        let delta_kib = rss_end_kib as isize - self.rss_start_kib as isize;
+        if delta_kib >= 2048 || started.elapsed() >= std::time::Duration::from_millis(50) {
+            eprintln!(
+                "[FONT MEASURE TRACE] text={:?} rss_delta={} KiB elapsed={:?}",
+                self.text.as_deref().unwrap_or(""),
+                delta_kib,
+                started.elapsed()
+            );
+        }
+    }
+}
+
+fn measure_process_rss_kib() -> usize {
+    #[cfg(target_os = "linux")]
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        for line in status.lines() {
+            if let Some(value) = line.strip_prefix("VmRSS:")
+                && let Some(kb) = value.split_whitespace().next()
+                && let Ok(kb) = kb.parse()
+            {
+                return kb;
+            }
+        }
+    }
+    0
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TextMeasureKey {
@@ -21,6 +89,27 @@ pub struct TextMeasureKey {
     pub font_size_bits: u32,
     pub spacing_bits: u32,
     pub text: SmolStr,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TextMeasureKeyRef<'a> {
+    pub epoch: u64,
+    pub family: FontFamily,
+    pub weight: FontWeight,
+    pub font_size_bits: u32,
+    pub spacing_bits: u32,
+    pub text: &'a str,
+}
+
+impl Equivalent<TextMeasureKey> for TextMeasureKeyRef<'_> {
+    fn equivalent(&self, key: &TextMeasureKey) -> bool {
+        self.epoch == key.epoch
+            && self.family == key.family
+            && self.weight == key.weight
+            && self.font_size_bits == key.font_size_bits
+            && self.spacing_bits == key.spacing_bits
+            && self.text == key.text.as_str()
+    }
 }
 
 static TEXT_MEASURE_CACHE: OnceLock<Cache<TextMeasureKey, (f32, f32)>> = OnceLock::new();
@@ -45,18 +134,22 @@ pub fn measure_text_with_spacing_cached(
     family: FontFamily,
     letter_spacing: f32,
 ) -> (f32, f32) {
+    let _memory_trace = MeasureMemoryTrace::new(text);
     if font_size <= 0.0 || text.is_empty() {
         return (0.0, 0.0);
     }
-    let key = TextMeasureKey {
-        epoch: web_font_epoch(),
+    let epoch = web_font_epoch();
+    let font_size_bits = font_size.to_bits();
+    let spacing_bits = letter_spacing.to_bits();
+    let lookup_key = TextMeasureKeyRef {
+        epoch,
         family,
         weight,
-        font_size_bits: font_size.to_bits(),
-        spacing_bits: letter_spacing.to_bits(),
-        text: SmolStr::new(text),
+        font_size_bits,
+        spacing_bits,
+        text,
     };
-    if let Some(cached) = cache().get(&key) {
+    if let Some(cached) = cache().get(&lookup_key) {
         return cached;
     }
 
@@ -64,8 +157,10 @@ pub fn measure_text_with_spacing_cached(
     let reg_font = fm.select_font(family, FontWeight::Regular);
     let is_synth_bold = weight == FontWeight::Bold;
     let px_size = font_size.max(1.0);
+    let is_ascii = text.is_ascii();
 
     if !is_synth_bold
+        && !is_ascii
         && !text.contains('\n')
         && !text.chars().any(is_emoji_char)
         && text.chars().any(super::shaping::is_complex_char)
@@ -96,8 +191,15 @@ pub fn measure_text_with_spacing_cached(
                 }
             } else {
                 for ch in run.text.chars() {
-                    let font = fm.select_font_for_char(family, weight, ch);
-                    let metrics = font.metrics(ch, px_size);
+                    let fallback_font;
+                    let font_ref =
+                        if ch.is_ascii_whitespace() || primary_font.lookup_glyph_index(ch) != 0 {
+                            primary_font.as_ref()
+                        } else {
+                            fallback_font = fm.select_font_for_char(family, weight, ch);
+                            fallback_font.as_ref()
+                        };
+                    let metrics = font_ref.metrics(ch, px_size);
                     total_w += metrics.advance_width + letter_spacing;
                 }
             }
@@ -105,13 +207,23 @@ pub fn measure_text_with_spacing_cached(
 
         if all_measured && total_w > 0.0 {
             let dims = (total_w, max_h);
-            cache().insert(key, dims);
+            cache().insert(
+                TextMeasureKey {
+                    epoch,
+                    family,
+                    weight,
+                    font_size_bits,
+                    spacing_bits,
+                    text: SmolStr::new(text),
+                },
+                dims,
+            );
             return dims;
         }
     }
 
     let shaped_text;
-    let text_to_measure = if text.chars().any(super::shaping::is_complex_char) {
+    let text_to_measure = if !is_ascii && text.chars().any(super::shaping::is_complex_char) {
         shaped_text = super::shaping::shape_complex_script(text);
         &shaped_text
     } else {
@@ -120,29 +232,38 @@ pub fn measure_text_with_spacing_cached(
 
     let mut total_width = 0.0f32;
     for ch in text_to_measure.chars() {
-        if ch == '\n' || super::emoji::is_zero_width_or_format(ch) {
+        if ch == '\n' {
             continue;
         }
-        if is_emoji_char(ch) {
-            total_width += px_size + letter_spacing;
-            continue;
-        }
-        let font = fm.select_font_for_char(family, weight, ch);
-        let metrics = font.metrics(ch, px_size);
-        let synth_extra = if is_synth_bold
-            && std::ptr::eq(font.as_ref(), reg_font.as_ref())
-            && !ch.is_whitespace()
-        {
-            if px_size >= 48.0 {
-                3.0
-            } else if px_size >= 28.0 {
-                2.0
-            } else {
-                1.0
+        if !is_ascii {
+            if super::emoji::is_zero_width_or_format(ch) {
+                continue;
             }
+            if is_emoji_char(ch) {
+                total_width += px_size + letter_spacing;
+                continue;
+            }
+        }
+        let fallback_font;
+        let font_ref = if ch.is_ascii_whitespace() || primary_font.lookup_glyph_index(ch) != 0 {
+            primary_font.as_ref()
         } else {
-            0.0
+            fallback_font = fm.select_font_for_char(family, weight, ch);
+            fallback_font.as_ref()
         };
+        let metrics = font_ref.metrics(ch, px_size);
+        let synth_extra =
+            if is_synth_bold && std::ptr::eq(font_ref, reg_font.as_ref()) && !ch.is_whitespace() {
+                if px_size >= 48.0 {
+                    3.0
+                } else if px_size >= 28.0 {
+                    2.0
+                } else {
+                    1.0
+                }
+            } else {
+                0.0
+            };
         total_width += metrics.advance_width + synth_extra + letter_spacing;
     }
 
@@ -152,6 +273,48 @@ pub fn measure_text_with_spacing_cached(
         .unwrap_or(px_size * 1.2);
 
     let dims = (total_width, height);
-    cache().insert(key, dims);
+    cache().insert(
+        TextMeasureKey {
+            epoch,
+            family,
+            weight,
+            font_size_bits,
+            spacing_bits,
+            text: SmolStr::new(text),
+        },
+        dims,
+    );
     dims
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_text_measure_cache_lookup_ref() {
+        clear_text_measure_cache();
+        let fm = FontManager::new();
+        let dims1 = measure_text_with_spacing_cached(
+            &fm,
+            "Hello World with enough characters to exceed 22 bytes inline buffer!",
+            16.0,
+            FontWeight::Regular,
+            FontFamily::SansSerif,
+            0.0,
+        );
+        assert!(dims1.0 > 0.0);
+        assert!(dims1.1 > 0.0);
+
+        // Second call must hit the cache via TextMeasureKeyRef without heap allocation
+        let dims2 = measure_text_with_spacing_cached(
+            &fm,
+            "Hello World with enough characters to exceed 22 bytes inline buffer!",
+            16.0,
+            FontWeight::Regular,
+            FontFamily::SansSerif,
+            0.0,
+        );
+        assert_eq!(dims1, dims2);
+    }
 }

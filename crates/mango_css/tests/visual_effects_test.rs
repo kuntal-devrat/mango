@@ -9,7 +9,7 @@ use std::collections::HashMap;
 fn apply_props(style: &mut ComputedStyle, decls: &[Declaration]) {
     let mut map = HashMap::new();
     for d in decls {
-        map.insert(d.name.clone(), d.value.clone());
+        map.insert(d.name.to_string(), d.value.clone());
     }
     mango_css::computed::apply_cascaded_properties(style, &map, None);
 }
@@ -85,27 +85,27 @@ fn test_transform_origin_variations() {
     // 1 keyword: center
     let decls = parse_declaration_list("transform-origin: center;");
     apply_props(&mut style, &decls);
-    assert_eq!(style.transform_origin_x, Length::Percent(50.0));
-    assert_eq!(style.transform_origin_y, Length::Percent(50.0));
-    assert_eq!(style.transform_origin_z, Length::Px(0.0));
+    assert_eq!(style.transform_origin_x(), Length::Percent(50.0));
+    assert_eq!(style.transform_origin_y(), Length::Percent(50.0));
+    assert_eq!(style.transform_origin_z(), Length::Px(0.0));
 
     // 2 keywords reversed: top left
     let decls = parse_declaration_list("transform-origin: top left;");
     apply_props(&mut style, &decls);
-    assert_eq!(style.transform_origin_x, Length::Percent(0.0));
-    assert_eq!(style.transform_origin_y, Length::Percent(0.0));
+    assert_eq!(style.transform_origin_x(), Length::Percent(0.0));
+    assert_eq!(style.transform_origin_y(), Length::Percent(0.0));
 
     // 3 values with Z-offset: 20px 30px 50px
     let decls = parse_declaration_list("transform-origin: 20px 30px 50px;");
     apply_props(&mut style, &decls);
-    assert_eq!(style.transform_origin_x, Length::Px(20.0));
-    assert_eq!(style.transform_origin_y, Length::Px(30.0));
-    assert_eq!(style.transform_origin_z, Length::Px(50.0));
+    assert_eq!(style.transform_origin_x(), Length::Px(20.0));
+    assert_eq!(style.transform_origin_y(), Length::Px(30.0));
+    assert_eq!(style.transform_origin_z(), Length::Px(50.0));
 
     // Longhands: transform-origin-z
     let decls = parse_declaration_list("transform-origin-z: 100px;");
     apply_props(&mut style, &decls);
-    assert_eq!(style.transform_origin_z, Length::Px(100.0));
+    assert_eq!(style.transform_origin_z(), Length::Px(100.0));
 }
 
 #[test]
@@ -215,12 +215,14 @@ fn test_blend_modes() {
         let mut style = ComputedStyle::default();
         apply_props(&mut style, &decls);
         assert_eq!(
-            style.mix_blend_mode, expected,
+            style.mix_blend_mode(),
+            expected,
             "Failed for mix-blend-mode: {}",
             name
         );
         assert_eq!(
-            style.background_blend_mode, expected,
+            style.background_blend_mode(),
+            expected,
             "Failed for background-blend-mode: {}",
             name
         );
@@ -236,7 +238,7 @@ fn test_clip_paths() {
     );
     let mut style = ComputedStyle::default();
     apply_props(&mut style, &decls);
-    match &style.clip_path {
+    match style.clip_path() {
         ClipPath::Polygon(pts) => {
             assert_eq!(pts.len(), 3);
             assert_eq!(pts[0], (Length::Percent(0.0), Length::Percent(0.0)));
@@ -249,7 +251,7 @@ fn test_clip_paths() {
     let decls = parse_declaration_list("clip-path: circle(50px at center);");
     apply_props(&mut style, &decls);
     assert!(matches!(
-        style.clip_path,
+        style.clip_path(),
         ClipPath::Circle {
             radius: Length::Px(50.0),
             ..
@@ -259,7 +261,7 @@ fn test_clip_paths() {
     let decls = parse_declaration_list("clip-path: inset(10px 20px 30px 40px round 5px);");
     apply_props(&mut style, &decls);
     assert!(matches!(
-        style.clip_path,
+        style.clip_path(),
         ClipPath::Inset { round: Some(_), .. }
     ));
 }
@@ -283,9 +285,9 @@ fn test_mask_and_will_change() {
     let decls = parse_declaration_list("will-change: transform, opacity, filter;");
     let mut style = ComputedStyle::default();
     apply_props(&mut style, &decls);
-    assert!(style.will_change);
+    assert!(style.will_change());
     assert_eq!(
-        style.will_change_properties,
+        style.will_change_properties(),
         vec!["transform", "opacity", "filter"]
     );
 }

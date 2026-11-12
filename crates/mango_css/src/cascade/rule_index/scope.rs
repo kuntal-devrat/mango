@@ -94,7 +94,9 @@ fn match_scope_level(
     let can_target_self = if is_innermost {
         subject_targets_scope(style_rule)
     } else {
-        selector_targets_scope(chain[level + 1].root)
+        chain[level + 1]
+            .root
+            .map_or_else(|| subject_targets_scope(style_rule), |r| selector_targets_scope(Some(r)))
     };
 
     let mut candidates = Vec::new();
@@ -117,7 +119,9 @@ fn match_scope_level(
         }
     } else if let Some(scop_id) = scoping_element {
         let mut is_in_scope = false;
-        if target_node.raw() == scop_id.raw() {
+        if scop_id == doc.root() && doc.get_enclosing_shadow_root(target_node).is_some() {
+            // Document-scoped rules do not match elements inside shadow trees.
+        } else if target_node.raw() == scop_id.raw() {
             if can_target_self {
                 is_in_scope = true;
             }

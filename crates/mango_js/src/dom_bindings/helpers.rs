@@ -4,7 +4,9 @@ use mango_html::dom::{Document, NodeData, NodeId};
 pub(crate) fn clone_subtree(doc: &mut Document, node_id: NodeId, deep: bool) -> Option<NodeId> {
     let data = doc.get(node_id)?.data.clone();
     let new_id = match data {
-        NodeData::Element(el) => doc.create_element(&el.tag_name, el.attributes.clone()),
+        NodeData::Element(el) => {
+            doc.create_element_ns(el.namespace.as_deref(), &el.tag_name, el.attributes.clone())
+        }
         NodeData::Text(t) => doc.create_text(&t),
         NodeData::Comment(c) => doc.create_comment(&c),
         NodeData::DocumentFragment => doc.create_fragment(),
@@ -142,6 +144,9 @@ pub(crate) fn find_element_by_id_recursive(
     node_id: NodeId,
     target_id: &str,
 ) -> Option<NodeId> {
+    if target_id.is_empty() {
+        return None;
+    }
     if let Some(node) = doc.get(node_id)
         && let NodeData::Element(ref elem) = node.data
         && elem.id() == Some(target_id)
@@ -154,168 +159,4 @@ pub(crate) fn find_element_by_id_recursive(
         }
     }
     None
-}
-
-/// Simple CSS selector matching: supports `#id`, `.class`, and `tagname`.
-pub(crate) fn query_selector_simple(
-    doc: &Document,
-    node_id: NodeId,
-    selector: &str,
-) -> Option<NodeId> {
-    let selector = selector.trim();
-    if let Some(id) = selector.strip_prefix('#') {
-        return find_element_by_id_recursive(doc, node_id, id);
-    }
-    if let Some(class) = selector.strip_prefix('.') {
-        return find_element_by_class_recursive(doc, node_id, class);
-    }
-    if selector.starts_with("[*|") && selector.ends_with(']') {
-        let attr = selector[3..selector.len() - 1].trim();
-        return find_element_by_universal_attr(doc, node_id, attr);
-    }
-    if let Some(tag) = selector.strip_prefix("*|") {
-        return find_element_by_universal_tag(doc, node_id, tag);
-    }
-    doc.find_element_by_tag(node_id, selector)
-}
-
-fn find_element_by_universal_attr(doc: &Document, node_id: NodeId, attr: &str) -> Option<NodeId> {
-    for child in doc.children(node_id) {
-        if let Some(NodeData::Element(el)) = doc.get(child.id).map(|n| &n.data) {
-            if el.attributes.iter().any(|(k, _)| {
-                k == attr || k.split_once(':').is_some_and(|(_, local)| local == attr)
-            }) {
-                return Some(child.id);
-            }
-        }
-        if let Some(found) = find_element_by_universal_attr(doc, child.id, attr) {
-            return Some(found);
-        }
-    }
-    None
-}
-
-fn find_element_by_universal_tag(doc: &Document, node_id: NodeId, tag: &str) -> Option<NodeId> {
-    for child in doc.children(node_id) {
-        if let Some(NodeData::Element(el)) = doc.get(child.id).map(|n| &n.data) {
-            if el.tag_name.eq_ignore_ascii_case(tag)
-                || el
-                    .tag_name
-                    .split_once(':')
-                    .is_some_and(|(_, local)| local.eq_ignore_ascii_case(tag))
-            {
-                return Some(child.id);
-            }
-        }
-        if let Some(found) = find_element_by_universal_tag(doc, child.id, tag) {
-            return Some(found);
-        }
-    }
-    None
-}
-
-pub(crate) fn collect_elements_by_universal_attr(
-    doc: &Document,
-    node_id: NodeId,
-    attr: &str,
-    out: &mut Vec<NodeId>,
-) {
-    for child in doc.children(node_id) {
-        if let Some(NodeData::Element(el)) = doc.get(child.id).map(|n| &n.data) {
-            if el.attributes.iter().any(|(k, _)| {
-                k == attr || k.split_once(':').is_some_and(|(_, local)| local == attr)
-            }) {
-                out.push(child.id);
-            }
-        }
-        collect_elements_by_universal_attr(doc, child.id, attr, out);
-    }
-}
-
-pub(crate) fn collect_elements_by_universal_tag(
-    doc: &Document,
-    node_id: NodeId,
-    tag: &str,
-    out: &mut Vec<NodeId>,
-) {
-    for child in doc.children(node_id) {
-        if let Some(NodeData::Element(el)) = doc.get(child.id).map(|n| &n.data) {
-            if el.tag_name.eq_ignore_ascii_case(tag)
-                || el
-                    .tag_name
-                    .split_once(':')
-                    .is_some_and(|(_, local)| local.eq_ignore_ascii_case(tag))
-            {
-                out.push(child.id);
-            }
-        }
-        collect_elements_by_universal_tag(doc, child.id, tag, out);
-    }
-}
-
-pub(crate) fn find_element_by_class_recursive(
-    doc: &Document,
-    node_id: NodeId,
-    target_class: &str,
-) -> Option<NodeId> {
-    if let Some(node) = doc.get(node_id)
-        && let NodeData::Element(ref elem) = node.data
-        && elem.has_class(target_class)
-    {
-        return Some(node_id);
-    }
-    for child in doc.children(node_id) {
-        if let Some(found) = find_element_by_class_recursive(doc, child.id, target_class) {
-            return Some(found);
-        }
-    }
-    None
-}
-
-pub(crate) fn find_first_matching_element(
-    doc: &Document,
-    current: NodeId,
-    selectors: &mango_css::SelectorList,
-) -> Option<NodeId> {
-    for child in doc.children(current) {
-        match child.data {
-            NodeData::Element(_) => {
-                if selectors.matches(child.id, doc) {
-                    return Some(child.id);
-                }
-                if let Some(found) = find_first_matching_element(doc, child.id, selectors) {
-                    return Some(found);
-                }
-            }
-            NodeData::DocumentFragment | NodeData::Document => {
-                if let Some(found) = find_first_matching_element(doc, child.id, selectors) {
-                    return Some(found);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-pub(crate) fn collect_matching_elements(
-    doc: &Document,
-    current: NodeId,
-    selectors: &mango_css::SelectorList,
-    out: &mut Vec<NodeId>,
-) {
-    for child in doc.children(current) {
-        match child.data {
-            NodeData::Element(_) => {
-                if selectors.matches(child.id, doc) {
-                    out.push(child.id);
-                }
-                collect_matching_elements(doc, child.id, selectors, out);
-            }
-            NodeData::DocumentFragment | NodeData::Document => {
-                collect_matching_elements(doc, child.id, selectors, out);
-            }
-            _ => {}
-        }
-    }
 }

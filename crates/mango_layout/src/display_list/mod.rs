@@ -22,4 +22,5 @@ mod tests;
 pub use builder::{
     build_display_list, build_display_list_with_scroll, build_display_list_with_scroll_xy,
 };
+pub use paint_layer::promotion_reason_for_box;
 pub use types::{COLOR_SWATCHES, DisplayListCache};

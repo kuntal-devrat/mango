@@ -638,17 +638,17 @@ fn probe(browser: &BrowserChrome, selector: &str) {
         if let Some(s) = style {
             println!(
                 "      flex_dir: {:?}, box_sizing: {:?}, flex: ({}, {}, {:?}), align_items: {:?}, align_self: {:?}",
-                s.flex_direction,
+                s.flex_direction(),
                 s.box_sizing,
-                s.flex_grow,
-                s.flex_shrink,
-                s.flex_basis,
-                s.align_items,
-                s.align_self
+                s.flex_grow(),
+                s.flex_shrink(),
+                s.flex_basis(),
+                s.align_items(),
+                s.align_self()
             );
             println!(
                 "      grid_cols: {:?}, grid_col: ({:?} / {:?})",
-                s.grid_template_columns, s.grid_column_start, s.grid_column_end
+                s.grid_template_columns(), s.grid_column_start(), s.grid_column_end()
             );
         }
         println!(
@@ -666,7 +666,7 @@ fn probe(browser: &BrowserChrome, selector: &str) {
                 s.background_position,
                 s.background_size,
                 s.background_layers,
-                s.transform,
+                s.transform(),
                 s.border_right_width,
                 s.border_right_style,
                 s.border_right_color
@@ -688,8 +688,8 @@ fn probe(browser: &BrowserChrome, selector: &str) {
                     mango_render::FontWeight::Regular,
                     font_size,
                 );
-                let ls = child.style.as_ref().map(|s| s.letter_spacing);
-                let ws = child.style.as_ref().map(|s| s.word_spacing);
+                let ls = child.style.as_ref().map(|s| s.letter_spacing());
+                let ws = child.style.as_ref().map(|s| s.word_spacing());
                 let fw = child.style.as_ref().map(|s| s.font_weight);
                 let ff = child.style.as_ref().map(|s| s.font_family.clone());
                 println!(

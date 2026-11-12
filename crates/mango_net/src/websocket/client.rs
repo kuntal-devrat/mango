@@ -117,7 +117,11 @@ pub(crate) fn run_websocket_client<F>(
     // A resolution failure is a hard error — never fall back to 127.0.0.1.
     let host_port = format!("{}:{}", host_owned, port);
     let addrs: Vec<SocketAddr> = match host_port.to_socket_addrs() {
-        Ok(iter) => iter.collect(),
+        Ok(iter) => {
+            let mut addrs: Vec<SocketAddr> = iter.collect();
+            addrs.sort_by_key(|addr| if addr.is_ipv4() { 0 } else { 1 });
+            addrs
+        }
         Err(e) => {
             cb(WebSocketEvent::Error {
                 message: format!("DNS resolution failed for {host_owned}: {e}"),

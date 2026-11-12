@@ -490,6 +490,9 @@ pub fn shape_indic(text: &str) -> String {
 /// Unified script shaping: applies Arabic, Indic, or Thai shaping as appropriate.
 /// Supports mixed-script text by piping through all applicable shapers.
 pub fn shape_complex_script(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_string();
+    }
     let has_arabic = text.chars().any(is_arabic_char);
     let has_indic = text.chars().any(is_indic_char);
     let has_thai = text.chars().any(is_thai_char);
@@ -534,22 +537,30 @@ pub struct ShapedRun {
     pub height: f32,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct ShapeCacheKey {
     data_ptr: usize,
     data_len: usize,
     face_index: u32,
     px_size_bits: u32,
     letter_spacing_bits: u32,
-    text: String,
+    text: smol_str::SmolStr,
 }
 
-const MAX_SHAPE_CACHE_ENTRIES: usize = 512;
+const MAX_SHAPE_CACHE_ENTRIES: usize = 1024;
 
-std::thread_local! {
-    static SHAPE_CACHE: std::cell::RefCell<Vec<(ShapeCacheKey, ShapedRun)>> = const {
-        std::cell::RefCell::new(Vec::new())
-    };
+static SHAPE_CACHE: std::sync::OnceLock<quick_cache::sync::Cache<ShapeCacheKey, ShapedRun>> =
+    std::sync::OnceLock::new();
+
+fn shape_cache() -> &'static quick_cache::sync::Cache<ShapeCacheKey, ShapedRun> {
+    SHAPE_CACHE.get_or_init(|| quick_cache::sync::Cache::new(MAX_SHAPE_CACHE_ENTRIES))
+}
+
+/// Clears the complex shape cache.
+pub fn clear_shape_cache() {
+    if let Some(c) = SHAPE_CACHE.get() {
+        c.clear();
+    }
 }
 
 /// Shapes a text run using OpenType tables (GSUB ligatures/conjuncts, GPOS kerning/offsets) via `rustybuzz`.
@@ -573,20 +584,10 @@ pub fn shape_text_with_font_data(
         face_index,
         px_size_bits: px_size.to_bits(),
         letter_spacing_bits: letter_spacing.to_bits(),
-        text: text.to_string(),
+        text: smol_str::SmolStr::new(text),
     };
 
-    if let Some(run) = SHAPE_CACHE.with(|cache| {
-        if let Ok(mut cache) = cache.try_borrow_mut() {
-            if let Some(pos) = cache.iter().position(|(k, _)| k == &key) {
-                let hit = cache.remove(pos);
-                let run = hit.1.clone();
-                cache.push(hit);
-                return Some(run);
-            }
-        }
-        None
-    }) {
+    if let Some(run) = shape_cache().get(&key) {
         return Some(run);
     }
 
@@ -629,14 +630,7 @@ pub fn shape_text_with_font_data(
         height,
     };
 
-    SHAPE_CACHE.with(|cache| {
-        if let Ok(mut cache) = cache.try_borrow_mut() {
-            if cache.len() >= MAX_SHAPE_CACHE_ENTRIES {
-                cache.remove(0);
-            }
-            cache.push((key, result.clone()));
-        }
-    });
+    shape_cache().insert(key, result.clone());
 
     Some(result)
 }

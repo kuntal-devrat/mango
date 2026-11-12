@@ -158,22 +158,22 @@ pub(crate) fn apply_typography_property(
             _ => {}
         },
         "text-decoration-style" => match val {
-            Value::TextDecorationStyle(tds) => style.text_decoration_style = *tds,
+            Value::TextDecorationStyle(tds) => style.rare_text_mut().text_decoration_style = *tds,
             Value::Keyword(k) => {
                 if let Some(s) = TextDecorationStyle::parse(k) {
-                    style.text_decoration_style = s;
+                    style.rare_text_mut().text_decoration_style = s;
                 }
             }
             _ => {}
         },
         "text-decoration-color" => match val {
-            Value::Color(c) => style.text_decoration_color = Some(*c),
-            Value::CurrentColor => style.text_decoration_color = None,
+            Value::Color(c) => style.rare_text_mut().text_decoration_color = Some(*c),
+            Value::CurrentColor => style.rare_text_mut().text_decoration_color = None,
             Value::Keyword(k) => {
                 if k.eq_ignore_ascii_case("currentcolor") {
-                    style.text_decoration_color = None;
+                    style.rare_text_mut().text_decoration_color = None;
                 } else if let Some(c) = Value::parse_color(k) {
-                    style.text_decoration_color = Some(c);
+                    style.rare_text_mut().text_decoration_color = Some(c);
                 }
             }
             _ => {}
@@ -190,24 +190,24 @@ pub(crate) fn apply_typography_property(
             _ => {}
         },
         "letter-spacing" => match val {
-            Value::Length(l) => style.letter_spacing = *l,
-            Value::Number(n) if *n == 0.0 => style.letter_spacing = Length::Px(0.0),
+            Value::Length(l) => style.rare_text_mut().letter_spacing = *l,
+            Value::Number(n) if *n == 0.0 => style.rare_text_mut().letter_spacing = Length::Px(0.0),
             Value::Keyword(k) if k.eq_ignore_ascii_case("normal") => {
-                style.letter_spacing = Length::Px(0.0)
+                style.rare_text_mut().letter_spacing = Length::Px(0.0)
             }
             _ => {}
         },
         "word-spacing" => match val {
-            Value::Length(l) => style.word_spacing = *l,
-            Value::Number(n) if *n == 0.0 => style.word_spacing = Length::Px(0.0),
+            Value::Length(l) => style.rare_text_mut().word_spacing = *l,
+            Value::Number(n) if *n == 0.0 => style.rare_text_mut().word_spacing = Length::Px(0.0),
             Value::Keyword(k) if k.eq_ignore_ascii_case("normal") => {
-                style.word_spacing = Length::Px(0.0)
+                style.rare_text_mut().word_spacing = Length::Px(0.0)
             }
             _ => {}
         },
         "text-indent" => match val {
-            Value::Length(l) => style.text_indent = *l,
-            Value::Number(n) if *n == 0.0 => style.text_indent = Length::Px(0.0),
+            Value::Length(l) => style.rare_text_mut().text_indent = *l,
+            Value::Number(n) if *n == 0.0 => style.rare_text_mut().text_indent = Length::Px(0.0),
             _ => {}
         },
         "direction" => match val {
@@ -261,8 +261,9 @@ pub(crate) fn apply_typography_property(
         "content" => match val {
             Value::Content(items) => {
                 if items.is_empty() {
-                    style.content = None;
-                    style.content_items = None;
+                    let rare = style.rare_text_mut();
+                    rare.content = None;
+                    rare.content_items = None;
                 } else {
                     let mut static_text = String::new();
                     for it in items {
@@ -270,52 +271,56 @@ pub(crate) fn apply_typography_property(
                             static_text.push_str(s);
                         }
                     }
-                    style.content = if static_text.is_empty() {
+                    let rare = style.rare_text_mut();
+                    rare.content = if static_text.is_empty() {
                         None
                     } else {
                         Some(static_text)
                     };
-                    style.content_items = Some(items.clone());
+                    rare.content_items = Some(items.clone());
                 }
             }
             Value::String(s) => {
-                style.content = Some(s.clone());
-                style.content_items = Some(vec![crate::values::ContentItem::String(s.clone())]);
+                let rare = style.rare_text_mut();
+                rare.content = Some(s.clone());
+                rare.content_items = Some(vec![crate::values::ContentItem::String(s.clone())]);
             }
             Value::Keyword(k)
                 if k.eq_ignore_ascii_case("none") || k.eq_ignore_ascii_case("normal") =>
             {
-                style.content = None;
-                style.content_items = None;
+                let rare = style.rare_text_mut();
+                rare.content = None;
+                rare.content_items = None;
             }
             _ => {}
         },
         "counter-reset" => {
             if let Value::CounterActions(actions) = val {
-                style.counter_reset = actions.clone();
+                style.rare_text_mut().counter_reset = actions.clone();
             }
         }
         "counter-increment" => {
             if let Value::CounterActions(actions) = val {
-                style.counter_increment = actions.clone();
+                style.rare_text_mut().counter_increment = actions.clone();
             }
         }
         "quotes" => match val {
             Value::Quotes(pairs) => {
-                style.quotes = Some(pairs.clone());
+                style.rare_text_mut().quotes = Some(pairs.clone());
             }
             Value::Keyword(k) if k.eq_ignore_ascii_case("none") => {
-                style.quotes = Some(Vec::new());
+                style.rare_text_mut().quotes = Some(Vec::new());
             }
             Value::Keyword(k) if k.eq_ignore_ascii_case("auto") => {
-                style.quotes = None;
+                style.rare_text_mut().quotes = None;
             }
             _ => {}
         },
         "text-shadow" => match val {
             Value::TextShadow(ts) => {
-                style.text_shadow = Some(*ts);
-                style.text_shadows = vec![*ts];
+                let rare = style.rare_text_mut();
+                rare.text_shadow = Some(*ts);
+                rare.text_shadows = vec![*ts];
             }
             Value::List(items) => {
                 let list: Vec<crate::values::TextShadow> = items
@@ -326,128 +331,143 @@ pub(crate) fn apply_typography_property(
                     })
                     .collect();
                 if !list.is_empty() {
-                    style.text_shadow = list.first().copied();
-                    style.text_shadows = list;
+                    let rare = style.rare_text_mut();
+                    rare.text_shadow = list.first().copied();
+                    rare.text_shadows = list;
                 }
             }
             Value::Keyword(k) if k.eq_ignore_ascii_case("none") => {
-                style.text_shadow = None;
-                style.text_shadows.clear();
+                let rare = style.rare_text_mut();
+                rare.text_shadow = None;
+                rare.text_shadows.clear();
             }
             _ => {}
         },
         "word-break" => match val {
-            Value::WordBreak(wb) => style.word_break = *wb,
+            Value::WordBreak(wb) => style.rare_text_mut().word_break = *wb,
             Value::Keyword(k) => {
                 if let Some(wb) = crate::values::WordBreak::parse(k) {
-                    style.word_break = wb;
+                    style.rare_text_mut().word_break = wb;
                 }
             }
             _ => {}
         },
         "overflow-wrap" | "word-wrap" => match val {
-            Value::OverflowWrap(ow) => style.overflow_wrap = *ow,
+            Value::OverflowWrap(ow) => style.rare_text_mut().overflow_wrap = *ow,
             Value::Keyword(k) => {
                 if let Some(ow) = crate::values::OverflowWrap::parse(k) {
-                    style.overflow_wrap = ow;
+                    style.rare_text_mut().overflow_wrap = ow;
                 }
             }
             _ => {}
         },
         "hyphens" => match val {
-            Value::Hyphens(h) => style.hyphens = *h,
+            Value::Hyphens(h) => style.rare_text_mut().hyphens = *h,
             Value::Keyword(k) => {
                 if let Some(h) = crate::values::Hyphens::parse(k) {
-                    style.hyphens = h;
+                    style.rare_text_mut().hyphens = h;
                 }
             }
             _ => {}
         },
         "line-clamp" | "-webkit-line-clamp" => match val {
-            Value::LineClamp(lc) => style.line_clamp = *lc,
+            Value::LineClamp(lc) => style.rare_text_mut().line_clamp = *lc,
             Value::Number(n) if *n >= 1.0 => {
-                style.line_clamp = crate::values::LineClamp::Lines(*n as u32)
+                style.rare_text_mut().line_clamp = crate::values::LineClamp::Lines(*n as u32)
             }
             Value::Keyword(k) if k.eq_ignore_ascii_case("none") => {
-                style.line_clamp = crate::values::LineClamp::None
+                style.rare_text_mut().line_clamp = crate::values::LineClamp::None
             }
             Value::Keyword(k) => {
                 if let Some(lc) = crate::values::LineClamp::parse(k) {
-                    style.line_clamp = lc;
+                    style.rare_text_mut().line_clamp = lc;
                 }
             }
             _ => {}
         },
         "text-underline-offset" => match val {
-            Value::Length(l) => style.text_underline_offset = *l,
+            Value::Length(l) => style.rare_text_mut().text_underline_offset = *l,
             Value::Keyword(k) if k.eq_ignore_ascii_case("auto") => {
-                style.text_underline_offset = Length::Auto
+                style.rare_text_mut().text_underline_offset = Length::Auto
             }
             _ => {}
         },
         "text-decoration-thickness" => match val {
-            Value::TextDecorationThickness(tdt) => style.text_decoration_thickness = tdt.clone(),
+            Value::TextDecorationThickness(tdt) => {
+                style.rare_text_mut().text_decoration_thickness = tdt.clone()
+            }
             Value::Length(l) => {
-                style.text_decoration_thickness = crate::values::TextDecorationThickness::Length(*l)
+                style.rare_text_mut().text_decoration_thickness =
+                    crate::values::TextDecorationThickness::Length(*l)
             }
             Value::Keyword(k) if k.eq_ignore_ascii_case("auto") => {
-                style.text_decoration_thickness = crate::values::TextDecorationThickness::Auto
+                style.rare_text_mut().text_decoration_thickness =
+                    crate::values::TextDecorationThickness::Auto
             }
             Value::Keyword(k) if k.eq_ignore_ascii_case("from-font") => {
-                style.text_decoration_thickness = crate::values::TextDecorationThickness::FromFont
+                style.rare_text_mut().text_decoration_thickness =
+                    crate::values::TextDecorationThickness::FromFont
             }
             _ => {}
         },
         "text-emphasis-style" => match val {
-            Value::TextEmphasisStyle(tes) => style.text_emphasis_style = tes.clone(),
+            Value::TextEmphasisStyle(tes) => {
+                style.rare_text_mut().text_emphasis_style = tes.clone()
+            }
             Value::Keyword(k) | Value::String(k) => {
                 if let Some(tes) = crate::values::TextEmphasisStyle::parse(k) {
-                    style.text_emphasis_style = tes;
+                    style.rare_text_mut().text_emphasis_style = tes;
                 }
             }
             _ => {}
         },
         "text-emphasis-color" => match val {
-            Value::Color(c) => style.text_emphasis_color = Some(*c),
+            Value::Color(c) => style.rare_text_mut().text_emphasis_color = Some(*c),
             Value::Keyword(k) if k.eq_ignore_ascii_case("currentcolor") => {
-                style.text_emphasis_color = None
+                style.rare_text_mut().text_emphasis_color = None
             }
             Value::Keyword(k) => {
                 if let Some(c) = Value::parse_color(k) {
-                    style.text_emphasis_color = Some(c);
+                    style.rare_text_mut().text_emphasis_color = Some(c);
                 }
             }
             _ => {}
         },
         "font-feature-settings" => match val {
-            Value::FontFeatureSettings(ffs) => style.font_feature_settings = ffs.clone(),
+            Value::FontFeatureSettings(ffs) => {
+                style.rare_text_mut().font_feature_settings = ffs.clone()
+            }
             Value::Keyword(k) if k.eq_ignore_ascii_case("normal") => {
-                style.font_feature_settings = crate::values::FontFeatureSettings::Normal
+                style.rare_text_mut().font_feature_settings =
+                    crate::values::FontFeatureSettings::Normal
             }
             Value::Keyword(k) | Value::String(k) => {
                 if let Some(ffs) = crate::values::FontFeatureSettings::parse(k) {
-                    style.font_feature_settings = ffs;
+                    style.rare_text_mut().font_feature_settings = ffs;
                 }
             }
             _ => {}
         },
         "font-variation-settings" => match val {
-            Value::FontVariationSettings(fvs) => style.font_variation_settings = fvs.clone(),
+            Value::FontVariationSettings(fvs) => {
+                style.rare_text_mut().font_variation_settings = fvs.clone()
+            }
             Value::Keyword(k) if k.eq_ignore_ascii_case("normal") => {
-                style.font_variation_settings = crate::values::FontVariationSettings::Normal
+                style.rare_text_mut().font_variation_settings =
+                    crate::values::FontVariationSettings::Normal
             }
             Value::Keyword(k) | Value::String(k) => {
                 if let Some(fvs) = crate::values::FontVariationSettings::parse(k) {
-                    style.font_variation_settings = fvs;
+                    style.rare_text_mut().font_variation_settings = fvs;
                 }
             }
             _ => {}
         },
         "font-display" => match val {
-            Value::FontDisplay(fd) => style.font_display = *fd,
+            Value::FontDisplay(fd) => style.rare_text_mut().font_display = *fd,
             Value::Keyword(k) => {
                 if let Some(fd) = crate::values::FontDisplay::parse(k) {
-                    style.font_display = fd;
+                    style.rare_text_mut().font_display = fd;
                 }
             }
             _ => {}
@@ -455,11 +475,11 @@ pub(crate) fn apply_typography_property(
         "text-wrap" => match val {
             Value::Keyword(k) | Value::String(k) => {
                 if let Some(tw) = crate::values::TextWrap::parse(k) {
-                    style.text_wrap = tw;
+                    style.rare_text_mut().text_wrap = tw;
                 }
             }
             Value::FlexWrap(crate::values::FlexWrap::Balance) => {
-                style.text_wrap = crate::values::TextWrap::Balance;
+                style.rare_text_mut().text_wrap = crate::values::TextWrap::Balance;
             }
             _ => {}
         },

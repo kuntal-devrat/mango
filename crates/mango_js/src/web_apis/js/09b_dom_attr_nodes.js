@@ -74,47 +74,41 @@
         });
     }
 
-    globalThis.Element.prototype.getAttributeNode = function(name) {
-        var val = this.getAttribute(name);
-        if (val === null) return null;
-        if (!this._attrNodes) this._attrNodes = {};
-        var n = String(name);
-        if (this._attrNodes[n]) { this._attrNodes[n].value = val; return this._attrNodes[n]; }
-        var doc = this.ownerDocument || (typeof document !== 'undefined' ? document : null);
-        var attr = (doc && doc.createAttribute) ? doc.createAttribute(name) : { name: name, value: val, specified: true, nodeType: 2, nodeName: name, nodeValue: val };
-        attr.value = val; attr.ownerElement = this; attr.ownerDocument = doc; attr._ownerDocument = doc;
-        if (globalThis.Attr) Object.setPrototypeOf(attr, globalThis.Attr.prototype);
-        this._attrNodes[n] = attr;
-        return attr;
-    };
-
-    globalThis.Element.prototype.getAttributeNodeNS = function(ns, localName) {
-        var targetNs = (ns === "" || ns === undefined) ? null : (ns === null ? null : String(ns));
-        var targetLocal = String(localName);
-        var attrs = this.attributes;
-        if (attrs) {
-            for (var i = 0; i < attrs.length; i++) {
-                var a = attrs[i];
-                if (a && a.namespaceURI === targetNs && a.localName === targetLocal) {
-                    return a;
-                }
-            }
-        }
-        return null;
-    };
-
     globalThis.Element.prototype.setAttributeNode = function(attr) {
         if (!attr || attr.nodeType !== 2) throw new TypeError("parameter 1 is not of type 'Attr'");
         if (attr.ownerElement && attr.ownerElement !== this) {
             var DomEx = (globalThis && globalThis.DOMException) ? globalThis.DOMException : (typeof DOMException !== 'undefined' ? DOMException : Error);
             throw new DomEx("The attribute is in use by another element.", "InUseAttributeError");
         }
-        if (!this._attrNodes) this._attrNodes = {};
-        var old = this.getAttributeNode ? this.getAttributeNode(attr.name) : null;
-        this.setAttribute(attr.name, attr.value);
-        attr.ownerElement = this; attr.ownerDocument = this.ownerDocument; attr._ownerDocument = this.ownerDocument;
-        this._attrNodes[attr.name] = attr;
-        return old;
+        var list = (typeof _ensureAttrList === 'function') ? _ensureAttrList(this) : (this._attrList || []);
+        var oldAttr = null;
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].name === attr.name) {
+                oldAttr = list[i];
+                list[i] = attr;
+                break;
+            }
+        }
+        if (!oldAttr) {
+            list.push(attr);
+        } else {
+            oldAttr.ownerElement = null;
+        }
+        attr.ownerElement = this;
+        attr.ownerDocument = this.ownerDocument || document;
+        if (attr.namespaceURI === null) {
+            var s = attr.name.toLowerCase();
+            if (s === 'style' || s === 'class' || s === 'id') {
+                this._styleVersion = (this._styleVersion || 0) + 1;
+            }
+            if (s === 'style') {
+                this._style = null;
+            }
+            if (this._nodeId !== undefined && typeof _setAttribute === 'function') {
+                _setAttribute(this._nodeId, attr.name, attr.value || '');
+            }
+        }
+        return oldAttr;
     };
 
     globalThis.Element.prototype.setAttributeNodeNS = function(attr) {
@@ -123,17 +117,35 @@
             var DomEx = (globalThis && globalThis.DOMException) ? globalThis.DOMException : (typeof DOMException !== 'undefined' ? DOMException : Error);
             throw new DomEx("The attribute is in use by another element.", "InUseAttributeError");
         }
-        if (!this._attrNodes) this._attrNodes = {};
-        var old = this.getAttributeNodeNS ? this.getAttributeNodeNS(attr.namespaceURI, attr.localName) : null;
-        if (this.setAttributeNS) {
-            this.setAttributeNS(attr.namespaceURI, attr.name, attr.value);
-        } else {
-            this.setAttribute(attr.name, attr.value);
+        var list = (typeof _ensureAttrList === 'function') ? _ensureAttrList(this) : (this._attrList || []);
+        var oldAttr = null;
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].namespaceURI === attr.namespaceURI && list[i].localName === attr.localName) {
+                oldAttr = list[i];
+                list[i] = attr;
+                break;
+            }
         }
-        attr.ownerElement = this; attr.ownerDocument = this.ownerDocument; attr._ownerDocument = this.ownerDocument;
-        var key = (attr.namespaceURI || '') + ':' + attr.localName;
-        this._attrNodes[key] = attr; this._attrNodes[attr.localName] = attr; this._attrNodes[attr.name] = attr;
-        return old;
+        if (!oldAttr) {
+            list.push(attr);
+        } else {
+            oldAttr.ownerElement = null;
+        }
+        attr.ownerElement = this;
+        attr.ownerDocument = this.ownerDocument || document;
+        if (attr.namespaceURI === null) {
+            var s = attr.name.toLowerCase();
+            if (s === 'style' || s === 'class' || s === 'id') {
+                this._styleVersion = (this._styleVersion || 0) + 1;
+            }
+            if (s === 'style') {
+                this._style = null;
+            }
+            if (this._nodeId !== undefined && typeof _setAttribute === 'function') {
+                _setAttribute(this._nodeId, attr.name, attr.value || '');
+            }
+        }
+        return oldAttr;
     };
 
     globalThis.Element.prototype.removeAttributeNode = function(attr) {
@@ -142,15 +154,14 @@
             var DomEx = (globalThis && globalThis.DOMException) ? globalThis.DOMException : (typeof DOMException !== 'undefined' ? DOMException : Error);
             throw new DomEx("The attribute is not associated with this element.", "NotFoundError");
         }
-        if (this._attrNodes) {
-            delete this._attrNodes[attr.name]; delete this._attrNodes[attr.localName];
-            delete this._attrNodes[(attr.namespaceURI || '') + ':' + attr.localName];
+        var list = (typeof _ensureAttrList === 'function') ? _ensureAttrList(this) : (this._attrList || []);
+        var idx = list.indexOf(attr);
+        if (idx !== -1) {
+            list.splice(idx, 1);
         }
         attr.ownerElement = null;
-        if (attr.namespaceURI && this.removeAttributeNS) {
-            this.removeAttributeNS(attr.namespaceURI, attr.localName);
-        } else {
-            this.removeAttribute(attr.name);
+        if (this._nodeId !== undefined && typeof _removeAttribute === 'function') {
+            _removeAttribute(this._nodeId, attr.name);
         }
         return attr;
     };

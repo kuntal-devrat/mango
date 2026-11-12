@@ -156,43 +156,160 @@ pub(crate) fn fill_rounded_rect_clipped(
 
     let has_clip_out = clip_out.is_some();
     let (clip_rect, clip_radii) = clip_out.unwrap_or((rect, [0.0; 4]));
+    let n = normalize_radii(rw, rh, radii);
+    let clip_n = normalize_radii(clip_rect.width(), clip_rect.height(), clip_radii);
 
-    for py in y_start..y_end {
-        let fy = py as f32 + 0.5;
-        let row_offset = (py * buf_width) as usize;
-        for px in x_start..x_end {
+    // Per-pixel subpixel coverage from the exact distance field. This is the
+    // reference path, used for rows that cross a corner arc and for the single
+    // scanlines that straddle a horizontal edge.
+    let paint_pixels = |buffer: &mut [u32], row_offset: usize, from: u32, to: u32, fy: f32| {
+        for px in from..to {
             let fx = px as f32 + 0.5;
-
-            let d_out = sdf_rounded_rect(fx, fy, rect, radii);
-            let cov_out = (0.5 - d_out).clamp(0.0, 1.0);
+            let cov_out = (0.5 - sdf_rounded_rect(fx, fy, rect, radii)).clamp(0.0, 1.0);
             if cov_out <= 0.0 {
                 continue;
             }
-
             let cov = if has_clip_out {
-                let d_in = sdf_rounded_rect(fx, fy, clip_rect, clip_radii);
-                let cov_in = (0.5 - d_in).clamp(0.0, 1.0);
+                let cov_in = (0.5 - sdf_rounded_rect(fx, fy, clip_rect, clip_radii)).clamp(0.0, 1.0);
                 cov_out * (1.0 - cov_in)
             } else {
                 cov_out
             };
-
             if cov <= 0.001 {
                 continue;
             }
-
             let idx = row_offset + px as usize;
-            if idx < buffer.len() {
-                if cov >= 0.999 && !needs_blend {
-                    buffer[idx] = solid_pixel;
-                } else {
-                    let eff_a = ((color.a as f32) * cov).round() as u8;
-                    if eff_a > 0 {
-                        let blended_color = Color::rgba(color.r, color.g, color.b, eff_a);
-                        buffer[idx] = blend_pixel_mode(blended_color, buffer[idx], blend_mode);
-                    }
+            if idx >= buffer.len() {
+                continue;
+            }
+            if cov >= 0.999 && !needs_blend {
+                buffer[idx] = solid_pixel;
+            } else {
+                let eff_a = ((color.a as f32) * cov).round() as u8;
+                if eff_a > 0 {
+                    let blended_color = Color::rgba(color.r, color.g, color.b, eff_a);
+                    buffer[idx] = blend_pixel_mode(blended_color, buffer[idx], blend_mode);
                 }
             }
+        }
+    };
+
+    // Vertical extent, in scanline centers, where no corner arc can influence a
+    // pixel's coverage. Inside it coverage depends only on the horizontal
+    // distance to a vertical edge, so whole runs of pixels are fully covered and
+    // can be filled in bulk. Everything else keeps the exact per-pixel path.
+    let outer_flat_top = ry + n[0].max(n[1]);
+    let outer_flat_bottom = ry + rh - n[2].max(n[3]);
+    let inner_flat_top = clip_rect.y() + clip_n[0].max(clip_n[1]);
+    let inner_flat_bottom = clip_rect.y() + clip_rect.height() - clip_n[2].max(clip_n[3]);
+
+    // Fully covered pixel columns between two vertical edges (inclusive).
+    let solid_columns = |left: f32, right: f32, from: i64, to: i64| -> Option<(i64, i64)> {
+        let first = (left.ceil() as i64).max(from);
+        let last = ((right - 1.0).floor() as i64).min(to);
+        (first <= last).then_some((first, last))
+    };
+
+    for py in y_start..y_end {
+        let fy = py as f32 + 0.5;
+        let row_offset = (py * buf_width) as usize;
+
+        let flat_outer = fy >= outer_flat_top + 0.5 && fy <= outer_flat_bottom - 0.5;
+        let flat_inner =
+            fy >= inner_flat_top + 0.5 && fy <= inner_flat_bottom - 0.5;
+        if !flat_outer || (has_clip_out && !flat_inner) {
+            paint_pixels(buffer, row_offset, x_start, x_end, fy);
+            continue;
+        }
+
+        let from = x_start as i64;
+        let to = x_end as i64 - 1;
+
+        // Columns whose centers are at least half a pixel inside a vertical edge
+        // are fully covered; see `solid_columns`.
+        let Some((outer_first, outer_last)) = solid_columns(rx, rx + rw, from, to) else {
+            paint_pixels(buffer, row_offset, x_start, x_end, fy);
+            continue;
+        };
+
+        let fill_run = |buffer: &mut [u32], first: i64, last: i64| {
+            if last < first {
+                return;
+            }
+            let start = row_offset + first as usize;
+            let end = row_offset + (last as usize + 1);
+            if end > buffer.len() {
+                return;
+            }
+            let run = &mut buffer[start..end];
+            if !needs_blend {
+                run.fill(solid_pixel);
+            } else {
+                for pixel in run.iter_mut() {
+                    *pixel = blend_pixel_mode(color, *pixel, blend_mode);
+                }
+            }
+        };
+
+        // Exact per-pixel pass over the anti-aliased columns. Ranges never
+        // overlap a filled run, so a pixel is never blended twice.
+        let paint_edge_columns = |buffer: &mut [u32], a: i64, b: i64| {
+            let a = (a.max(from) as u32).min(x_end);
+            let b = (b.min(to + 1) as u32).min(x_end);
+            if a < b {
+                paint_pixels(buffer, row_offset, a, b, fy);
+            }
+        };
+
+        // Anti-aliased columns: just outside each vertical edge and on both
+        // sides of the hole.
+        let mut edges: [(i64, i64); 4] = [
+            (outer_first - 2, outer_first - 1),
+            (i64::MAX, i64::MAX),
+            (i64::MIN, i64::MIN),
+            (outer_last + 1, outer_last + 2),
+        ];
+        if has_clip_out {
+            let hole_left = (clip_rect.x() - 1.0).floor() as i64;
+            let hole_right = (clip_rect.x() + clip_rect.width()).ceil() as i64;
+            // Ring: the hole spans `hole_left..=`..`hole_right`; those columns
+            // are empty and are skipped entirely.
+            fill_run(buffer, outer_first, hole_left.min(outer_last));
+            fill_run(buffer, hole_right.max(outer_first), outer_last);
+            edges[1] = (hole_left + 1, (hole_left + 2).min(hole_right - 1));
+            edges[2] = ((hole_right - 2).max(hole_left + 1), hole_right - 1);
+        } else {
+            fill_run(buffer, outer_first, outer_last);
+        }
+
+        // Merge adjacent/overlapping ranges so each column is painted once.
+        let mut merged: [(i64, i64); 4] = [(0, -1); 4];
+        let mut count = 0usize;
+        for (mut a, mut b) in edges {
+            if a > b {
+                continue;
+            }
+            a = a.max(from);
+            b = b.min(to);
+            if a > b {
+                continue;
+            }
+            let mut placed = false;
+            for slot in merged[..count].iter_mut() {
+                if a <= slot.1 + 1 && b + 1 >= slot.0 {
+                    slot.0 = slot.0.min(a);
+                    slot.1 = slot.1.max(b);
+                    placed = true;
+                    break;
+                }
+            }
+            if !placed {
+                merged[count] = (a, b);
+                count += 1;
+            }
+        }
+        for (a, b) in merged.into_iter().take(count) {
+            paint_edge_columns(buffer, a, b + 1);
         }
     }
 }
@@ -416,48 +533,268 @@ fn lerp_pixel_coverage(orig_px: u32, cur_px: u32, cov: f32) -> u32 {
     (a << 24) | (r << 16) | (g << 8) | b
 }
 
-pub(crate) fn restore_outside_rounded_rect(
-    buffer: &mut [u32],
+/// A compact snapshot of a single corner region's pixels before rounded clipping.
+#[derive(Clone, Debug)]
+pub(crate) struct CornerSnapshot {
+    pub min_x: u32,
+    pub min_y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub pixels: smallvec::SmallVec<[u32; 128]>,
+}
+
+/// High-efficiency snapshot of only the 4 corner bounding boxes of a rounded rectangle.
+/// Avoids snapshotting the entire inner rect, reducing memory and pixel copying by >99%.
+#[derive(Clone, Debug)]
+pub(crate) struct RoundedClipSnapshot {
+    pub rect: mango_core::Rect,
+    pub radii: [f32; 4],
+    pub corners: [Option<CornerSnapshot>; 4],
+}
+
+/// Snapshots only the 4 corner regions affected by rounded clipping.
+pub(crate) fn snapshot_corners(
+    buffer: &[u32],
     buf_width: u32,
     buf_height: u32,
     rect: &mango_core::Rect,
     radii: [f32; 4],
-    clip: mango_core::Rect,
-    snapshot: &[u32],
-) {
-    let orig_min_x = (rect.x().max(0.0) as u32).min(buf_width);
-    let orig_max_x = ((rect.x() + rect.width()).max(0.0) as u32).min(buf_width);
-    let orig_min_y = (rect.y().max(0.0) as u32).min(buf_height);
-    let orig_max_y = ((rect.y() + rect.height()).max(0.0) as u32).min(buf_height);
-    let snap_w = orig_max_x.saturating_sub(orig_min_x);
-    if snap_w == 0 || snapshot.is_empty() {
-        return;
+) -> RoundedClipSnapshot {
+    let mut corners: [Option<CornerSnapshot>; 4] = [None, None, None, None];
+    let rw = rect.width();
+    let rh = rect.height();
+    if rw <= 0.0 || rh <= 0.0 {
+        return RoundedClipSnapshot {
+            rect: *rect,
+            radii,
+            corners,
+        };
     }
 
-    let r = intersect_rect(clip, *rect);
-    let min_x = (r.x().max(0.0) as u32).min(buf_width);
-    let max_x = ((r.x() + r.width()).max(0.0) as u32).min(buf_width);
-    let min_y = (r.y().max(0.0) as u32).min(buf_height);
-    let max_y = ((r.y() + r.height()).max(0.0) as u32).min(buf_height);
+    let n = normalize_radii(rw, rh, radii);
+    let rx = rect.x();
+    let ry = rect.y();
 
-    for y in min_y..max_y {
-        let fy = y as f32 + 0.5;
-        let row_offset = (y * buf_width) as usize;
-        for x in min_x..max_x {
-            if x >= orig_min_x && x < orig_max_x && y >= orig_min_y && y < orig_max_y {
-                let snap_idx = ((y - orig_min_y) * snap_w + (x - orig_min_x)) as usize;
-                if snap_idx < snapshot.len() {
+    // 0: TL, 1: TR, 2: BR, 3: BL
+    let corner_boxes = [
+        (rx, ry, n[0], n[0]),
+        (rx + rw - n[1], ry, n[1], n[1]),
+        (rx + rw - n[2], ry + rh - n[2], n[2], n[2]),
+        (rx, ry + rh - n[3], n[3], n[3]),
+    ];
+
+    for (i, &(cx, cy, cw, ch)) in corner_boxes.iter().enumerate() {
+        if cw <= 0.0 || ch <= 0.0 {
+            continue;
+        }
+        let min_x = (cx.floor().max(0.0) as u32).min(buf_width);
+        let max_x = ((cx + cw).ceil().max(0.0) as u32).min(buf_width);
+        let min_y = (cy.floor().max(0.0) as u32).min(buf_height);
+        let max_y = ((cy + ch).ceil().max(0.0) as u32).min(buf_height);
+        let w = max_x.saturating_sub(min_x);
+        let h = max_y.saturating_sub(min_y);
+        if w == 0 || h == 0 {
+            continue;
+        }
+
+        let num_pixels = (w * h) as usize;
+        let mut pixels = smallvec::SmallVec::with_capacity(num_pixels);
+        for y in min_y..max_y {
+            let row_offset = (y * buf_width) as usize;
+            for x in min_x..max_x {
+                pixels.push(buffer[row_offset + x as usize]);
+            }
+        }
+        corners[i] = Some(CornerSnapshot {
+            min_x,
+            min_y,
+            width: w,
+            height: h,
+            pixels,
+        });
+    }
+
+    RoundedClipSnapshot {
+        rect: *rect,
+        radii,
+        corners,
+    }
+}
+
+/// Restores overwritten pixels outside the rounded corner arcs using pre-captured corner snapshots.
+pub(crate) fn restore_outside_rounded_corners(
+    buffer: &mut [u32],
+    buf_width: u32,
+    _buf_height: u32,
+    snapshot: &RoundedClipSnapshot,
+    clip: mango_core::Rect,
+) {
+    let clip_min_x = clip.x().max(0.0) as u32;
+    let clip_max_x = clip.right().max(0.0) as u32;
+    let clip_min_y = clip.y().max(0.0) as u32;
+    let clip_max_y = clip.bottom().max(0.0) as u32;
+
+    for corner_opt in &snapshot.corners {
+        let Some(corner) = corner_opt else { continue };
+        let min_x = corner.min_x.max(clip_min_x);
+        let max_x = (corner.min_x + corner.width).min(clip_max_x);
+        let min_y = corner.min_y.max(clip_min_y);
+        let max_y = (corner.min_y + corner.height).min(clip_max_y);
+        if min_x >= max_x || min_y >= max_y {
+            continue;
+        }
+
+        for y in min_y..max_y {
+            let fy = y as f32 + 0.5;
+            let row_offset = (y * buf_width) as usize;
+            let snap_row = (y - corner.min_y) * corner.width;
+            for x in min_x..max_x {
+                let snap_idx = (snap_row + (x - corner.min_x)) as usize;
+                if snap_idx < corner.pixels.len() {
                     let fx = x as f32 + 0.5;
-                    let d = sdf_rounded_rect(fx, fy, rect, radii);
+                    let d = sdf_rounded_rect(fx, fy, &snapshot.rect, snapshot.radii);
                     let buf_idx = row_offset + x as usize;
                     if d >= 0.5 {
-                        buffer[buf_idx] = snapshot[snap_idx];
+                        buffer[buf_idx] = corner.pixels[snap_idx];
                     } else if d > -0.5 {
                         let cov = (0.5 - d).clamp(0.0, 1.0);
                         buffer[buf_idx] =
-                            lerp_pixel_coverage(snapshot[snap_idx], buffer[buf_idx], cov);
+                            lerp_pixel_coverage(corner.pixels[snap_idx], buffer[buf_idx], cov);
                     }
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod rounded_span_tests {
+    use super::*;
+
+    /// Reference coverage: evaluate the distance field per pixel, no shortcuts.
+    fn reference(
+        w: u32,
+        h: u32,
+        rect: &mango_core::Rect,
+        radii: [f32; 4],
+        ring: Option<(&mango_core::Rect, [f32; 4])>,
+        color: Color,
+    ) -> Vec<u32> {
+        let mut buf = vec![0xFF112233u32; (w * h) as usize];
+        for (i, px) in buf.iter_mut().enumerate() {
+            *px = 0xFF00_0000 | ((i as u32).wrapping_mul(2654435761) & 0x00FF_FFFF);
+        }
+        let (clip_rect, clip_radii) = ring.unwrap_or((rect, [0.0; 4]));
+        for py in 0..h {
+            for px in 0..w {
+                let fx = px as f32 + 0.5;
+                let fy = py as f32 + 0.5;
+                let cov_out = (0.5 - sdf_rounded_rect(fx, fy, rect, radii)).clamp(0.0, 1.0);
+                let cov = if ring.is_some() {
+                    let cov_in =
+                        (0.5 - sdf_rounded_rect(fx, fy, clip_rect, clip_radii)).clamp(0.0, 1.0);
+                    cov_out * (1.0 - cov_in)
+                } else {
+                    cov_out
+                };
+                if cov <= 0.001 {
+                    continue;
+                }
+                let idx = (py * w + px) as usize;
+                if cov >= 0.999 && color.a == 255 {
+                    buf[idx] = color.to_rgb_u32();
+                } else {
+                    let eff_a = ((color.a as f32) * cov).round() as u8;
+                    if eff_a > 0 {
+                        let blended = Color::rgba(color.r, color.g, color.b, eff_a);
+                        buf[idx] = blend_pixel_mode(
+                            blended,
+                            buf[idx],
+                            mango_css::values::BlendMode::Normal,
+                        );
+                    }
+                }
+            }
+        }
+        buf
+    }
+
+    fn paint(
+        w: u32,
+        h: u32,
+        rect: &mango_core::Rect,
+        radii: [f32; 4],
+        ring: Option<(&mango_core::Rect, [f32; 4])>,
+        color: Color,
+    ) -> Vec<u32> {
+        let mut buf = vec![0xFF112233u32; (w * h) as usize];
+        for (i, px) in buf.iter_mut().enumerate() {
+            *px = 0xFF00_0000 | ((i as u32).wrapping_mul(2654435761) & 0x00FF_FFFF);
+        }
+        let full = mango_core::Rect::new(0.0, 0.0, w as f32, h as f32);
+        fill_rounded_rect_clipped(
+            &mut buf,
+            w,
+            h,
+            rect,
+            color,
+            radii,
+            ring,
+            full,
+            mango_css::values::BlendMode::Normal,
+        );
+        buf
+    }
+
+    /// The span fast path must be pixel-identical to per-pixel distance-field
+    /// coverage for rounded fills and for border rings on every kind of row.
+    #[test]
+    fn span_path_matches_reference_coverage() {
+        let mut seed = 0x1234_5678_9abc_def0u64;
+        let mut rnd = move || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((seed >> 33) as f32) / ((1u64 << 31) as f32)
+        };
+        let color = Color::rgba(250, 200, 30, 200);
+        for case in 0..200 {
+            let w = 6 + (rnd() * 80.0) as u32;
+            let h = 6 + (rnd() * 80.0) as u32;
+            let x = rnd() * 4.0;
+            let y = rnd() * 4.0;
+            let rect = mango_core::Rect::new(x, y, (w as f32 - x).max(1.0), (h as f32 - y).max(1.0));
+            let radii = [rnd() * 20.0, rnd() * 20.0, rnd() * 20.0, rnd() * 20.0];
+            let inner = (case % 2 == 0).then(|| {
+                let inset = 0.5 + rnd() * 8.0;
+                (
+                    mango_core::Rect::new(
+                        rect.x() + inset,
+                        rect.y() + inset,
+                        (rect.width() - 2.0 * inset).max(0.5),
+                        (rect.height() - 2.0 * inset).max(0.5),
+                    ),
+                    [rnd() * 8.0, rnd() * 8.0, rnd() * 8.0, rnd() * 8.0],
+                )
+            });
+            let expected = reference(
+                w,
+                h,
+                &rect,
+                radii,
+                inner.as_ref().map(|(r, rr)| (r, *rr)),
+                color,
+            );
+            let actual = paint(
+                w,
+                h,
+                &rect,
+                radii,
+                inner.as_ref().map(|(r, rr)| (r, *rr)),
+                color,
+            );
+            for (i, (a, b)) in actual.iter().zip(expected.iter()).enumerate() {
+                assert_eq!(a, b, "case {case} pixel {i} rect {rect:?} radii {radii:?}");
             }
         }
     }

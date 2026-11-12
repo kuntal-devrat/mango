@@ -200,6 +200,10 @@ impl<'a> selectors::Element for MangoElement<'a> {
         false
     }
 
+    fn pseudo_element_originating_element(&self) -> Option<Self> {
+        Some(*self)
+    }
+
     fn prev_sibling_element(&self) -> Option<Self> {
         crate::selectors::nav::prev_element_sibling(self.node_id, self.doc).map(|id| MangoElement {
             node_id: id,
@@ -228,7 +232,19 @@ impl<'a> selectors::Element for MangoElement<'a> {
     }
 
     fn is_html_element_in_html_document(&self) -> bool {
-        true
+        let is_html_doc = self.doc.content_type.is_empty() || self.doc.content_type == "text/html";
+        if !is_html_doc {
+            return false;
+        }
+        let Some(node) = self.doc.get(self.node_id) else {
+            return false;
+        };
+        let NodeData::Element(elem) = &node.data else {
+            return false;
+        };
+        elem.namespace
+            .as_ref()
+            .map_or(true, |ns| ns.as_ref() == "http://www.w3.org/1999/xhtml")
     }
 
     fn has_local_name(&self, local_name: &<Self::Impl as SelectorImpl>::BorrowedLocalName) -> bool {
@@ -238,15 +254,33 @@ impl<'a> selectors::Element for MangoElement<'a> {
         let NodeData::Element(elem) = &node.data else {
             return false;
         };
-        elem.tag_name.eq_ignore_ascii_case(local_name)
+        let is_html = self.is_html_element_in_html_document();
+        let name_match = |stored: &str| {
+            if is_html {
+                stored.eq_ignore_ascii_case(local_name)
+            } else {
+                stored == local_name
+            }
+        };
+        name_match(elem.tag_name.as_ref())
             || elem
                 .tag_name
                 .split_once(':')
-                .is_some_and(|(_, local)| local.eq_ignore_ascii_case(local_name))
+                .is_some_and(|(_, local)| name_match(local))
     }
 
     fn has_namespace(&self, ns: &<Self::Impl as SelectorImpl>::BorrowedNamespaceUrl) -> bool {
-        ns.is_empty()
+        let Some(node) = self.doc.get(self.node_id) else {
+            return false;
+        };
+        let NodeData::Element(elem) = &node.data else {
+            return false;
+        };
+        if ns.is_empty() {
+            elem.namespace.is_none()
+        } else {
+            elem.namespace.as_ref().map(|s| s.as_str()) == Some(ns)
+        }
     }
 
     fn is_same_type(&self, other: &Self) -> bool {
@@ -256,7 +290,7 @@ impl<'a> selectors::Element for MangoElement<'a> {
         let (NodeData::Element(e1), NodeData::Element(e2)) = (&n1.data, &n2.data) else {
             return false;
         };
-        e1.tag_name == e2.tag_name
+        e1.tag_name == e2.tag_name && e1.namespace == e2.namespace
     }
 
     fn attr_matches(
@@ -271,13 +305,36 @@ impl<'a> selectors::Element for MangoElement<'a> {
         let NodeData::Element(elem) = &node.data else {
             return false;
         };
-        if let Some(val) = elem.get_attribute(local_name.as_ref()) {
+        let is_html_doc = self.doc.content_type.is_empty() || self.doc.content_type == "text/html";
+        let is_html = is_html_doc
+            && elem
+                .namespace
+                .as_ref()
+                .map_or(true, |ns| ns.as_ref() == "http://www.w3.org/1999/xhtml");
+
+        let direct_val = if is_html {
+            elem.attributes
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(local_name.as_ref()))
+                .map(|(_, v)| v.as_str())
+        } else {
+            elem.attributes
+                .iter()
+                .find(|(k, _)| k.as_ref() == local_name.as_ref())
+                .map(|(_, v)| v.as_str())
+        };
+
+        if let Some(val) = direct_val {
             operation.eval_str(val)
         } else if matches!(ns, NamespaceConstraint::Any) {
             for (k, v) in &elem.attributes {
-                if k.split_once(':')
-                    .is_some_and(|(_, l)| l.eq_ignore_ascii_case(local_name.as_ref()))
-                {
+                let local = k.split_once(':').map(|(_, l)| l).unwrap_or(k.as_ref());
+                let matches_name = if is_html {
+                    local.eq_ignore_ascii_case(local_name.as_ref())
+                } else {
+                    local == local_name.as_ref()
+                };
+                if matches_name {
                     return operation.eval_str(v);
                 }
             }
@@ -303,20 +360,11 @@ impl<'a> selectors::Element for MangoElement<'a> {
 
     fn match_pseudo_element(
         &self,
-        pe: &<Self::Impl as SelectorImpl>::PseudoElement,
+        _pe: &<Self::Impl as SelectorImpl>::PseudoElement,
         _context: &mut MatchingContext<Self::Impl>,
     ) -> bool {
-        let canon = crate::selectors::types::canonical_pseudo(&pe.0);
-        if canon == "marker" {
-            let Some(node) = self.doc.get(self.node_id) else {
-                return false;
-            };
-            if let NodeData::Element(el) = &node.data {
-                return el.tag_name.eq_ignore_ascii_case("li")
-                    || el.get_attribute("data-mango-display") == Some("list-item");
-            }
-        }
-        true
+        // DOM elements never match pseudo-elements.
+        false
     }
 
     fn apply_selector_flags(&self, _flags: ElementSelectorFlags) {}
@@ -490,7 +538,21 @@ impl<'i> selectors::parser::Parser<'i> for MangoSelectorParser {
         &self,
         name: cssparser::CowRcStr<'i>,
     ) -> Result<NonTSPseudoClass, cssparser::ParseError<Self::Error>> {
-        Ok(NonTSPseudoClass(name.to_string()))
+        match name.as_ref() {
+            "hover" | "active" | "focus" | "focus-visible" | "focus-within" | "disabled"
+            | "enabled" | "checked" | "indeterminate" | "required" | "optional" | "valid"
+            | "invalid" | "placeholder-shown" | "read-only" | "read-write" | "link" | "visited"
+            | "any-link" | "target" | "target-within" | "popover-open" | "open" | "modal"
+            | "fullscreen" | "picture-in-picture" | "host" | "defined" | "default" | "in-range"
+            | "out-of-range" | "user-valid" | "user-invalid" | "autofill" | "-webkit-autofill" => {
+                Ok(NonTSPseudoClass(name.to_string()))
+            }
+            _ => Err(cssparser::ParseError {
+                kind: cssparser::ParseErrorKind::Custom(
+                    selectors::parser::SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
+                ),
+            }),
+        }
     }
 
     fn parse_non_ts_functional_pseudo_class(
@@ -499,18 +561,46 @@ impl<'i> selectors::parser::Parser<'i> for MangoSelectorParser {
         parser: &mut cssparser::Parser<'i>,
         _after_part: bool,
     ) -> Result<NonTSPseudoClass, cssparser::ParseError<Self::Error>> {
-        let mut args = String::new();
-        while let Ok(tok) = parser.next() {
-            args.push_str(&tok.to_css_string());
+        match name.as_ref() {
+            "lang" | "dir" | "state" | "host" | "host-context" => {
+                let mut args = String::new();
+                while let Ok(tok) = parser.next() {
+                    args.push_str(&tok.to_css_string());
+                }
+                Ok(NonTSPseudoClass(format!("{}({})", name, args)))
+            }
+            _ => Err(cssparser::ParseError {
+                kind: cssparser::ParseErrorKind::Custom(
+                    selectors::parser::SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
+                ),
+            }),
         }
-        Ok(NonTSPseudoClass(format!("{}({})", name, args)))
     }
 
     fn parse_pseudo_element(
         &self,
         name: cssparser::CowRcStr<'i>,
     ) -> Result<PseudoElement, cssparser::ParseError<Self::Error>> {
-        Ok(PseudoElement(name.to_string()))
+        match name.as_ref() {
+            "before"
+            | "after"
+            | "first-line"
+            | "first-letter"
+            | "marker"
+            | "placeholder"
+            | "selection"
+            | "backdrop"
+            | "file-selector-button"
+            | "-webkit-input-placeholder"
+            | "-moz-placeholder"
+            | "-ms-input-placeholder"
+            | "-moz-selection" => Ok(PseudoElement(name.to_string())),
+            _ => Err(cssparser::ParseError {
+                kind: cssparser::ParseErrorKind::Custom(
+                    selectors::parser::SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
+                ),
+            }),
+        }
     }
 
     fn parse_functional_pseudo_element(
@@ -518,11 +608,20 @@ impl<'i> selectors::parser::Parser<'i> for MangoSelectorParser {
         name: cssparser::CowRcStr<'i>,
         parser: &mut cssparser::Parser<'i>,
     ) -> Result<PseudoElement, cssparser::ParseError<Self::Error>> {
-        let mut args = String::new();
-        while let Ok(tok) = parser.next() {
-            args.push_str(&tok.to_css_string());
+        match name.as_ref() {
+            "part" | "slotted" => {
+                let mut args = String::new();
+                while let Ok(tok) = parser.next() {
+                    args.push_str(&tok.to_css_string());
+                }
+                Ok(PseudoElement(format!("{}({})", name, args)))
+            }
+            _ => Err(cssparser::ParseError {
+                kind: cssparser::ParseErrorKind::Custom(
+                    selectors::parser::SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
+                ),
+            }),
         }
-        Ok(PseudoElement(format!("{}({})", name, args)))
     }
 }
 
@@ -548,17 +647,145 @@ impl ServoSelectorData {
     }
 }
 
+#[inline]
+pub fn is_css_ascii_whitespace(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\r' | '\n' | '\x0C')
+}
+
 /// Helper function to parse a selector string using Servo's engine into `selectors::SelectorList`.
+/// Relative selectors (starting with combinators `>` / `+` / `~`) automatically use `ParseRelative::ForScope`.
 pub fn parse_selector_list(
     input: &str,
 ) -> Result<selectors::SelectorList<MangoSelectorImpl>, String> {
-    let mut parser = cssparser::Parser::new(input);
-    selectors::SelectorList::parse(
-        &MangoSelectorParser,
-        &mut parser,
-        selectors::parser::ParseRelative::No,
-    )
-    .map_err(|e| format!("{:?}", e))
+    let trimmed = input.trim_matches(is_css_ascii_whitespace);
+    if trimmed.is_empty() {
+        return Err("Empty selector".to_string());
+    }
+    let relative =
+        if trimmed.starts_with('>') || trimmed.starts_with('+') || trimmed.starts_with('~') {
+            selectors::parser::ParseRelative::ForScope
+        } else {
+            selectors::parser::ParseRelative::No
+        };
+    parse_selector_list_relative(trimmed, relative)
+}
+
+/// Helper function to parse standard non-relative selectors (for Element.matches / closest).
+pub fn parse_selector_list_non_relative(
+    input: &str,
+) -> Result<selectors::SelectorList<MangoSelectorImpl>, String> {
+    let trimmed = input.trim_matches(is_css_ascii_whitespace);
+    if trimmed.is_empty() {
+        return Err("Empty selector".to_string());
+    }
+    parse_selector_list_relative(trimmed, selectors::parser::ParseRelative::No)
+}
+
+/// Helper function to parse a selector string with explicit relative-parsing behavior.
+pub fn parse_selector_list_relative(
+    input: &str,
+    relative: selectors::parser::ParseRelative,
+) -> Result<selectors::SelectorList<MangoSelectorImpl>, String> {
+    let trimmed = input.trim_matches(is_css_ascii_whitespace);
+    if trimmed.is_empty() {
+        return Err("Empty selector".to_string());
+    }
+    let mut parser = cssparser::Parser::new(trimmed);
+    let list = selectors::SelectorList::parse(&MangoSelectorParser, &mut parser, relative)
+        .map_err(|e| format!("{:?}", e))?;
+    parser.expect_exhausted().map_err(|e| format!("{:?}", e))?;
+    Ok(list)
+}
+
+/// Executes a closure with access to `SelectorCaches`.
+pub fn with_selector_caches<R>(f: impl FnOnce(&mut selectors::matching::SelectorCaches) -> R) -> R {
+    let mut caches = selectors::matching::SelectorCaches::default();
+    f(&mut caches)
+}
+
+/// Matches a DOM element against a full `SelectorList` using Servo's engine.
+pub fn matches_selector_list_servo(
+    list: &selectors::SelectorList<MangoSelectorImpl>,
+    node_id: NodeId,
+    doc: &Document,
+) -> bool {
+    let elem = MangoElement { node_id, doc };
+    with_selector_caches(|caches| {
+        let mut context = MatchingContext::new(
+            selectors::matching::MatchingMode::Normal,
+            None,
+            caches,
+            selectors::matching::QuirksMode::NoQuirks,
+            selectors::matching::NeedsSelectorFlags::No,
+            selectors::matching::MatchingForInvalidation::No,
+        );
+        if let Some(scope_id) = crate::selectors::types::current_scope_root() {
+            if let Some(node) = doc.get(scope_id) {
+                context.scope_element = Some(selectors::OpaqueElement::new(node));
+            }
+        }
+        if let Some(host_id) = crate::selectors::types::current_host_element() {
+            if let Some(node) = doc.get(host_id) {
+                context.current_host = Some(selectors::OpaqueElement::new(node));
+            }
+        }
+        for sel in list.slice() {
+            if selectors::matching::matches_selector(sel, 0, None, &elem, &mut context) {
+                return true;
+            }
+        }
+        false
+    })
+}
+
+/// Traverses descendants of `current` in DOM tree order and returns the first element matching `list`.
+pub fn find_first_matching_element_servo(
+    doc: &Document,
+    current: NodeId,
+    list: &selectors::SelectorList<MangoSelectorImpl>,
+) -> Option<NodeId> {
+    for child in doc.children(current) {
+        match child.data {
+            NodeData::Element(_) => {
+                if matches_selector_list_servo(list, child.id, doc) {
+                    return Some(child.id);
+                }
+                if let Some(found) = find_first_matching_element_servo(doc, child.id, list) {
+                    return Some(found);
+                }
+            }
+            NodeData::DocumentFragment | NodeData::Document => {
+                if let Some(found) = find_first_matching_element_servo(doc, child.id, list) {
+                    return Some(found);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Traverses descendants of `current` in DOM tree order and collects all elements matching `list`.
+pub fn collect_matching_elements_servo(
+    doc: &Document,
+    current: NodeId,
+    list: &selectors::SelectorList<MangoSelectorImpl>,
+    out: &mut Vec<NodeId>,
+) {
+    for child in doc.children(current) {
+        match child.data {
+            NodeData::Element(_) => {
+                if matches_selector_list_servo(list, child.id, doc) {
+                    out.push(child.id);
+                }
+                collect_matching_elements_servo(doc, child.id, list, out);
+            }
+            NodeData::DocumentFragment | NodeData::Document => {
+                collect_matching_elements_servo(doc, child.id, list, out);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Matches a DOM element using Servo's selector matching engine and optional Bloom filter.
@@ -569,26 +796,27 @@ pub fn matches_selector_servo(
     bloom_filter: Option<&BloomFilter>,
 ) -> bool {
     let elem = MangoElement { node_id, doc };
-    let mut caches = selectors::matching::SelectorCaches::default();
-    let mut context = MatchingContext::new(
-        selectors::matching::MatchingMode::Normal,
-        bloom_filter,
-        &mut caches,
-        selectors::matching::QuirksMode::NoQuirks,
-        selectors::matching::NeedsSelectorFlags::No,
-        selectors::matching::MatchingForInvalidation::No,
-    );
-    if let Some(scope_id) = crate::selectors::types::current_scope_root() {
-        if let Some(node) = doc.get(scope_id) {
-            context.scope_element = Some(selectors::OpaqueElement::new(node));
+    with_selector_caches(|caches| {
+        let mut context = MatchingContext::new(
+            selectors::matching::MatchingMode::Normal,
+            bloom_filter,
+            caches,
+            selectors::matching::QuirksMode::NoQuirks,
+            selectors::matching::NeedsSelectorFlags::No,
+            selectors::matching::MatchingForInvalidation::No,
+        );
+        if let Some(scope_id) = crate::selectors::types::current_scope_root() {
+            if let Some(node) = doc.get(scope_id) {
+                context.scope_element = Some(selectors::OpaqueElement::new(node));
+            }
         }
-    }
-    if let Some(host_id) = crate::selectors::types::current_host_element() {
-        if let Some(node) = doc.get(host_id) {
-            context.current_host = Some(selectors::OpaqueElement::new(node));
+        if let Some(host_id) = crate::selectors::types::current_host_element() {
+            if let Some(node) = doc.get(host_id) {
+                context.current_host = Some(selectors::OpaqueElement::new(node));
+            }
         }
-    }
-    selectors::matching::matches_selector(selector, 0, None, &elem, &mut context)
+        selectors::matching::matches_selector(selector, 0, None, &elem, &mut context)
+    })
 }
 
 #[cfg(test)]
@@ -671,5 +899,29 @@ mod tests {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<selectors::parser::Selector<MangoSelectorImpl>>();
         assert_send_sync::<selectors::parser::AncestorHashes>();
+    }
+
+    #[test]
+    fn test_namespaced_attribute_case_insensitive_name() {
+        let doc = mango_html::parse_html("<div id='attr-presence'><span title='x' id='attr-presence-i1'></span></div>");
+        let list = parse_selector_list_non_relative("#attr-presence [*|TiTlE]").unwrap();
+        let mut out = Vec::new();
+        collect_matching_elements_servo(&doc, doc.root(), &list, &mut out);
+        assert_eq!(out.len(), 1);
+
+        let list = parse_selector_list_non_relative("#attr-presence [|title]").unwrap();
+        let mut out = Vec::new();
+        collect_matching_elements_servo(&doc, doc.root(), &list, &mut out);
+        assert_eq!(out.len(), 1);
+    }
+
+    #[test]
+    fn test_underscore_tag_selector() {
+        let sel = parse_selector_list_non_relative("data > _g > b");
+        let doc = mango_html::parse_html("<data><_g><b>hey</b></_g></data>");
+        let list = sel.unwrap();
+        let mut out = Vec::new();
+        collect_matching_elements_servo(&doc, doc.root(), &list, &mut out);
+        assert_eq!(out.len(), 1);
     }
 }

@@ -1,4 +1,13 @@
 use mango_css::computed::ComputedStyle;
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+type LineHeightKey = (mango_render::FontFamily, mango_render::FontWeight, u32);
+
+thread_local! {
+    static NORMAL_LINE_HEIGHT_CACHE: RefCell<(u64, HashMap<LineHeightKey, f32>)> =
+        RefCell::new((mango_render::font::web_font_epoch(), HashMap::new()));
+}
 
 pub fn is_combining_mark(ch: char) -> bool {
     matches!(ch,
@@ -147,7 +156,27 @@ pub(crate) fn used_line_height(
     if let Some(explicit) = style.line_height {
         return explicit.max(0.0);
     }
+    let epoch = mango_render::font::web_font_epoch();
+    let key = (family, weight, style.font_size.to_bits());
+    if let Some(cached) = NORMAL_LINE_HEIGHT_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.0 != epoch {
+            cache.0 = epoch;
+            cache.1.clear();
+        }
+        cache.1.get(&key).copied()
+    }) {
+        return cached;
+    }
     let (ascent, descent, gap) =
         mango_render::font::font_manager().font_metrics(family, weight, style.font_size);
-    (ascent + descent + gap).max(1.0)
+    let line_height = (ascent + descent + gap).max(1.0);
+    NORMAL_LINE_HEIGHT_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.1.len() >= 256 {
+            cache.1.clear();
+        }
+        cache.1.insert(key, line_height);
+    });
+    line_height
 }

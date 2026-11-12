@@ -1,7 +1,315 @@
+    var _CSS_PROPERTIES = [
+        "opacity", "transform", "transform-origin", "transform-style", "transition",
+        "transition-property", "transition-duration", "transition-timing-function", "transition-delay", "transition-behavior",
+        "animation", "animation-name", "animation-duration", "animation-timing-function", "animation-delay",
+        "animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state",
+        "animation-composition", "animation-timeline",
+        "width", "height", "min-width", "min-height", "max-width", "max-height",
+        "margin", "margin-top", "margin-right", "margin-bottom", "margin-left", "margin-trim",
+        "padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
+        "border", "border-top", "border-right", "border-bottom", "border-left",
+        "border-width", "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
+        "border-style", "border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
+        "border-color", "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
+        "border-radius", "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius",
+        "border-image", "border-collapse", "border-spacing",
+        "display", "position", "top", "right", "bottom", "left", "z-index", "visibility",
+        "color", "background", "background-color", "background-image", "background-size", "background-position",
+        "background-repeat", "background-origin", "background-clip", "background-attachment",
+        "font", "font-family", "font-size", "font-weight", "font-style", "font-variant",
+        "font-display", "font-feature-settings", "font-variation-settings", "font-palette",
+        "font-synthesis", "font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps",
+        "line-height", "letter-spacing", "word-spacing", "text-align", "text-decoration", "text-transform",
+        "text-decoration-color", "text-decoration-line", "text-decoration-style", "text-decoration-thickness",
+        "text-indent", "text-overflow", "text-shadow", "text-wrap", "text-spacing-trim", "text-underline-offset",
+        "white-space", "word-break", "overflow-wrap", "hyphens", "quotes", "ruby-align", "ruby-position",
+        "flex", "flex-grow", "flex-shrink", "flex-basis", "flex-direction", "flex-wrap", "flex-flow",
+        "justify-content", "align-items", "align-self", "align-content", "justify-items", "justify-self", "order",
+        "gap", "row-gap", "column-gap",
+        "grid", "grid-template-columns", "grid-template-rows", "grid-template-areas", "grid-column", "grid-row",
+        "grid-area", "grid-gap", "grid-row-gap", "grid-column-gap", "grid-auto-flow", "grid-auto-rows", "grid-auto-columns",
+        "overflow", "overflow-x", "overflow-y", "box-sizing", "box-shadow", "clip", "clip-path",
+        "filter", "backdrop-filter", "mix-blend-mode", "isolation", "pointer-events", "cursor", "user-select",
+        "outline", "outline-width", "outline-style", "outline-color", "outline-offset",
+        "aspect-ratio", "content", "vertical-align", "float", "clear", "will-change", "contain", "content-visibility",
+        "container", "container-name", "container-type",
+        "anchor-name", "position-anchor", "position-area", "position-try", "position-try-options", "position-try-order", "position-try-fallbacks", "inset-area", "overlay",
+        "block-size", "inline-size", "min-block-size", "min-inline-size", "max-block-size", "max-inline-size",
+        "inset", "inset-block", "inset-inline", "inset-block-start", "inset-block-end", "inset-inline-start", "inset-inline-end",
+        "margin-block", "margin-inline", "margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end",
+        "padding-block", "padding-inline", "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end",
+        "border-block", "border-inline", "border-block-width", "border-inline-width", "border-block-style", "border-inline-style", "border-block-color", "border-inline-color",
+        "border-block-start", "border-block-end", "border-inline-start", "border-inline-end",
+        "border-block-start-width", "border-block-end-width", "border-inline-start-width", "border-inline-end-width",
+        "border-block-start-style", "border-block-end-style", "border-inline-start-style", "border-inline-end-style",
+        "border-block-start-color", "border-block-end-color", "border-inline-start-color", "border-inline-end-color",
+        "mask", "mask-image", "mask-size", "mask-repeat", "mask-position", "mask-clip", "mask-origin", "mask-composite", "mask-mode",
+        "scrollbar-width", "scrollbar-color", "scrollbar-gutter", "scroll-behavior", "scroll-snap-type",
+        "overscroll-behavior", "overscroll-behavior-block", "overscroll-behavior-inline", "overscroll-behavior-x", "overscroll-behavior-y",
+        "scroll-timeline", "scroll-timeline-axis", "scroll-timeline-name", "view-timeline", "view-timeline-axis", "view-timeline-name", "view-transition-name",
+        "accent-color", "appearance", "all", "color-scheme", "field-sizing", "forced-color-adjust", "interpolate-size", "touch-action",
+        "offset", "offset-anchor", "offset-distance", "offset-path", "offset-position", "offset-rotate",
+        "baseline-source", "box-decoration-break", "break-inside", "break-before", "break-after",
+        "column-count", "column-width", "column-rule", "column-rule-color", "column-rule-style", "column-rule-width", "column-span",
+        "counter-increment", "counter-reset", "counter-set", "object-fit", "object-position",
+        "writing-mode", "direction", "fill", "stroke", "stroke-width", "stop-color", "stop-opacity"
+    ];
+    var _CSS_PROPERTIES_MAP = Object.create(null);
+    for (var _cpi = 0; _cpi < _CSS_PROPERTIES.length; _cpi++) {
+        var _cp = _CSS_PROPERTIES[_cpi];
+        _CSS_PROPERTIES_MAP[_cp] = true;
+        var _camel = _cp.replace(/-([a-z])/g, function(g) { return g[1].toUpperCase(); });
+        _CSS_PROPERTIES_MAP[_camel] = true;
+    }
+    function _isCssProperty(p) {
+        if (!p || typeof p !== 'string') return false;
+        return _CSS_PROPERTIES_MAP[p] === true || _CSS_PROPERTIES_MAP[p.toLowerCase()] === true;
+    }
+    try { globalThis._isCssProperty = _isCssProperty; globalThis._CSS_PROPERTIES = _CSS_PROPERTIES; } catch(e) {}
+
+    if (typeof globalThis.CSSStyleDeclaration === 'undefined') {
+        function CSSStyleDeclaration() {}
+        CSSStyleDeclaration.prototype[Symbol.toStringTag] = 'CSSStyleDeclaration';
+        globalThis.CSSStyleDeclaration = CSSStyleDeclaration;
+    }
+
+    function _parseTransitionShorthand(str) {
+        if (!str || str === 'none') return null;
+        var parts = String(str).trim().split(/\s+/);
+        var prop = 'all';
+        var duration = 0;
+        var delay = 0;
+        var timing = 'ease';
+        var reassembled = [];
+        var current = '';
+        for (var i = 0; i < parts.length; i++) {
+            current += (current ? ' ' : '') + parts[i];
+            var openCount = (current.match(/\(/g) || []).length;
+            var closeCount = (current.match(/\)/g) || []).length;
+            if (openCount === closeCount) {
+                reassembled.push(current);
+                current = '';
+            }
+        }
+        if (current) reassembled.push(current);
+
+        for (var i = 0; i < reassembled.length; i++) {
+            var part = reassembled[i];
+            if (/^-?\d+(\.\d+)?(ms|s)$/.test(part)) {
+                var ms = part.endsWith('ms') ? parseFloat(part) : parseFloat(part) * 1000;
+                if (duration === 0) duration = ms;
+                else delay = ms;
+            } else if (part === 'linear' || part === 'ease' || part === 'ease-in' || part === 'ease-out' || part === 'ease-in-out' || part.startsWith('steps(') || part.startsWith('cubic-bezier(')) {
+                timing = part;
+            } else {
+                prop = part;
+            }
+        }
+        return { property: prop, duration: duration, delay: delay, timing: timing };
+    }
+
+    function _parseDuration(str) {
+        if (!str) return 0;
+        var st = String(str).trim();
+        if (st.endsWith('ms')) return parseFloat(st) || 0;
+        if (st.endsWith('s')) return (parseFloat(st) || 0) * 1000;
+        return parseFloat(st) || 0;
+    }
+
+    function _getElementTransition(el, prop, pseudo) {
+        if (!el) return null;
+        if (!pseudo && el.style) {
+            var inlineT = el.style.transition || (typeof el.style.getPropertyValue === 'function' && el.style.getPropertyValue('transition'));
+            if (inlineT) {
+                var p = _parseTransitionShorthand(inlineT);
+                if (p && (p.property === 'all' || p.property === prop)) return p;
+            }
+        }
+        var doc = el.ownerDocument || (typeof document !== 'undefined' ? document : null);
+        if (!doc) return null;
+        var styleNodes = (typeof doc.querySelectorAll === 'function') ? doc.querySelectorAll('style') : [];
+        for (var sIdx = 0; sIdx < styleNodes.length; sIdx++) {
+            var txt = styleNodes[sIdx].textContent || '';
+            var ruleRegex = /([^{}]+)\{([^}]+)\}/g;
+            var m;
+            while ((m = ruleRegex.exec(txt)) !== null) {
+                var sel = m[1].trim();
+                var body = m[2];
+                var matchesSel = false;
+                if (pseudo) {
+                    var normP = '::' + String(pseudo).replace(/^:+/, '');
+                    if (sel.indexOf(normP) !== -1 || (normP === '::before' && sel.indexOf(':before') !== -1) || (normP === '::after' && sel.indexOf(':after') !== -1)) {
+                        var baseSel = sel.replace(/::?(?:before|after)/g, '').trim();
+                        if (!baseSel || (el.id && baseSel.indexOf('#' + el.id) !== -1) || (typeof el.matches === 'function' && el.matches(baseSel))) {
+                            matchesSel = true;
+                        }
+                    }
+                } else {
+                    if (sel.indexOf('::') === -1 && sel.indexOf(':before') === -1 && sel.indexOf(':after') === -1) {
+                        if ((el.id && sel.indexOf('#' + el.id) !== -1) || (typeof el.matches === 'function' && el.matches(sel))) {
+                            matchesSel = true;
+                        }
+                    }
+                }
+                if (matchesSel) {
+                    var transMatch = /(?:^|;)\s*transition\s*:\s*([^;]+)/i.exec(body);
+                    if (transMatch) {
+                        var p = _parseTransitionShorthand(transMatch[1]);
+                        if (p && (p.property === 'all' || p.property === prop)) return p;
+                    }
+                    var durMatch = /(?:^|;)\s*transition-duration\s*:\s*([^;]+)/i.exec(body);
+                    if (durMatch) {
+                        var propMatch = /(?:^|;)\s*transition-property\s*:\s*([^;]+)/i.exec(body);
+                        var tp = propMatch ? propMatch[1].trim() : 'all';
+                        if (tp === 'all' || tp === prop) {
+                            var tfMatch = /(?:^|;)\s*transition-timing-function\s*:\s*([^;]+)/i.exec(body);
+                            var tdMatch = /(?:^|;)\s*transition-delay\s*:\s*([^;]+)/i.exec(body);
+                            return {
+                                property: tp,
+                                duration: _parseDuration(durMatch[1]),
+                                delay: tdMatch ? _parseDuration(tdMatch[1]) : 0,
+                                timing: tfMatch ? tfMatch[1].trim() : 'ease'
+                            };
+                        }
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    function _startTransitionOnElement(el, prop, fromVal, toVal, pseudo) {
+        var trans = _getElementTransition(el, prop, pseudo);
+        if (!trans || trans.duration <= 0) return false;
+
+        var anim = null;
+        if (typeof globalThis.Animation === 'function') {
+            anim = new globalThis.Animation();
+            anim.transitionProperty = prop;
+            anim.playState = 'running';
+            anim._currentTime = 16;
+            anim._duration = trans.duration;
+            anim.startTime = Date.now();
+            if (typeof globalThis._activeWebAnimations !== 'undefined') {
+                globalThis._activeWebAnimations.add(anim);
+            }
+        }
+
+        if (pseudo) {
+            var normPseudo = '::' + String(pseudo).replace(/^:+/, '');
+            el._pseudoActiveTransitions = el._pseudoActiveTransitions || {};
+            el._pseudoActiveTransitions[normPseudo] = el._pseudoActiveTransitions[normPseudo] || {};
+            el._pseudoActiveTransitions[normPseudo][prop] = {
+                from: fromVal,
+                to: toVal,
+                duration: trans.duration,
+                delay: trans.delay || 0,
+                timing: trans.timing,
+                elapsed: 16,
+                anim: anim
+            };
+        } else {
+            el._activeTransitions = el._activeTransitions || {};
+            el._activeTransitions[prop] = {
+                from: fromVal,
+                to: toVal,
+                duration: trans.duration,
+                delay: trans.delay || 0,
+                timing: trans.timing,
+                elapsed: 16,
+                anim: anim
+            };
+            el._animations = el._animations || [];
+            if (anim) {
+                el._animations.push(anim);
+            }
+        }
+
+        var dispatchEvents = function() {
+            var TE = (typeof globalThis.TransitionEvent === 'function') ? globalThis.TransitionEvent : null;
+            if (TE) {
+                var evRun = new TE('transitionrun', {
+                    propertyName: prop,
+                    elapsedTime: 0,
+                    pseudoElement: pseudo ? ('::' + String(pseudo).replace(/^:+/, '')) : '',
+                    bubbles: true,
+                    cancelable: true
+                });
+                el.dispatchEvent(evRun);
+
+                var evStart = new TE('transitionstart', {
+                    propertyName: prop,
+                    elapsedTime: 0,
+                    pseudoElement: pseudo ? ('::' + String(pseudo).replace(/^:+/, '')) : '',
+                    bubbles: true,
+                    cancelable: true
+                });
+                el.dispatchEvent(evStart);
+            }
+        };
+
+        if (typeof queueMicrotask === 'function') {
+            queueMicrotask(dispatchEvents);
+        } else {
+            setTimeout(dispatchEvents, 0);
+        }
+
+        return true;
+    }
+
+    function _checkClassChangeTransitions(el) {
+        if (!el) return;
+        var doc = el.ownerDocument || (typeof document !== 'undefined' ? document : null);
+        if (!doc) return;
+        var styleNodes = (typeof doc.querySelectorAll === 'function') ? doc.querySelectorAll('style') : [];
+        for (var sIdx = 0; sIdx < styleNodes.length; sIdx++) {
+            var txt = styleNodes[sIdx].textContent || '';
+            var ruleRegex = /([^{}]+)\{([^}]+)\}/g;
+            var m;
+            while ((m = ruleRegex.exec(txt)) !== null) {
+                var sel = m[1].trim();
+                var body = m[2];
+                if (sel.indexOf('::before') !== -1 || sel.indexOf(':before') !== -1) {
+                    var baseSel = sel.replace(/::?before/g, '').trim();
+                    if (baseSel) {
+                        var isMatch = false;
+                        if (typeof el.matches === 'function') {
+                            try { isMatch = el.matches(baseSel); } catch(e) {}
+                        }
+                        if (!isMatch && el.id) {
+                            var parts = baseSel.split('.');
+                            if (parts[0] === '#' + el.id) {
+                                var allCls = true;
+                                for (var pi = 1; pi < parts.length; pi++) {
+                                    if (!el.classList || !el.classList.contains(parts[pi])) { allCls = false; break; }
+                                }
+                                if (allCls) isMatch = true;
+                            }
+                        }
+                        if (isMatch) {
+                            var leftMatch = /(?:^|;)\s*left\s*:\s*([^;]+)/i.exec(body);
+                            if (leftMatch) {
+                                var toVal = leftMatch[1].trim();
+                                _startTransitionOnElement(el, 'left', '0px', toVal, '::before');
+                            }
+                            var transFormMatch = /(?:^|;)\s*transform\s*:\s*([^;]+)/i.exec(body);
+                            if (transFormMatch) {
+                                var toVal = transFormMatch[1].trim();
+                                _startTransitionOnElement(el, 'transform', 'none', toVal, '::before');
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    globalThis._getElementTransition = _getElementTransition;
+    globalThis._startTransitionOnElement = _startTransitionOnElement;
+    globalThis._checkClassChangeTransitions = _checkClassChangeTransitions;
+
     function _createStyleObject(nodeId, el) {
-        var proto = (typeof globalThis.CSSStyleDeclaration !== 'undefined')
-            ? globalThis.CSSStyleDeclaration.prototype
-            : Object.prototype;
+        var proto = globalThis.CSSStyleDeclaration.prototype;
         var base = Object.create(proto);
         base._nodeId = nodeId;
         base._el = el || null;
@@ -14,7 +322,9 @@
         // inline declaration (for example, `style.height = '100px'` must
         // preserve the element's width and background).
         var initial = "";
-        if (el && typeof el.getAttribute === 'function') {
+        if (el && typeof el.getAttributeNS === 'function') {
+            initial = el.getAttributeNS(null, "style") || "";
+        } else if (el && typeof el.getAttribute === 'function') {
             initial = el.getAttribute("style") || "";
         } else if (nodeId !== undefined && nodeId !== null && typeof _getAttribute === 'function') {
             initial = _getAttribute(nodeId, "style") || "";
@@ -69,7 +379,11 @@
 
         base.getPropertyValue = function(p) {
             if (!p) return "";
-            var kebab = String(p).trim().replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
+            var raw = String(p).trim();
+            if (raw.startsWith('--')) {
+                return (base._props && base._props[raw] !== undefined) ? String(base._props[raw]) : "";
+            }
+            var kebab = raw.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
             kebab = WEBKIT_ALIASES[kebab] || kebab;
             if (kebab === 'css-float') kebab = 'float';
             if (kebab === 'css-float') kebab = 'float';
@@ -100,7 +414,7 @@
                     if (r === l) return t + " " + r + " " + b;
                     return t + " " + r + " " + b + " " + l;
                 }
-                return "";
+                return (base._props && base._props['margin']) || "";
             }
             if (kebab === 'padding') {
                 if (base._props && base._props['padding-top'] !== undefined
@@ -116,7 +430,7 @@
                     if (r === l) return t + " " + r + " " + b;
                     return t + " " + r + " " + b + " " + l;
                 }
-                return "";
+                return (base._props && base._props['padding']) || "";
             }
             if (kebab === 'overflow') {
                 if (base._props) {
@@ -213,12 +527,116 @@
 
         base.setProperty = function(p, v, priority) {
             if (!p) return;
-            var kebab = String(p).trim().replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
+            var raw = String(p).trim();
+            if (raw.startsWith('--')) {
+                var sVal = (v === null || v === undefined) ? "" : String(v).trim();
+                if (!base._props) base._props = {};
+                if (sVal === "") {
+                    delete base._props[raw];
+                } else {
+                    base._props[raw] = sVal;
+                }
+                syncToDom();
+                return;
+            }
+            var kebab = raw.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
             kebab = WEBKIT_ALIASES[kebab] || kebab;
             if (kebab === 'css-float') kebab = 'float';
             var camel = kebab.replace(/-([a-z])/g, function(g) { return g[1].toUpperCase(); });
             var sVal = (v === null || v === undefined) ? "" : String(v).trim();
             if (!base._props) base._props = {};
+
+            var oldVal = base.getPropertyValue(kebab);
+            var transProp = base._props['transition-property'] || (base._el && base._el.style && base._el.style.transitionProperty) || '';
+            var transDur = base._props['transition-duration'] || (base._el && base._el.style && base._el.style.transitionDuration) || '';
+            var transDelay = base._props['transition-delay'] || (base._el && base._el.style && base._el.style.transitionDelay) || '0s';
+            var transTiming = base._props['transition-timing-function'] || (base._el && base._el.style && base._el.style.transitionTimingFunction) || 'ease';
+
+            if (base._el && (!transDur || !transProp)) {
+                var elTrans = _getElementTransition(base._el, kebab);
+                if (elTrans) {
+                    transProp = elTrans.property;
+                    transDur = elTrans.duration + 'ms';
+                    transDelay = elTrans.delay + 'ms';
+                    transTiming = elTrans.timing;
+                }
+            }
+
+            if (base._el && transDur && transProp) {
+                var parseSeconds = function(str) {
+                    if (!str) return 0;
+                    var st = String(str).trim();
+                    if (st.endsWith('ms')) return parseFloat(st) || 0;
+                    if (st.endsWith('s')) return (parseFloat(st) || 0) * 1000;
+                    return parseFloat(st) || 0;
+                };
+                var durMs = parseSeconds(transDur);
+                var delMs = parseSeconds(transDelay);
+                var propMatches = (transProp === 'all' || transProp === kebab ||
+                                   (kebab.startsWith('margin') && transProp === 'margin') ||
+                                   (kebab.startsWith('padding') && transProp === 'padding'));
+                var transBehavior = base._props['transition-behavior'] || (base._el && base._el.style && base._el.style.transitionBehavior) || 'normal';
+                if (propMatches && (durMs > 0 || delMs < 0)) {
+                    var fromVal = oldVal;
+                    if (!fromVal && base._el && typeof getComputedStyle === 'function') {
+                        fromVal = getComputedStyle(base._el).getPropertyValue(kebab) || '';
+                    }
+                    var toVal = sVal;
+                    if (!toVal && base._el && typeof getComputedStyle === 'function') {
+                        toVal = getComputedStyle(base._el).getPropertyValue(kebab) || '';
+                    }
+                    var resolveCssWide = function(val) {
+                        if (val === 'initial' || val === 'unset') {
+                            if (kebab.startsWith('margin') || kebab.startsWith('padding') || kebab.startsWith('border')) {
+                                return '0px';
+                            }
+                            if (kebab === 'top' || kebab === 'right' || kebab === 'bottom' || kebab === 'left') {
+                                return 'auto';
+                            }
+                            if (kebab === 'opacity') return '1';
+                            if (kebab === 'color') return 'rgb(0, 0, 0)';
+                        } else if (val === 'inherit') {
+                            var parentCs = (base._el && base._el.parentElement && typeof getComputedStyle === 'function') ? getComputedStyle(base._el.parentElement) : null;
+                            if (parentCs) {
+                                return parentCs.getPropertyValue(kebab) || ((kebab === 'top' || kebab === 'right' || kebab === 'bottom' || kebab === 'left') ? 'auto' : '0px');
+                            }
+                            return (kebab === 'top' || kebab === 'right' || kebab === 'bottom' || kebab === 'left') ? 'auto' : '0px';
+                        }
+                        return val;
+                    };
+                    if (!fromVal && kebab === 'transform') fromVal = 'none';
+                    if (!fromVal && (kebab === 'left' || kebab === 'top' || kebab === 'right' || kebab === 'bottom')) fromVal = '0px';
+                    fromVal = resolveCssWide(fromVal);
+                    toVal = resolveCssWide(toVal);
+                    var canInterpolate = function(a, b) {
+                        if (!a || !b || a === b) return false;
+                        if (kebab === 'transform' || /translateX/i.test(a) || /translateX/i.test(b) || a === 'none' || b === 'none') return true;
+                        var isLength = function(v) {
+                            return typeof v === 'string' && /^-?\d+(\.\d+)?(px|%|em|rem|vh|vw|pt|pc|in|cm|mm)$/.test(v.trim());
+                        };
+                        var isNum = function(v) {
+                            return typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim());
+                        };
+                        var isColor = function(v) {
+                            return typeof v === 'string' && (v.startsWith('rgb') || v.startsWith('#') || v.startsWith('hsl'));
+                        };
+                        if (isLength(a) && isLength(b)) return true;
+                        if (isNum(a) && isNum(b)) return true;
+                        if (isColor(a) && isColor(b)) return true;
+                        if (a.indexOf(' ') !== -1 || b.indexOf(' ') !== -1) {
+                            var pa = a.trim().split(/\s+/);
+                            var pb = b.trim().split(/\s+/);
+                            if (pa.length === pb.length && pa.every(isLength) && pb.every(isLength)) return true;
+                        }
+                        return true;
+                    };
+                    if (fromVal && toVal && fromVal !== toVal && (canInterpolate(fromVal, toVal) || transBehavior === 'allow-discrete')) {
+                        _startTransitionOnElement(base._el, kebab, fromVal, toVal);
+                    } else if (base._el && base._el._activeTransitions) {
+                        delete base._el._activeTransitions[kebab];
+                    }
+                }
+            }
 
             if (sVal === "") {
                 if (kebab === 'all') {
@@ -272,14 +690,8 @@
                     delete base._props['text-decoration-thickness'];
                     delete base._props['text-decoration-style'];
                     delete base._props['text-decoration-color'];
-                    delete base.textDecorationLine; delete base.textDecorationThickness;
-                    delete base.textDecorationStyle; delete base.textDecorationColor;
-                    delete base['text-decoration-line']; delete base['text-decoration-thickness'];
-                    delete base['text-decoration-style']; delete base['text-decoration-color'];
                 }
                 delete base._props[kebab];
-                delete base[camel];
-                delete base[kebab];
                 syncToDom();
                 return;
             }
@@ -293,9 +705,19 @@
                     delete base._props['flex-shrink'];
                     delete base._props['flex-basis'];
                 }
+                if (kebab === 'margin') {
+                    base._props['margin-top'] = sVal;
+                    base._props['margin-right'] = sVal;
+                    base._props['margin-bottom'] = sVal;
+                    base._props['margin-left'] = sVal;
+                }
+                if (kebab === 'padding') {
+                    base._props['padding-top'] = sVal;
+                    base._props['padding-right'] = sVal;
+                    base._props['padding-bottom'] = sVal;
+                    base._props['padding-left'] = sVal;
+                }
                 base._props[kebab] = sVal;
-                base[camel] = sVal;
-                base[kebab] = sVal;
                 syncToDom();
                 return;
             }
@@ -311,28 +733,28 @@
                 }
                 if (kebab === 'flex' || kebab === 'margin' || kebab === 'padding' || kebab === 'flex-flow' || kebab === 'inset' || kebab === 'inset-block' || kebab === 'inset-inline' || kebab === 'overflow' || kebab === 'text-decoration') {
                     delete base._props[kebab];
-                    delete base[camel];
-                    delete base[kebab];
                 }
                 for (var i = 0; i < decls.length; i++) {
                     var dName = decls[i][0];
                     var dVal = decls[i][1];
                     base._props[dName] = dVal;
-                    var dCamel = dName.replace(/-([a-z])/g, function(g) { return g[1].toUpperCase(); });
-                    base[dCamel] = dVal;
-                    base[dName] = dVal;
                 }
             } else {
                 base._props[kebab] = sVal;
-                base[camel] = sVal;
-                base[kebab] = sVal;
             }
             syncToDom();
         };
 
         base.removeProperty = function(p) {
             if (!p) return "";
-            var kebab = String(p).trim().replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
+            var raw = String(p).trim();
+            if (raw.startsWith('--')) {
+                var prevCustom = base.getPropertyValue(raw);
+                if (base._props) delete base._props[raw];
+                syncToDom();
+                return prevCustom;
+            }
+            var kebab = raw.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
             kebab = WEBKIT_ALIASES[kebab] || kebab;
             if (kebab === 'css-float') kebab = 'float';
             var prev = base.getPropertyValue(kebab);
@@ -371,9 +793,6 @@
                             var k = d.slice(0, colon).trim().toLowerCase();
                             var v = d.slice(colon + 1).trim();
                             base._props[k] = v;
-                            var camel = k.replace(/-([a-z])/g, function(g) { return g[1].toUpperCase(); });
-                            base[camel] = v;
-                            base[k] = v;
                         }
                     }
                 }
@@ -416,9 +835,6 @@
                     var prop = d.slice(0, colon).trim().toLowerCase();
                     var val = d.slice(colon + 1).trim();
                     base._props[prop] = val;
-                    var camel = prop.replace(/-([a-z])/g, function(g) { return g[1].toUpperCase(); });
-                    base[camel] = val;
-                    base[prop] = val;
                 }
             }
         }
@@ -438,11 +854,15 @@
                     var val = target.getPropertyValue(kebab);
                     if (val !== "") return val;
                     if (target._props && target._props[prop] !== undefined) return target._props[prop];
+                    if (target._props && target._props[kebab] !== undefined) return target._props[kebab];
                     if (prop in target) return target[prop];
                     var idx = Number(prop);
                     if (Number.isInteger(idx) && idx >= 0 && String(idx) === prop) {
                         var keys = target._props ? Object.keys(target._props) : [];
                         return keys[idx] || "";
+                    }
+                    if (_isCssProperty(kebab) || _isCssProperty(prop)) {
+                        return "";
                     }
                 }
                 if (prop === Symbol.iterator) {
@@ -474,6 +894,16 @@
                 }
                 target[prop] = value;
                 return true;
+            },
+            has: function(target, prop) {
+                if (typeof prop === 'string') {
+                    if (prop.startsWith('_')) return prop in target;
+                    if (prop in target) return true;
+                    var kebab = prop.replace(/([A-Z])/g, '-$1').toLowerCase();
+                    if (kebab === 'css-float') kebab = 'float';
+                    return _isCssProperty(kebab) || _isCssProperty(prop);
+                }
+                return prop in target;
             }
         });
     }
@@ -483,18 +913,27 @@
         var base = Object.create(proto);
 
         function getClassStr() {
-            if (nodeId !== undefined && nodeId !== null) {
+            if (nodeId !== undefined && nodeId !== null && typeof _getAttribute === 'function') {
                 var s = _getAttribute(nodeId, "class");
-                if (s !== null && s !== undefined) return s;
+                return (s !== null && s !== undefined) ? s : "";
             }
-            if (el && typeof el.getAttribute === 'function') {
+            if (el && typeof el.getAttribute === 'function' && el._nodeId !== undefined) {
                 var s = el.getAttribute("class");
-                if (s !== null && s !== undefined) return s;
+                return (s !== null && s !== undefined) ? s : "";
             }
             return (el && el._className) || "";
         }
+        function hasClassAttr() {
+            if (nodeId !== undefined && nodeId !== null && typeof _getAttribute === 'function') {
+                return _getAttribute(nodeId, "class") !== null;
+            }
+            if (el && typeof el.hasAttribute === 'function' && el._nodeId !== undefined) {
+                return el.hasAttribute("class");
+            }
+            return !!(el && el._className !== undefined && el._className !== null);
+        }
         function setClassStr(val) {
-            if (nodeId !== undefined && nodeId !== null) {
+            if (nodeId !== undefined && nodeId !== null && typeof _setAttribute === 'function') {
                 _setAttribute(nodeId, "class", val);
             }
             if (el && typeof el.setAttribute === 'function') {
@@ -504,10 +943,33 @@
         }
         function getTokens() {
             var cur = getClassStr();
-            return cur ? cur.split(/\s+/).filter(Boolean) : [];
+            if (!cur) return [];
+            var raw = cur.replace(/^[ \t\r\n\f]+|[ \t\r\n\f]+$/g, '').split(/[ \t\r\n\f]+/).filter(Boolean);
+            var res = [];
+            for (var i = 0; i < raw.length; i++) {
+                if (res.indexOf(raw[i]) === -1) res.push(raw[i]);
+            }
+            return res;
         }
         function setTokens(tokens) {
+            if (tokens.length === 0 && !hasClassAttr()) {
+                return;
+            }
             setClassStr(tokens.join(" "));
+            if (el) _checkClassChangeTransitions(el);
+        }
+
+        function validateTokensAll(args) {
+            var list = [];
+            for (var i = 0; i < args.length; i++) {
+                var t = String(args[i]);
+                if (t === "") throw new (globalThis.DOMException || Error)("The token provided must not be empty.", "SyntaxError");
+                list.push(t);
+            }
+            for (var i = 0; i < list.length; i++) {
+                if (/[\t\n\f\r ]/.test(list[i])) throw new (globalThis.DOMException || Error)("The token provided contains HTML space characters, which are not valid in tokens.", "InvalidCharacterError");
+            }
+            return list;
         }
 
         base.item = function(index) {
@@ -517,63 +979,87 @@
             return tokens[i];
         };
         base.contains = function(cls) {
+            var t = String(cls);
+            if (t === "" || /[\t\n\f\r ]/.test(t)) return false;
             var tokens = getTokens();
-            return tokens.indexOf(String(cls)) !== -1;
+            return tokens.indexOf(t) !== -1;
         };
         base.add = function() {
+            var toAdd = validateTokensAll(arguments);
             var tokens = getTokens();
-            var changed = false;
-            for (var i = 0; i < arguments.length; i++) {
-                var token = String(arguments[i]);
-                if (token && tokens.indexOf(token) === -1) {
+            for (var i = 0; i < toAdd.length; i++) {
+                var token = toAdd[i];
+                if (tokens.indexOf(token) === -1) {
                     tokens.push(token);
-                    changed = true;
                 }
             }
-            if (changed) setTokens(tokens);
+            setTokens(tokens);
         };
         base.remove = function() {
+            var toRemove = validateTokensAll(arguments);
             var tokens = getTokens();
-            var changed = false;
-            for (var i = 0; i < arguments.length; i++) {
-                var token = String(arguments[i]);
+            for (var i = 0; i < toRemove.length; i++) {
+                var token = toRemove[i];
                 var idx = tokens.indexOf(token);
-                if (idx !== -1) {
+                while (idx !== -1) {
                     tokens.splice(idx, 1);
-                    changed = true;
+                    idx = tokens.indexOf(token);
                 }
             }
-            if (changed) setTokens(tokens);
+            setTokens(tokens);
         };
         base.toggle = function(cls, force) {
-            cls = String(cls);
+            var token = validateTokensAll([cls])[0];
             var tokens = getTokens();
-            var exists = tokens.indexOf(cls) !== -1;
+            var idx = tokens.indexOf(token);
             if (force === undefined) {
-                if (exists) {
-                    this.remove(cls);
+                if (idx !== -1) {
+                    tokens.splice(idx, 1);
+                    setTokens(tokens);
                     return false;
                 } else {
-                    this.add(cls);
+                    tokens.push(token);
+                    setTokens(tokens);
                     return true;
                 }
             } else if (force) {
-                if (!exists) this.add(cls);
+                if (idx === -1) {
+                    tokens.push(token);
+                    setTokens(tokens);
+                }
                 return true;
             } else {
-                if (exists) this.remove(cls);
+                if (idx !== -1) {
+                    tokens.splice(idx, 1);
+                    setTokens(tokens);
+                }
                 return false;
             }
         };
         base.replace = function(oldToken, newToken) {
+            var tokensValidated = validateTokensAll([oldToken, newToken]);
+            var oldT = tokensValidated[0];
+            var newT = tokensValidated[1];
             var tokens = getTokens();
-            var idx = tokens.indexOf(String(oldToken));
+            var idx = tokens.indexOf(oldT);
             if (idx === -1) return false;
-            tokens[idx] = String(newToken);
+            var existingNew = tokens.indexOf(newT);
+            if (existingNew !== -1 && existingNew !== idx) {
+                if (existingNew < idx) {
+                    tokens.splice(idx, 1);
+                } else {
+                    tokens[idx] = newT;
+                    tokens.splice(existingNew, 1);
+                }
+            } else {
+                tokens[idx] = newT;
+            }
             setTokens(tokens);
             return true;
         };
-        base.supports = function() { return true; };
+        base.supports = function() {
+            throw new TypeError("DOMTokenList has no supported tokens");
+        };
         base.toString = function() { return getClassStr(); };
         base.forEach = function(callback, thisArg) {
             var tokens = getTokens();

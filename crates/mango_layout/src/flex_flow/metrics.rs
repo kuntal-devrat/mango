@@ -78,30 +78,46 @@ pub fn measure_item_metrics(
         let b_bottom = child_style.border_bottom_width;
         let b_left = child_style.border_left_width;
 
-        let m_top = child_style.margin_top.to_px_with_viewport(
-            c_fs,
-            c_root_fs,
-            content_width,
-            container_height,
-        );
-        let m_right = child_style.margin_right.to_px_with_viewport(
-            c_fs,
-            c_root_fs,
-            content_width,
-            container_height,
-        );
-        let m_bottom = child_style.margin_bottom.to_px_with_viewport(
-            c_fs,
-            c_root_fs,
-            content_width,
-            container_height,
-        );
-        let m_left = child_style.margin_left.to_px_with_viewport(
-            c_fs,
-            c_root_fs,
-            content_width,
-            container_height,
-        );
+        let m_top = if child.trimmed_margins.top {
+            0.0
+        } else {
+            child_style.margin_top.to_px_with_viewport(
+                c_fs,
+                c_root_fs,
+                content_width,
+                container_height,
+            )
+        };
+        let m_right = if child.trimmed_margins.right {
+            0.0
+        } else {
+            child_style.margin_right.to_px_with_viewport(
+                c_fs,
+                c_root_fs,
+                content_width,
+                container_height,
+            )
+        };
+        let m_bottom = if child.trimmed_margins.bottom {
+            0.0
+        } else {
+            child_style.margin_bottom.to_px_with_viewport(
+                c_fs,
+                c_root_fs,
+                content_width,
+                container_height,
+            )
+        };
+        let m_left = if child.trimmed_margins.left {
+            0.0
+        } else {
+            child_style.margin_left.to_px_with_viewport(
+                c_fs,
+                c_root_fs,
+                content_width,
+                container_height,
+            )
+        };
 
         let is_collapsed = child_style.visibility == mango_css::values::Visibility::Collapse;
 
@@ -248,12 +264,12 @@ pub fn measure_item_metrics(
             flex_grow: if is_collapsed {
                 0.0
             } else {
-                child_style.flex_grow
+                child_style.flex_grow()
             },
             flex_shrink: if is_collapsed {
                 0.0
             } else {
-                child_style.flex_shrink
+                child_style.flex_shrink()
             },
             pad_main,
             pad_cross,
@@ -275,7 +291,7 @@ pub(crate) fn init_reverse_scroll_position(container: &mut LayoutBox, style: &Co
         let (max_x, max_y) = container.max_scroll();
         let is_rtl = style.direction == Direction::Rtl;
         match style.writing_mode {
-            WritingMode::HorizontalTb => match style.flex_direction {
+            WritingMode::HorizontalTb => match style.flex_direction() {
                 FlexDirection::RowReverse => {
                     container.scroll_offset_x = if is_rtl { -max_x } else { max_x };
                 }
@@ -284,7 +300,7 @@ pub(crate) fn init_reverse_scroll_position(container: &mut LayoutBox, style: &Co
                 }
                 _ => {}
             },
-            WritingMode::VerticalRl => match style.flex_direction {
+            WritingMode::VerticalRl => match style.flex_direction() {
                 FlexDirection::RowReverse => {
                     container.scroll_offset_y = if is_rtl { -max_y } else { max_y };
                 }
@@ -293,7 +309,7 @@ pub(crate) fn init_reverse_scroll_position(container: &mut LayoutBox, style: &Co
                 }
                 _ => {}
             },
-            WritingMode::VerticalLr | WritingMode::SidewaysLr => match style.flex_direction {
+            WritingMode::VerticalLr | WritingMode::SidewaysLr => match style.flex_direction() {
                 FlexDirection::RowReverse => {
                     container.scroll_offset_y = if is_rtl { -max_y } else { max_y };
                 }
@@ -316,12 +332,24 @@ pub(crate) fn record_flex_container_baseline(
     font_size: f32,
 ) {
     if is_row && !lines.is_empty() {
-        let baseline_line_idx = if !first_ascents.is_empty() && first_ascents[0] > 0.0 {
-            0
-        } else if is_wrap_reverse {
-            lines.len() - 1
+        let baseline_line_idx = if is_wrap_reverse {
+            let mut chosen = lines.len() - 1;
+            for idx in (0..lines.len()).rev() {
+                if idx < first_ascents.len() && first_ascents[idx] > 0.0 {
+                    chosen = idx;
+                    break;
+                }
+            }
+            chosen
         } else {
-            0
+            let mut chosen = 0;
+            for idx in 0..lines.len() {
+                if idx < first_ascents.len() && first_ascents[idx] > 0.0 {
+                    chosen = idx;
+                    break;
+                }
+            }
+            chosen
         };
 
         let target_line = &lines[baseline_line_idx];
@@ -352,7 +380,16 @@ pub(crate) fn record_flex_container_baseline(
                                 top_offset + b
                             })
                         })
-                        .unwrap_or(0.0)
+                        .unwrap_or_else(|| {
+                            target_line
+                                .iter()
+                                .map(|&idx| {
+                                    let child = &container.children[idx];
+                                    child.dimensions.margin_box().bottom()
+                                        - container.dimensions.content.y()
+                                })
+                                .fold(0.0f32, f32::max)
+                        })
                 };
             if first_baseline > 0.0 {
                 container

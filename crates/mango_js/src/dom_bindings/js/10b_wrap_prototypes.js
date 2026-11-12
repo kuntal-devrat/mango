@@ -7,7 +7,7 @@
         var nt = targetEl.nodeType;
         var pId = (typeof _getParentNode === 'function' && targetEl._nodeId !== undefined) ? _getParentNode(targetEl._nodeId) : null;
         var pNode = (pId !== null && typeof _getCachedWrapper === 'function') ? _getCachedWrapper(pId) : (targetEl._parentNode || null);
-        var pDoc = targetEl._ownerDocument || targetEl.ownerDocument || (pNode ? (pNode._ownerDocument || pNode.ownerDocument) : null);
+        var pDoc = targetEl._ownerDocument || targetEl.ownerDocument || (pNode ? (pNode._ownerDocument || pNode.ownerDocument) : null) || (typeof document !== 'undefined' ? document : null);
         if (!targetEl._creationRealm) {
             targetEl._creationRealm = (pNode && pNode._lastInnerHTMLRealm)
                 || (targetEl._ownerDocument && (targetEl._ownerDocument._creationRealm || targetEl._ownerDocument.defaultView))
@@ -23,7 +23,22 @@
             } else if (nt === 3 && (realm.Text || globalThis.Text)) {
                 Object.setPrototypeOf(targetEl, (realm.Text || globalThis.Text).prototype);
             } else if (nt === 8 && (realm.Comment || globalThis.Comment)) {
-                if (targetEl._isPI && (realm.ProcessingInstruction || globalThis.ProcessingInstruction)) {
+                var isXmlDoc = !!(pDoc && (pDoc._isXml || pDoc.contentType === 'application/xhtml+xml' || pDoc.contentType === 'application/xml' || pDoc.contentType === 'image/svg+xml'));
+                var commentText = (typeof _getNodeValue === 'function' && targetEl._nodeId !== undefined) ? (_getNodeValue(targetEl._nodeId) || '') : (targetEl._nodeValue || '');
+                var isPI = targetEl._isPI || (isXmlDoc && commentText.length >= 2 && commentText.charAt(0) === '?' && commentText.charAt(commentText.length - 1) === '?');
+                if (isPI && (realm.ProcessingInstruction || globalThis.ProcessingInstruction)) {
+                    targetEl._isPI = true;
+                    if (!targetEl._target) {
+                        var inner = commentText.substring(1, commentText.length - 1).trim();
+                        var spaceIdx = inner.indexOf(' ');
+                        if (spaceIdx !== -1) {
+                            targetEl._target = inner.substring(0, spaceIdx);
+                            targetEl._data = inner.substring(spaceIdx + 1);
+                        } else {
+                            targetEl._target = inner;
+                            targetEl._data = '';
+                        }
+                    }
                     Object.setPrototypeOf(targetEl, (realm.ProcessingInstruction || globalThis.ProcessingInstruction).prototype);
                 } else {
                     Object.setPrototypeOf(targetEl, (realm.Comment || globalThis.Comment).prototype);
@@ -74,6 +89,9 @@
                     var ctorName = _tagToCtorName[tag];
                     var ctor = ctorName ? globalThis[ctorName] : null;
                     if (ctor && ctor.prototype) {
+                        if (tag === 'script') {
+                            delete targetEl.src;
+                        }
                         Object.setPrototypeOf(targetEl, ctor.prototype);
                     } else {
                         var customCtor2 = (globalThis.customElements && globalThis.customElements.get) ? globalThis.customElements.get(tag) : null;

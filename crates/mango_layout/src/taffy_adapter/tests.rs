@@ -99,6 +99,27 @@ fn test_taffy_flex_grow_and_gap() {
 }
 
 #[test]
+fn test_flex_rounding_seven_items() {
+    let html = r#"<div class="container"><div></div><div></div><div></div><div></div><div></div><div></div><div class="last"></div></div>"#;
+    let css = r#"
+        body { margin: 0; }
+        .container {
+            display: flex;
+            width: 55px;
+        }
+        .container > div {
+            flex-grow: 1;
+        }
+    "#;
+    let container = layout_with_taffy(html, css, 800.0, 600.0);
+    let container_right = container.dimensions.border_box().right();
+    let last = &container.children[6];
+    let last_right = last.dimensions.border_box().right();
+    println!("container_right: {container_right}, last_right: {last_right}");
+    assert!(last_right <= container_right);
+}
+
+#[test]
 fn test_taffy_grid_two_columns() {
     let html = r#"<div class="container"><div class="cell">1</div><div class="cell">2</div><div class="cell">3</div><div class="cell">4</div></div>"#;
     let css = r#"
@@ -238,3 +259,40 @@ fn test_taffy_flex_row_auto_margins_horizontal_centering() {
     assert_eq!(item.dimensions.margin.right, 150.0);
     assert_eq!(item.dimensions.content.origin.x, 150.0);
 }
+
+#[test]
+fn test_taffy_flex_child_with_min_height_and_positioned_descendants() {
+    let html = r#"<div class="screen"><div class="sidebar"><div class="badge">Active</div></div></div>"#;
+    let css = r#"
+        .screen {
+            display: flex;
+            min-height: 100vh;
+            width: 1000px;
+        }
+        .sidebar {
+            position: relative;
+            width: 260px;
+            height: 100%;
+        }
+        .badge {
+            position: absolute;
+            top: 20px;
+            left: 30px;
+            width: 80px;
+            height: 30px;
+        }
+    "#;
+
+    let flex = layout_with_taffy(html, css, 1000.0, 0.0);
+    let sidebar = &flex.children[0];
+    assert!(flex.dimensions.content.size.height >= 600.0);
+    assert_eq!(sidebar.dimensions.content.size.width, 260.0);
+    assert!(sidebar.dimensions.content.size.height >= 600.0);
+
+    let badge = &sidebar.children[0];
+    assert_eq!(badge.dimensions.content.size.width, 80.0);
+    assert_eq!(badge.dimensions.content.size.height, 30.0);
+    assert_eq!(badge.dimensions.content.origin.y, sidebar.dimensions.content.origin.y + 20.0);
+    assert_eq!(badge.dimensions.content.origin.x, sidebar.dimensions.content.origin.x + 30.0);
+}
+

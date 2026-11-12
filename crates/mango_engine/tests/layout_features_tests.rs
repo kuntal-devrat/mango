@@ -85,10 +85,8 @@ fn test_css_anchor_positioning_and_try_fallbacks() {
     // 1. Layout an anchor element
     let mut anchor_box = LayoutBox::new(BoxType::BlockNode, None);
     anchor_box.dimensions.content = Rect::new(150.0, 100.0, 200.0, 50.0);
-    let anchor_style = ComputedStyle {
-        anchor_name: Some("--header-anchor".to_string()),
-        ..Default::default()
-    };
+    let mut anchor_style = ComputedStyle::default();
+    anchor_style.rare_layout_mut().anchor_name = Some("--header-anchor".to_string());
     anchor_box.style = Some(anchor_style.into());
 
     mango_layout::block_flow::register_anchor(
@@ -99,13 +97,13 @@ fn test_css_anchor_positioning_and_try_fallbacks() {
     // 2. Position element anchored below: top: anchor(bottom); left: anchor(left);
     let mut popup_box = LayoutBox::new(BoxType::BlockNode, None);
     popup_box.dimensions.content = Rect::new(0.0, 0.0, 150.0, 80.0);
-    let popup_style = ComputedStyle {
+    let mut popup_style = ComputedStyle {
         position: Position::Absolute,
-        position_anchor: Some("--header-anchor".to_string()),
         top: Length::parse("anchor(bottom)").unwrap(),
         left: Length::parse("anchor(left)").unwrap(),
         ..Default::default()
     };
+    popup_style.rare_layout_mut().position_anchor = Some("--header-anchor".to_string());
     popup_box.style = Some(popup_style.into());
 
     let containing_block = Dimensions::new(Rect::new(0.0, 0.0, 1000.0, 800.0));
@@ -133,13 +131,13 @@ fn test_css_anchor_positioning_and_try_fallbacks() {
 
     let mut overflow_popup = LayoutBox::new(BoxType::BlockNode, None);
     overflow_popup.dimensions.content = Rect::new(0.0, 0.0, 100.0, 60.0);
-    let overflow_style = ComputedStyle {
+    let mut overflow_style = ComputedStyle {
         position: Position::Absolute,
-        position_anchor: Some("--bottom-btn".to_string()),
         top: Length::parse("anchor(bottom)").unwrap(),
-        position_try_fallbacks: vec!["flip-block".to_string()],
         ..Default::default()
     };
+    overflow_style.rare_layout_mut().position_anchor = Some("--bottom-btn".to_string());
+    overflow_style.rare_layout_mut().position_try_fallbacks = vec!["flip-block".to_string()];
     overflow_popup.style = Some(overflow_style.into());
 
     let mut container2 = LayoutBox::new(BoxType::BlockNode, None);
@@ -227,10 +225,7 @@ fn test_view_transitions_css_and_properties() {
     let hero_node = doc.find_element_by_id(doc.root(), "hero").unwrap();
     let hero_style = find_styled_node(style_tree, hero_node).unwrap();
 
-    assert_eq!(
-        hero_style.style.view_transition_name.as_deref(),
-        Some("hero-image")
-    );
+    assert_eq!(hero_style.style.view_transition_name(), Some("hero-image"));
 }
 
 #[test]
@@ -238,11 +233,11 @@ fn test_typography_balance_and_pretty_wrapping() {
     // 1. Verify text-wrap: balance
     let mut container = LayoutBox::new(BoxType::BlockNode, None);
     container.dimensions.content = Rect::new(0.0, 0.0, 320.0, 0.0);
-    let balance_style = ComputedStyle {
+    let mut balance_style = ComputedStyle {
         font_size: 16.0,
-        text_wrap: TextWrap::Balance,
         ..Default::default()
     };
+    balance_style.rare_text_mut().text_wrap = TextWrap::Balance;
     container.style = Some(balance_style.clone().into());
 
     let text_node = LayoutBox::new(
@@ -260,11 +255,11 @@ fn test_typography_balance_and_pretty_wrapping() {
     // 2. Verify text-wrap: pretty (orphan prevention)
     let mut pretty_container = LayoutBox::new(BoxType::BlockNode, None);
     pretty_container.dimensions.content = Rect::new(0.0, 0.0, 200.0, 0.0);
-    let pretty_style = ComputedStyle {
+    let mut pretty_style = ComputedStyle {
         font_size: 16.0,
-        text_wrap: TextWrap::Pretty,
         ..Default::default()
     };
+    pretty_style.rare_text_mut().text_wrap = TextWrap::Pretty;
     pretty_container.style = Some(pretty_style.clone().into());
 
     let pretty_text = LayoutBox::new(
@@ -278,3 +273,4 @@ fn test_typography_balance_and_pretty_wrapping() {
 
     assert!(!pretty_container.children.is_empty());
 }
+

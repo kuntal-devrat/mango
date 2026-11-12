@@ -35,57 +35,48 @@ pub(crate) fn finalize_line(
     }
 
     // Strip leading and trailing collapsible spaces from the line (CSS Text Level 3 § 4.1.1)
-    let mut trailing_space_indices = std::collections::HashSet::new();
-    let mut i = line_atoms.len();
-    while i > 0 {
-        let idx = i - 1;
-        let atom = &line_atoms[idx];
-        if matches!(
-            atom.kind,
-            InlineAtomKind::OutOfFlow(_) | InlineAtomKind::Float(_)
-        ) {
-            i -= 1;
-            continue;
-        }
-        if atom.is_space() && atom.style.white_space != mango_css::values::WhiteSpace::BreakSpaces {
-            trailing_space_indices.insert(idx);
-            i -= 1;
-            continue;
-        }
-        break;
-    }
+    let first_inflow_idx = line_atoms.iter().position(|a| {
+        !matches!(a.kind, InlineAtomKind::OutOfFlow(_) | InlineAtomKind::Float(_))
+            && (!a.is_space() || a.style.white_space == mango_css::values::WhiteSpace::BreakSpaces)
+    });
+    let last_inflow_idx = line_atoms.iter().rposition(|a| {
+        !matches!(a.kind, InlineAtomKind::OutOfFlow(_) | InlineAtomKind::Float(_))
+            && (!a.is_space() || a.style.white_space == mango_css::values::WhiteSpace::BreakSpaces)
+    });
 
-    let mut leading_space_indices = std::collections::HashSet::new();
-    for (idx, atom) in line_atoms.iter().enumerate() {
-        if matches!(
-            atom.kind,
-            InlineAtomKind::OutOfFlow(_) | InlineAtomKind::Float(_)
-        ) {
-            continue;
-        }
-        if atom.is_space()
-            && matches!(
-                atom.style.white_space,
-                mango_css::values::WhiteSpace::Normal
-                    | mango_css::values::WhiteSpace::Nowrap
-                    | mango_css::values::WhiteSpace::PreLine
-            )
-        {
-            leading_space_indices.insert(idx);
-        }
-        break;
-    }
-
-    let effective_atoms: Vec<&InlineAtom> = line_atoms
+    let effective_atoms: smallvec::SmallVec<[&InlineAtom; 16]> = line_atoms
         .iter()
         .enumerate()
-        .filter(|(idx, _)| {
-            !leading_space_indices.contains(idx) && !trailing_space_indices.contains(idx)
+        .filter(|(idx, atom)| {
+            if atom.is_space() && atom.style.white_space != mango_css::values::WhiteSpace::BreakSpaces {
+                match (first_inflow_idx, last_inflow_idx) {
+                    (Some(first), Some(last)) => {
+                        if *idx < first {
+                            return matches!(
+                                atom.style.white_space,
+                                mango_css::values::WhiteSpace::Pre
+                                    | mango_css::values::WhiteSpace::PreWrap
+                            );
+                        }
+                        if *idx > last {
+                            return false;
+                        }
+                    }
+                    _ => {
+                        return matches!(
+                            atom.style.white_space,
+                            mango_css::values::WhiteSpace::Pre
+                                | mango_css::values::WhiteSpace::PreWrap
+                        );
+                    }
+                }
+            }
+            true
         })
-        .map(|(_, a)| a)
+        .map(|(_, atom)| atom)
         .collect();
 
-    let atoms_for_metrics: Vec<&InlineAtom> = if effective_atoms.is_empty() {
+    let atoms_for_metrics: smallvec::SmallVec<[&InlineAtom; 16]> = if effective_atoms.is_empty() {
         line_atoms.iter().collect()
     } else {
         effective_atoms.clone()
@@ -100,8 +91,25 @@ pub(crate) fn finalize_line(
     // CSS 2.1 §10.8: Calculate unified baseline and total line box height across all inline boxes and text runs.
     // Each line box starts with a zero-width inline box with the containing element's font and line height
     // properties ("the strut"), which participates in baseline determination.
-    let strut_style =
-        container_style.or_else(|| atoms_for_metrics.first().map(|a| a.style.as_ref()));
+    // CSS 2.1 §9.2.1.1: An IB-split block occupies its own block line without an inline strut.
+    let has_in_flow_content = line_atoms.iter().any(|a| match &a.kind {
+        InlineAtomKind::Text { text, .. } => !text.is_empty(),
+        InlineAtomKind::AtomicBox(b) => {
+            b.dimensions.margin_box().width() > 0.0 || b.dimensions.margin_box().height() > 0.0
+        }
+        InlineAtomKind::LineBreak { .. } => true,
+        InlineAtomKind::Spacing => a.width > 0.0,
+        _ => false,
+    });
+    let is_ib_split_line = line_atoms.iter().any(|a| match &a.kind {
+        InlineAtomKind::AtomicBox(b) => matches!(b.box_type, crate::BoxType::BlockNode),
+        _ => false,
+    });
+    let strut_style = if is_ib_split_line || !has_in_flow_content {
+        None
+    } else {
+        container_style.or_else(|| atoms_for_metrics.first().map(|a| a.style.as_ref()))
+    };
     let (mut max_above, mut max_below) = if let Some(s) = strut_style {
         let family = font_family_for(s);
         let weight = font_weight_for(s);
@@ -115,7 +123,7 @@ pub(crate) fn finalize_line(
         (0.0, 0.0)
     };
 
-    for &atom in &atoms_for_metrics {
+    for atom in &atoms_for_metrics {
         match &atom.kind {
             InlineAtomKind::Text { .. } => {
                 let family = font_family_for(&atom.style);
@@ -213,7 +221,7 @@ pub(crate) fn finalize_line(
         max_below = min_line_height * 0.2;
     }
     let baseline_from_line_top = max_above;
-    let mut actual_line_height = if line_atoms.iter().all(|a| {
+    let mut actual_line_height = if !has_in_flow_content || line_atoms.iter().all(|a| {
         matches!(
             a.kind,
             InlineAtomKind::OutOfFlow(_) | InlineAtomKind::Float(_)
@@ -224,7 +232,7 @@ pub(crate) fn finalize_line(
         (max_above + max_below).max(min_line_height).max(1.0)
     };
 
-    for &atom in &atoms_for_metrics {
+    for atom in &atoms_for_metrics {
         if matches!(
             atom.style.vertical_align,
             mango_css::values::VerticalAlign::Top
@@ -283,8 +291,8 @@ pub(crate) fn finalize_line(
         style: Arc<ComputedStyle>,
         start_x: f32,
         width: f32,
-        link_target: Option<String>,
-        link_frame: Option<String>,
+        link_target: Option<smol_str::SmolStr>,
+        link_frame: Option<smol_str::SmolStr>,
         owner_inline_id: Option<mango_html::dom::NodeId>,
         /// Font ascent, in pixels, at this run's font size.
         ascent: f32,
@@ -361,8 +369,8 @@ pub(crate) fn finalize_line(
                 },
                 ..Default::default()
             };
-            box_node.link_target = run.link_target;
-            box_node.link_frame = run.link_frame;
+            box_node.link_target = run.link_target.map(|s| s.to_string());
+            box_node.link_frame = run.link_frame.map(|s| s.to_string());
             box_node.node_id = run.owner_inline_id;
 
             // Relative positioning offset (CSS 2.1 §9.4.3)
@@ -474,7 +482,7 @@ pub(crate) fn finalize_line(
             if seg_rtl { cursor_x + seg_w } else { cursor_x }
         };
 
-        for &atom in &effective_atoms[seg_start..seg_end] {
+        for atom in &effective_atoms[seg_start..seg_end] {
             let atom_w = if atom.is_space() {
                 atom.width + space_expansion
             } else {
@@ -513,14 +521,14 @@ pub(crate) fn finalize_line(
                             && last_run.style.font_family == atom.style.font_family
                             && last_run.style.font_style == atom.style.font_style
                             && last_run.style.text_decoration == atom.style.text_decoration
-                            && last_run.style.letter_spacing == atom.style.letter_spacing
+                            && last_run.style.letter_spacing() == atom.style.letter_spacing()
                             && last_run.style.vertical_align == atom.style.vertical_align
                             && last_run.style.direction == atom.style.direction
                             && last_run.style.unicode_bidi == atom.style.unicode_bidi
                             && last_run.style.visibility == atom.style.visibility
                             && (last_run.style.opacity - atom.style.opacity).abs() < 0.001
-                            && (last_run.style.word_spacing == mango_css::values::Length::Px(0.0)
-                                && atom.style.word_spacing == mango_css::values::Length::Px(0.0))
+                            && (last_run.style.word_spacing() == mango_css::values::Length::Px(0.0)
+                                && atom.style.word_spacing() == mango_css::values::Length::Px(0.0))
                     } else {
                         false
                     };
@@ -542,7 +550,7 @@ pub(crate) fn finalize_line(
                             atom.style.font_size,
                         );
                         runs.push(MergedRun {
-                            text: text.clone(),
+                            text: text.to_string(),
                             start_x: atom_start_x,
                             width: atom_w,
                             link_target: atom.link_target.clone(),
@@ -619,10 +627,10 @@ pub(crate) fn finalize_line(
                     crate::block_flow::shift_descendants(&mut placed, dx, dy);
 
                     if placed.link_target.is_none() && atom.link_target.is_some() {
-                        placed.link_target = atom.link_target.clone();
+                        placed.link_target = atom.link_target.as_ref().map(|s| s.to_string());
                     }
                     if placed.link_frame.is_none() && atom.link_frame.is_some() {
-                        placed.link_frame = atom.link_frame.clone();
+                        placed.link_frame = atom.link_frame.as_ref().map(|s| s.to_string());
                     }
                     if placed.node_id.is_none() && atom.owner_inline_id.is_some() {
                         placed.node_id = atom.owner_inline_id;
@@ -700,6 +708,7 @@ pub(crate) fn finalize_line(
                         (atom_start_x, line_y)
                     };
                     placed.dimensions.content.origin = Point::new(oof_x, oof_y);
+                    placed.static_position = Some(Point::new(oof_x, oof_y));
                     placed.containing_inline_id = atom.owner_inline_id;
                     out.push(placed);
                 }

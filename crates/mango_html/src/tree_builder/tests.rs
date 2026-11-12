@@ -709,6 +709,11 @@ fn test_meta_charset_detection() {
         r#"<!DOCTYPE html><html><head><meta charset="iso-8859-1"></head><body></body></html>"#;
     let doc3 = parse_html(html_latin1);
     assert_eq!(doc3.character_set, "windows-1252");
+
+    let html_koi8r =
+        r#"<!DOCTYPE html><html><head><meta charset="cskoi8r"></head><body></body></html>"#;
+    let doc4 = parse_html(html_koi8r);
+    assert_eq!(doc4.character_set, "KOI8-R");
 }
 
 #[test]

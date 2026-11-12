@@ -5,17 +5,13 @@ use super::types::assert_not_on_ui_thread;
 use crate::chrome_ui::IMAGE_PREFETCH_PER_FRAME;
 use mango_net::Url;
 use mango_render::{cache_image, decode_data_uri, decode_image_bytes, get_cached_image};
-use std::sync::Arc;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 
 /// Fixed number of OS threads used to fetch and decode images. A fixed pool
 /// prevents image-heavy pages from creating one thread per image (or one
 /// thread per frame while draining).
 const MAX_IMAGE_WORKERS: usize = 4;
-
-/// Maximum number of per-frame drain batches that may be in flight at once.
-const MAX_IMAGE_DRAIN_JOBS: usize = 4;
 
 /// Result returned by an image worker. Keeping the byte count and decode
 /// outcome together makes resource accounting truthful without retaining the
@@ -39,27 +35,6 @@ fn image_pool() -> &'static rayon::ThreadPool {
     })
 }
 
-/// RAII counter for queued image work. The counter is decremented even if a
-/// worker panics, so a failed decode can never permanently exhaust the
-/// per-frame in-flight budget.
-struct InFlightGuard(Arc<AtomicUsize>);
-
-impl InFlightGuard {
-    fn acquire(counter: &Arc<AtomicUsize>, limit: usize) -> Option<Self> {
-        if counter.fetch_add(1, Ordering::SeqCst) >= limit {
-            counter.fetch_sub(1, Ordering::SeqCst);
-            return None;
-        }
-        Some(Self(Arc::clone(counter)))
-    }
-}
-
-impl Drop for InFlightGuard {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
 impl BrowserChrome {
     pub(crate) fn queue_additional_image_sources(&mut self, sources: Vec<String>, base: Url) {
         let mut queued = std::collections::HashSet::new();
@@ -72,7 +47,11 @@ impl BrowserChrome {
                 .unwrap_or(raw.trim())
                 .trim_matches(['\'', '"'])
                 .trim();
-            if src.is_empty() || get_cached_image(src).is_some() || !queued.insert(src.to_string())
+            if src.is_empty()
+                || get_cached_image(src).is_some()
+                || self.failed_image_fetches.contains(src)
+                || self.in_flight_image_fetches.contains(src)
+                || !queued.insert(src.to_string())
             {
                 continue;
             }
@@ -93,6 +72,12 @@ impl BrowserChrome {
     /// Reorders pending image work from post-layout geometry. Only resource
     /// metadata and queue order change; image loads never trigger layout.
     pub(crate) fn reprioritize_visible_images(&mut self) {
+        // Scroll events call this on every wheel tick. With nothing waiting to be
+        // fetched there is no queue order or priority to update, so skip the DOM
+        // walk, the full box-rect map and the visibility set entirely.
+        if self.pending_image_fetches.is_empty() {
+            return;
+        }
         let visible = {
             let Some(root) = self.root_box.as_ref() else {
                 return;
@@ -173,6 +158,8 @@ impl BrowserChrome {
     /// Queues background image URLs with epoch guarding and dedup.
     pub(crate) fn queue_image_backlog(&mut self, sources: Vec<String>, base: Url) {
         self.close_stale_image_channel();
+        self.failed_image_fetches.clear();
+        self.in_flight_image_fetches.clear();
         let _epoch = self
             .image_epoch
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
@@ -249,7 +236,12 @@ impl BrowserChrome {
                 match rx.try_recv() {
                     Ok(result) => {
                         let src = result.src;
-                        if result.decoded && get_cached_image(&src).is_some() {
+                        self.in_flight_image_fetches.remove(&src);
+                        if let Some(pos) = self.pending_image_fetches.iter().position(|s| s == &src)
+                        {
+                            self.pending_image_fetches.remove(pos);
+                        }
+                        if result.decoded {
                             loaded_any = true;
                             self.resource_scheduler.finish_url(
                                 &src,
@@ -258,6 +250,7 @@ impl BrowserChrome {
                                 result.bytes,
                             );
                         } else {
+                            self.failed_image_fetches.insert(src.clone());
                             self.devtools.log(
                                 crate::devtools::ConsoleLevel::Warn,
                                 format!("Resource failed: image unavailable or undecodable: {src}"),
@@ -275,10 +268,6 @@ impl BrowserChrome {
                                 result.bytes,
                             );
                         }
-                        if let Some(pos) = self.pending_image_fetches.iter().position(|s| s == &src)
-                        {
-                            self.pending_image_fetches.remove(pos);
-                        }
                     }
                     Err(std::sync::mpsc::TryRecvError::Empty) => break,
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -287,33 +276,38 @@ impl BrowserChrome {
                     }
                 }
             }
-            if disconnected {
+            if disconnected || self.in_flight_image_fetches.is_empty() {
                 self.image_rx = None;
-                // The pending vector deliberately retains the in-flight
-                // batch until each worker result is consumed.  A worker can
-                // exit early on navigation cancellation or a panic; clearing
-                // it here silently loses resources and makes later pages
-                // appear to have loaded successfully.
+                if disconnected {
+                    for failed_src in self.in_flight_image_fetches.drain() {
+                        self.failed_image_fetches.insert(failed_src.clone());
+                        if let Some(pos) = self.pending_image_fetches.iter().position(|s| s == &failed_src) {
+                            self.pending_image_fetches.remove(pos);
+                        }
+                        self.resource_scheduler.finish_url(
+                            &failed_src,
+                            crate::browser::resource_scheduler::ResourceState::Failed,
+                            Some(crate::browser::resource_scheduler::RejectReason::NetworkFailure),
+                            0,
+                        );
+                    }
+                }
             }
-        } else if !self.pending_image_fetches.is_empty() {
+        }
+        if self.image_rx.is_none() && !self.pending_image_fetches.is_empty() {
             if let Some(base) = self.image_fetch_base.clone() {
-                let Some(_guard) =
-                    InFlightGuard::acquire(&self.image_drain_in_flight, MAX_IMAGE_DRAIN_JOBS)
-                else {
-                    // The pool is still busy with earlier per-frame batches;
-                    // leave the backlog queued instead of spawning more work.
-                    return loaded_any;
-                };
+                self.pending_image_fetches.retain(|src| {
+                    !self.failed_image_fetches.contains(src) && !self.in_flight_image_fetches.contains(src)
+                });
                 let take = IMAGE_PREFETCH_PER_FRAME.min(self.pending_image_fetches.len());
-                // Keep ownership in the pending metadata while the worker is
-                // running.  Results remove individual URLs below.  This
-                // makes channel disconnects retryable instead of lossy.
-                let batch: Vec<String> = self.pending_image_fetches[..take].to_vec();
+                if take == 0 {
+                    return loaded_any;
+                }
+                let batch: Vec<String> = self.pending_image_fetches.drain(..take).collect();
                 let mut remote_to_fetch = Vec::new();
                 for src in batch {
                     if get_cached_image(&src).is_some() {
                         loaded_any = true;
-                        self.pending_image_fetches.retain(|queued| queued != &src);
                         self.resource_scheduler.finish_url(
                             &src,
                             crate::browser::resource_scheduler::ResourceState::Completed,
@@ -324,15 +318,23 @@ impl BrowserChrome {
                         if let Some(decoded) = decode_data_uri(&src) {
                             cache_image(&src, decoded);
                             loaded_any = true;
-                            self.pending_image_fetches.retain(|queued| queued != &src);
                             self.resource_scheduler.finish_url(
                                 &src,
                                 crate::browser::resource_scheduler::ResourceState::Completed,
                                 None,
                                 0,
                             );
+                        } else {
+                            self.failed_image_fetches.insert(src.clone());
+                            self.resource_scheduler.finish_url(
+                                &src,
+                                crate::browser::resource_scheduler::ResourceState::Failed,
+                                Some(crate::browser::resource_scheduler::RejectReason::DecodeFailure),
+                                0,
+                            );
                         }
                     } else {
+                        self.in_flight_image_fetches.insert(src.clone());
                         remote_to_fetch.push(src);
                     }
                 }
@@ -340,12 +342,6 @@ impl BrowserChrome {
                     let (tx, rx) = std::sync::mpsc::channel::<ImageFetchResult>();
                     self.image_rx = Some(rx);
                     let epoch = self.image_epoch.load(Ordering::SeqCst);
-                    // Submit one task per image to the fixed pool.  The old
-                    // implementation submitted one pool task which fetched
-                    // the entire batch serially, leaving three worker threads
-                    // idle and making image-heavy pages appear capped.
-                    // `IMAGE_PREFETCH_PER_FRAME` bounds this fan-out, while
-                    // the pool bounds total OS threads and decoded work.
                     for src in remote_to_fetch {
                         let tx = tx.clone();
                         let loader = self.loader.clone();
@@ -373,13 +369,59 @@ impl BrowserChrome {
                                 return;
                             };
                             let byte_len = bytes.len();
+                            if std::env::var_os("MANGO_LAYOUT_TRACE")
+                                .is_some_and(|value| value == "1")
+                            {
+                                let rss_kib = std::fs::read_to_string("/proc/self/status")
+                                    .ok()
+                                    .and_then(|status| {
+                                        status.lines().find_map(|line| {
+                                            line.strip_prefix("VmRSS:")
+                                                .and_then(|value| value.split_whitespace().next())
+                                                .and_then(|value| value.parse::<usize>().ok())
+                                        })
+                                    })
+                                    .unwrap_or(0);
+                                eprintln!(
+                                    "[IMAGE FETCH TRACE] src={} encoded_bytes={} rss={} KiB",
+                                    src, byte_len, rss_kib
+                                );
+                            }
                             if epoch_flag.load(Ordering::SeqCst) != epoch {
                                 return;
                             }
+                            let decode_started = std::time::Instant::now();
                             let decoded_ok = if let Some(decoded) = decode_image_bytes(&bytes) {
+                                if std::env::var_os("MANGO_LAYOUT_TRACE")
+                                    .is_some_and(|value| value == "1")
+                                {
+                                    let rss_kib = std::fs::read_to_string("/proc/self/status")
+                                        .ok()
+                                        .and_then(|status| {
+                                            status.lines().find_map(|line| {
+                                                line.strip_prefix("VmRSS:")
+                                                    .and_then(|value| value.split_whitespace().next())
+                                                    .and_then(|value| value.parse::<usize>().ok())
+                                            })
+                                        })
+                                        .unwrap_or(0);
+                                    eprintln!(
+                                        "[IMAGE TRACE] src={} encoded_bytes={} decoded={}x{} pixel_bytes={} rss={} KiB elapsed={:?}",
+                                        src,
+                                        byte_len,
+                                        decoded.width,
+                                        decoded.height,
+                                        decoded.pixels.len().saturating_mul(std::mem::size_of::<u32>()),
+                                        rss_kib,
+                                        decode_started.elapsed()
+                                    );
+                                }
                                 cache_image(&src, decoded.clone());
                                 if let Ok(resolved) = base.resolve(&src) {
-                                    cache_image(&resolved.as_str(), decoded);
+                                    let resolved_str = resolved.as_str();
+                                    if resolved_str != src {
+                                        cache_image(&resolved_str, decoded);
+                                    }
                                 }
                                 true
                             } else {

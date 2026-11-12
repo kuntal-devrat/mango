@@ -193,7 +193,7 @@ impl ResourceLoader {
                 let allowed_by_url = policy.is_allowed(directive, resource_url, &origin);
                 let allowed_by_nonce = nonce.is_some_and(|n| policy.allows_nonce(directive, n));
                 if !allowed_by_url && !allowed_by_nonce {
-                    log::warn!("CSP blocked {:?} resource {}", directive, resource_url);
+                    log::debug!("CSP blocked {:?} resource {}", directive, resource_url);
                     return Err(NetworkError::Other(format!(
                         "Blocked by Content-Security-Policy: {resource_url}"
                     )));
@@ -591,7 +591,7 @@ impl ResourceLoader {
 
         // 1. Check cache
         if let Some(cached) = self.cache.get(&url_key) {
-            return Ok(cached.body);
+            return Ok(cached.body.to_vec());
         }
 
         // 2. Fetch over network as subresource (is_top_level=false with initiator)
@@ -649,7 +649,7 @@ impl ResourceLoader {
 
         // 1. Check cache
         if let Some(cached) = self.cache.get(&url_key) {
-            return Ok(cached.body);
+            return Ok(cached.body.to_vec());
         }
 
         // 2. Fetch over network as subresource (is_top_level=false with initiator)

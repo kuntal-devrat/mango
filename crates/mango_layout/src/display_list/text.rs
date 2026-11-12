@@ -23,7 +23,7 @@ pub(crate) fn paint_text(
         && s.font_size > 0.5
         && (s.color.a > 0
             || !s.text_decoration.is_none()
-            || s.text_emphasis_style.mark_char().is_some()
+            || s.text_emphasis_style().mark_char().is_some()
             || !s.all_text_shadows().is_empty())
     {
         let is_bold = crate::inline_flow::is_bold_weight(s.font_weight, s.font_size);
@@ -44,10 +44,10 @@ pub(crate) fn paint_text(
         };
 
         // Custom text-decoration rendering (custom thickness, color, or underline offset)
-        let has_custom_decor = s.text_decoration_color.is_some()
-            || s.text_underline_offset != mango_css::values::Length::Auto
+        let has_custom_decor = s.text_decoration_color().is_some()
+            || s.text_underline_offset() != mango_css::values::Length::Auto
             || !matches!(
-                s.text_decoration_thickness,
+                s.text_decoration_thickness(),
                 mango_css::values::TextDecorationThickness::Auto
                     | mango_css::values::TextDecorationThickness::FromFont
             );
@@ -55,7 +55,7 @@ pub(crate) fn paint_text(
         let text_w = box_node.dimensions.content.width();
         if text_w > 0.0 && !s.text_decoration.is_none() && has_custom_decor {
             let decor_color = apply_opacity(s.resolved_text_decoration_color(), opacity);
-            let thickness_px = match s.text_decoration_thickness {
+            let thickness_px = match s.text_decoration_thickness() {
                 mango_css::values::TextDecorationThickness::Auto
                 | mango_css::values::TextDecorationThickness::FromFont => {
                     (s.font_size / 14.0).max(1.0)
@@ -76,7 +76,7 @@ pub(crate) fn paint_text(
                 .map(|lm| lm.ascent)
                 .unwrap_or(s.font_size * 0.8);
             if s.text_decoration.has_underline() {
-                let offset_px = s.text_underline_offset.to_px(s.font_size, 16.0, text_w);
+                let offset_px = s.text_underline_offset().to_px(s.font_size, 16.0, text_w);
                 let line_y = (content_y + ascent + 2.0 + offset_px).round();
                 list.push(DisplayCommand::DrawLine {
                     x1: content_x,
@@ -114,9 +114,9 @@ pub(crate) fn paint_text(
         }
 
         // Paint text-emphasis marks (e.g. ●, ○, •, etc.) above text glyphs
-        if let Some(mark_char) = s.text_emphasis_style.mark_char() {
+        if let Some(mark_char) = s.text_emphasis_style().mark_char() {
             let mark_text = mark_char.to_string();
-            let emphasis_color = s.text_emphasis_color.unwrap_or(s.color);
+            let emphasis_color = s.text_emphasis_color().unwrap_or(s.color);
             let mark_color = apply_opacity(emphasis_color, opacity);
             let mark_size = (s.font_size * 0.5).max(6.0);
             let mark_y = content_y - mark_size * 0.7;
@@ -165,7 +165,7 @@ pub(crate) fn paint_text(
                     family,
                     style: style_font,
                     blur_radius: shadow.blur_radius,
-                    letter_spacing: s.letter_spacing.to_px(
+                    letter_spacing: s.letter_spacing().to_px(
                         s.font_size,
                         16.0,
                         box_node.dimensions.content.width(),
@@ -175,7 +175,7 @@ pub(crate) fn paint_text(
         }
         let is_clip_text = s.background_clip == mango_css::values::BackgroundClip::Text;
         let text_gradient = if is_clip_text {
-            s.background_gradient.as_ref().or_else(|| {
+            s.background_gradient().or_else(|| {
                 s.background_layers
                     .iter()
                     .find_map(|l| l.gradient.as_deref())
@@ -202,7 +202,7 @@ pub(crate) fn paint_text(
                 family,
                 style: style_font,
                 decoration,
-                letter_spacing: s.letter_spacing.to_px(
+                letter_spacing: s.letter_spacing().to_px(
                     s.font_size,
                     16.0,
                     box_node.dimensions.content.width(),
@@ -212,7 +212,7 @@ pub(crate) fn paint_text(
             if s.writing_mode == mango_css::values::WritingMode::VerticalRl
                 || s.writing_mode == mango_css::values::WritingMode::VerticalLr
             {
-                let glyph_advance = s.font_size * 1.1;
+                let glyph_advance = s.font_size;
                 for (idx, ch) in text.chars().enumerate() {
                     list.push(DisplayCommand::DrawText {
                         text: ch.to_string(),
@@ -246,7 +246,7 @@ pub(crate) fn paint_text(
                     family,
                     style: style_font,
                     decoration,
-                    letter_spacing: s.letter_spacing.to_px(
+                    letter_spacing: s.letter_spacing().to_px(
                         s.font_size,
                         16.0,
                         box_node.dimensions.content.width(),

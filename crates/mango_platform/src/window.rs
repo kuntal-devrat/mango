@@ -247,7 +247,8 @@ pub fn create_window(event_loop: &winit::event_loop::ActiveEventLoop) -> Arc<Win
     let mut attrs = Window::default_attributes()
         .with_title("🥭 Mango")
         .with_inner_size(LogicalSize::new(1024.0, 768.0))
-        .with_min_inner_size(LogicalSize::new(400.0, 300.0));
+        .with_min_inner_size(LogicalSize::new(400.0, 300.0))
+        .with_transparent(true);
 
     #[cfg(all(unix, not(target_os = "macos")))]
     {

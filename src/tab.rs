@@ -35,6 +35,8 @@ pub struct TabWebContents {
     pub canvas_bg: mango_core::Color,
     pub engine: Option<mango_engine::Engine>,
     pub renderer_actor: Option<crate::renderer_actor::RendererActorHandle>,
+    pub renderer_generation: u64,
+    pub preloaded_scripts: Vec<crate::browser::types::ScriptToRun>,
 }
 
 /// A single browser tab with navigation history and isolated web contents.

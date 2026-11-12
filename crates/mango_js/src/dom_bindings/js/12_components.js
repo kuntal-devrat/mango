@@ -224,7 +224,11 @@
     });
     document.hasChildNodes = function() { return (_getChildNodeIds(0) || []).length > 0; };
     document.contains = function(other) {
-        if (!other) return false;
+        if (arguments.length === 0) throw new TypeError("Failed to execute 'contains' on 'Document': 1 argument required, but only 0 present.");
+        if (other === null || other === undefined) return false;
+        if (typeof other !== 'object' || (other.nodeType === undefined && other._nodeId === undefined)) {
+            throw new TypeError("Failed to execute 'contains' on 'Document': parameter 1 is not of type 'Node'.");
+        }
         if (other === this) return true;
         if (other._nodeId !== undefined && typeof _elementContains === 'function') {
             return _elementContains(0, other._nodeId);

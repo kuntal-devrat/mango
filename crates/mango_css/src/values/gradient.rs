@@ -1,6 +1,5 @@
 use super::value::Value;
 use mango_core::Color;
-use std::collections::HashMap;
 
 /// Position of a color stop along the gradient line or circumference.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -131,7 +130,7 @@ impl Gradient {
     }
 
     /// Resolves any `var(--*)` stops in this gradient using custom properties.
-    pub fn resolve_var_colors(&mut self, custom_props: &HashMap<String, Value>) {
+    pub fn resolve_var_colors(&mut self, custom_props: &im::HashMap<String, Value>) {
         let stops = match self {
             Gradient::Linear { stops, .. }
             | Gradient::Radial { stops, .. }

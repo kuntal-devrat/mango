@@ -280,13 +280,13 @@ pub fn layout_grid_internal(
     }
 
     // 2. Resolve gaps
-    let col_gap = style.column_gap.to_px_with_viewport(
+    let col_gap = style.column_gap().to_px_with_viewport(
         font_size,
         root_font_size,
         content_width,
         container_height,
     );
-    let row_gap = style.row_gap.to_px_with_viewport(
+    let row_gap = style.row_gap().to_px_with_viewport(
         font_size,
         root_font_size,
         content_width,
@@ -314,20 +314,20 @@ pub fn layout_grid_internal(
         container.children[idx]
             .style
             .as_ref()
-            .map(|s| s.order)
+            .map(|s| s.order())
             .unwrap_or(0)
     });
 
     // 4. Resolve column track templates
     let area_cols = style
-        .grid_template_areas
+        .grid_template_areas()
         .iter()
         .map(|row| row.len())
         .max()
         .unwrap_or(0);
 
     let mut template_cols = expand_column_templates(
-        &style.grid_template_columns,
+        &style.grid_template_columns(),
         parent_subgrid_cols,
         content_width,
         container_height,
@@ -338,15 +338,15 @@ pub fn layout_grid_internal(
         area_cols,
     );
 
-    let area_rows = style.grid_template_areas.len();
+    let area_rows = style.grid_template_areas().len();
     let is_subgrid_rows = parent_subgrid_rows.is_some()
         && style
-            .grid_template_rows
+            .grid_template_rows()
             .iter()
             .any(|t| matches!(t, GridTrackSize::Subgrid));
 
     let mut template_rows = expand_row_templates(
-        &style.grid_template_rows,
+        &style.grid_template_rows(),
         parent_subgrid_rows,
         content_width,
         container_height,
@@ -398,7 +398,7 @@ pub fn layout_grid_internal(
         container_height,
         font_size,
         col_gap,
-        style.justify_content,
+        style.justify_content(),
     );
 
     // Compute span widths and subgrid-inherited tracks for each placed item
@@ -477,7 +477,7 @@ pub fn layout_grid_internal(
         definite_h.unwrap_or(0.0),
         font_size,
         row_gap,
-        style.align_content,
+        style.align_content(),
         is_subgrid_rows,
     );
 
@@ -489,7 +489,7 @@ pub fn layout_grid_internal(
                 .as_ref()
                 .map(|s| {
                     (s.display == Display::Grid || s.display == Display::InlineGrid)
-                        && s.grid_template_rows
+                        && s.grid_template_rows()
                             .iter()
                             .any(|t| matches!(t, GridTrackSize::Subgrid))
                 })

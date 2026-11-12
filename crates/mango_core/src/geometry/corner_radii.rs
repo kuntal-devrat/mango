@@ -1,12 +1,12 @@
 //! Corner radii for rectangles (e.g. CSS `border-radius`).
 
 use std::fmt;
-use std::ops::{Div, Mul};
+use std::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Sub, SubAssign};
 
 /// Corner radii for rectangles (e.g. CSS `border-radius`).
 ///
 /// Follows clockwise order starting from top-left: `[top_left, top_right, bottom_right, bottom_left]`.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct CornerRadii {
     /// Top-left corner radius.
     pub top_left: f32,
@@ -75,13 +75,19 @@ impl CornerRadii {
 
     /// Returns an array of the four corner radii: `[top_left, top_right, bottom_right, bottom_left]`.
     #[inline]
-    pub fn to_array(&self) -> [f32; 4] {
+    pub const fn to_array(&self) -> [f32; 4] {
         [
             self.top_left,
             self.top_right,
             self.bottom_right,
             self.bottom_left,
         ]
+    }
+
+    /// Creates corner radii from a `[top_left, top_right, bottom_right, bottom_left]` float array.
+    #[inline]
+    pub const fn from_array(arr: [f32; 4]) -> Self {
+        Self::new(arr[0], arr[1], arr[2], arr[3])
     }
 
     /// Maximum radius among all four corners.
@@ -91,6 +97,56 @@ impl CornerRadii {
             .max(self.top_right)
             .max(self.bottom_right)
             .max(self.bottom_left)
+    }
+
+    /// Linearly interpolates between `self` and `other` by parameter `t`.
+    pub fn lerp(self, other: Self, t: f32) -> Self {
+        let t = t.clamp(0.0, 1.0);
+        Self::new(
+            self.top_left + (other.top_left - self.top_left) * t,
+            self.top_right + (other.top_right - self.top_right) * t,
+            self.bottom_right + (other.bottom_right - self.bottom_right) * t,
+            self.bottom_left + (other.bottom_left - self.bottom_left) * t,
+        )
+    }
+
+    /// Returns corner radii with components floored to whole numbers.
+    #[inline]
+    pub fn floor(&self) -> Self {
+        Self::new(
+            self.top_left.floor(),
+            self.top_right.floor(),
+            self.bottom_right.floor(),
+            self.bottom_left.floor(),
+        )
+    }
+
+    /// Returns corner radii with components ceiling-rounded to whole numbers.
+    #[inline]
+    pub fn ceil(&self) -> Self {
+        Self::new(
+            self.top_left.ceil(),
+            self.top_right.ceil(),
+            self.bottom_right.ceil(),
+            self.bottom_left.ceil(),
+        )
+    }
+
+    /// Returns corner radii with components rounded to the nearest integer.
+    #[inline]
+    pub fn round(&self) -> Self {
+        Self::new(
+            self.top_left.round(),
+            self.top_right.round(),
+            self.bottom_right.round(),
+            self.bottom_left.round(),
+        )
+    }
+
+    /// Alias for [`round`](Self::round).
+    #[inline]
+    pub fn pixel_snapped(&self) -> Self {
+        self.round()
     }
 
     /// Scales all corner radii proportionally so that adjacent radii fit within the given `width` and `height`.
@@ -118,6 +174,52 @@ impl CornerRadii {
     }
 }
 
+impl Add for CornerRadii {
+    type Output = Self;
+    #[inline]
+    fn add(self, rhs: Self) -> Self {
+        Self::new(
+            self.top_left + rhs.top_left,
+            self.top_right + rhs.top_right,
+            self.bottom_right + rhs.bottom_right,
+            self.bottom_left + rhs.bottom_left,
+        )
+    }
+}
+
+impl AddAssign for CornerRadii {
+    #[inline]
+    fn add_assign(&mut self, rhs: Self) {
+        self.top_left += rhs.top_left;
+        self.top_right += rhs.top_right;
+        self.bottom_right += rhs.bottom_right;
+        self.bottom_left += rhs.bottom_left;
+    }
+}
+
+impl Sub for CornerRadii {
+    type Output = Self;
+    #[inline]
+    fn sub(self, rhs: Self) -> Self {
+        Self::new(
+            (self.top_left - rhs.top_left).max(0.0),
+            (self.top_right - rhs.top_right).max(0.0),
+            (self.bottom_right - rhs.bottom_right).max(0.0),
+            (self.bottom_left - rhs.bottom_left).max(0.0),
+        )
+    }
+}
+
+impl SubAssign for CornerRadii {
+    #[inline]
+    fn sub_assign(&mut self, rhs: Self) {
+        self.top_left = (self.top_left - rhs.top_left).max(0.0);
+        self.top_right = (self.top_right - rhs.top_right).max(0.0);
+        self.bottom_right = (self.bottom_right - rhs.bottom_right).max(0.0);
+        self.bottom_left = (self.bottom_left - rhs.bottom_left).max(0.0);
+    }
+}
+
 impl Mul<f32> for CornerRadii {
     type Output = CornerRadii;
     #[inline]
@@ -131,6 +233,29 @@ impl Mul<f32> for CornerRadii {
     }
 }
 
+impl Mul<CornerRadii> for f32 {
+    type Output = CornerRadii;
+    #[inline]
+    fn mul(self, rhs: CornerRadii) -> CornerRadii {
+        CornerRadii::new(
+            self * rhs.top_left,
+            self * rhs.top_right,
+            self * rhs.bottom_right,
+            self * rhs.bottom_left,
+        )
+    }
+}
+
+impl MulAssign<f32> for CornerRadii {
+    #[inline]
+    fn mul_assign(&mut self, rhs: f32) {
+        self.top_left *= rhs;
+        self.top_right *= rhs;
+        self.bottom_right *= rhs;
+        self.bottom_left *= rhs;
+    }
+}
+
 impl Div<f32> for CornerRadii {
     type Output = CornerRadii;
     #[inline]
@@ -141,6 +266,30 @@ impl Div<f32> for CornerRadii {
             self.bottom_right / rhs,
             self.bottom_left / rhs,
         )
+    }
+}
+
+impl DivAssign<f32> for CornerRadii {
+    #[inline]
+    fn div_assign(&mut self, rhs: f32) {
+        self.top_left /= rhs;
+        self.top_right /= rhs;
+        self.bottom_right /= rhs;
+        self.bottom_left /= rhs;
+    }
+}
+
+impl From<[f32; 4]> for CornerRadii {
+    #[inline]
+    fn from(arr: [f32; 4]) -> Self {
+        Self::from_array(arr)
+    }
+}
+
+impl From<CornerRadii> for [f32; 4] {
+    #[inline]
+    fn from(c: CornerRadii) -> Self {
+        c.to_array()
     }
 }
 
@@ -168,5 +317,19 @@ mod tests {
         assert!(!individual.is_uniform());
         assert!(!individual.is_zero());
         assert_eq!(individual * 2.0, CornerRadii::new(2.0, 4.0, 6.0, 8.0));
+        assert_eq!(2.0 * individual, CornerRadii::new(2.0, 4.0, 6.0, 8.0));
+
+        let sum = uniform + individual;
+        assert_eq!(sum, CornerRadii::new(6.0, 7.0, 8.0, 9.0));
+
+        let lerped = CornerRadii::ZERO.lerp(CornerRadii::all(10.0), 0.5);
+        assert_eq!(lerped, CornerRadii::all(5.0));
+
+        let arr: [f32; 4] = individual.into();
+        assert_eq!(arr, [1.0, 2.0, 3.0, 4.0]);
+
+        let json = serde_json::to_string(&uniform).unwrap();
+        let de: CornerRadii = serde_json::from_str(&json).unwrap();
+        assert_eq!(de, uniform);
     }
 }

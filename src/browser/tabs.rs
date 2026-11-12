@@ -43,6 +43,9 @@ impl BrowserChrome {
         self.style_index_cache = None;
         self.style_index_version = u64::MAX;
         self.style_index_viewport = (0, 0);
+        if let Some(ref renderer) = self.renderer_actor {
+            renderer.set_visibility(false);
+        }
         if let Some(tab) = self.tabs.get_mut(self.active_tab_idx) {
             tab.url = self.address_text.clone();
             tab.title = self.page_title.clone();
@@ -71,6 +74,8 @@ impl BrowserChrome {
                 canvas_bg: self.canvas_bg,
                 engine: None,
                 renderer_actor: self.renderer_actor.take(),
+                renderer_generation: self.renderer_generation,
+                preloaded_scripts: Vec::new(),
             });
         }
     }
@@ -78,6 +83,8 @@ impl BrowserChrome {
     /// Restores the active tab's WebContents from `self.tabs[self.active_tab_idx]`.
     pub fn restore_active_tab_state(&mut self) {
         self.resource_scheduler.set_visible(true);
+        let vp_width = self.content_width();
+        let vp_height = self.content_height();
         if let Some(tab) = self.tabs.get_mut(self.active_tab_idx) {
             self.is_loading = tab.loading;
             self.address_text = tab.url.clone();
@@ -103,11 +110,55 @@ impl BrowserChrome {
                 self.resource_scheduler = contents.resource_scheduler;
                 self.resource_scheduler.set_visible(true);
                 self.canvas_bg = contents.canvas_bg;
+                self.renderer_generation = contents.renderer_generation;
+                if let Some(ref actor) = contents.renderer_actor {
+                    actor.set_visibility(true);
+                }
                 self.renderer_actor = contents.renderer_actor;
-                self.cached_scrollable_height =
-                    crate::scroll::compute_scrollable_height(self.root_box.as_ref());
+                if self.async_navigation
+                    && self.renderer_actor.is_none()
+                    && let Some(ref doc) = self.cached_document
+                {
+                    let next_gen = self.renderer_generation.wrapping_add(1);
+                    self.renderer_generation = next_gen;
+                    let session_storage = tab.session_storage.clone();
+                    let payload = crate::renderer_actor::LoadDocumentPayload {
+                        url: self.address_text.clone(),
+                        doc: doc.clone(),
+                        html: self.current_html.clone(),
+                        stylesheets: self.cached_stylesheets.clone(),
+                        preloaded_scripts: contents.preloaded_scripts,
+                        viewport_width: vp_width,
+                        viewport_height: vp_height,
+                        base_url: self.base_url.clone(),
+                        generation: next_gen,
+                        local_storage: self.local_storage.clone(),
+                        session_storage,
+                        cookie_jar: self.cookie_jar.clone(),
+                        cache: Some(self.loader.cache_arc()),
+                    };
+                    let renderer = crate::renderer_actor::RendererActorHandle::spawn(
+                        100 + self.active_tab_idx as u32,
+                    );
+                    renderer.load_document(payload);
+                    self.renderer_actor = Some(renderer);
+                } else if self.root_box.is_none()
+                    && (self.cached_document.is_some() || !self.current_html.is_empty())
+                {
+                    self.relayout();
+                } else {
+                    self.cached_scrollable_height =
+                        crate::scroll::compute_scrollable_height(self.root_box.as_ref());
+                }
                 self.page_dirty = true;
+                self.layer_tree.page_layer.invalidate_all();
                 self.status_text = format!("Tab: {}", self.page_title);
+                return;
+            }
+        }
+        if let Some(tab) = self.tabs.get(self.active_tab_idx) {
+            if tab.url == "about:welcome" || tab.url.is_empty() {
+                self.load_html_internal(welcome_page_html(), "about:welcome".to_string(), false);
                 return;
             }
         }

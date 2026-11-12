@@ -185,7 +185,7 @@ fn test_svg_text_and_tspan_rendering() {
     // Verify non-empty rasterization: some pixels must have red and blue glyph coverage
     let mut has_red = false;
     let mut has_blue = false;
-    for &p in &img.pixels {
+    for &p in img.pixels.iter() {
         let a = (p >> 24) & 0xFF;
         let r = (p >> 16) & 0xFF;
         let b = p & 0xFF;

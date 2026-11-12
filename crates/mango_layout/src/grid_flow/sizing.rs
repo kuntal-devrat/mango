@@ -203,7 +203,7 @@ pub fn child_intrinsic_width(child: &LayoutBox, font_size: f32, is_min: bool) ->
                     mango_render::FontWeight::Regular
                 };
                 let f = mango_render::FontFamily::from_css_name(&s.font_family);
-                let ls = s.letter_spacing.to_px(s.font_size, s.root_font_size, 0.0);
+                let ls = s.letter_spacing().to_px(s.font_size, s.root_font_size, 0.0);
                 (w, f, ls)
             } else {
                 (
@@ -261,7 +261,7 @@ pub fn child_intrinsic_width(child: &LayoutBox, font_size: f32, is_min: bool) ->
                 .map(|s| {
                     matches!(s.display, Display::Flex | Display::InlineFlex)
                         && matches!(
-                            s.flex_direction,
+                            s.flex_direction(),
                             FlexDirection::Column | FlexDirection::ColumnReverse
                         )
                 })
@@ -328,19 +328,19 @@ pub fn measure_grid_intrinsic_widths(container: &LayoutBox, font_size: f32) -> (
         container.children[idx]
             .style
             .as_ref()
-            .map(|s| s.order)
+            .map(|s| s.order())
             .unwrap_or(0)
     });
 
     let area_cols = style
-        .grid_template_areas
+        .grid_template_areas()
         .iter()
         .map(|row| row.len())
         .max()
         .unwrap_or(0);
-    let mut template_cols = if !style.grid_template_columns.is_empty() {
+    let mut template_cols = if !style.grid_template_columns().is_empty() {
         let mut expanded = Vec::new();
-        for t in &style.grid_template_columns {
+        for t in style.grid_template_columns() {
             match t {
                 GridTrackSize::RepeatAutoFill(inner) => {
                     expanded.push((**inner).clone());
@@ -363,9 +363,9 @@ pub fn measure_grid_intrinsic_widths(container: &LayoutBox, font_size: f32) -> (
 
     let initial_num_cols = template_cols.len().max(area_cols).max(1);
     let explicit_row_count = style
-        .grid_template_rows
+        .grid_template_rows()
         .len()
-        .max(style.grid_template_areas.len())
+        .max(style.grid_template_areas().len())
         .max(1);
 
     let (placed_items, num_cols) = place_grid_items(
@@ -381,7 +381,7 @@ pub fn measure_grid_intrinsic_widths(container: &LayoutBox, font_size: f32) -> (
     }
 
     let col_gap = style
-        .column_gap
+        .column_gap()
         .to_px_with_viewport(c_font_size, c_root_font_size, 0.0, 0.0);
 
     let mut total_min = 0.0f32;
@@ -408,7 +408,7 @@ pub fn measure_grid_intrinsic_widths(container: &LayoutBox, font_size: f32) -> (
                 (min_w, max_w)
             }
             GridTrackSize::MinMax(min_t, max_t) => {
-                let min_w = match &**min_t {
+                let min_w = match min_t.as_ref() {
                     GridTrackSize::Length(l) if !matches!(l, Length::Percent(_)) => {
                         l.to_px_with_viewport(c_font_size, c_root_font_size, 0.0, 0.0)
                     }
@@ -417,7 +417,7 @@ pub fn measure_grid_intrinsic_widths(container: &LayoutBox, font_size: f32) -> (
                     }
                     _ => measure_col_content_min_width(c, &placed_items, container, c_font_size),
                 };
-                let max_w = match &**max_t {
+                let max_w = match max_t.as_ref() {
                     GridTrackSize::Length(l) if !matches!(l, Length::Percent(_)) => {
                         l.to_px_with_viewport(c_font_size, c_root_font_size, 0.0, 0.0)
                     }

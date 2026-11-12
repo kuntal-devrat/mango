@@ -57,7 +57,7 @@ impl BrowserChrome {
                 rt.set_node_attribute(node_id, "data-mango-focus-visible", "true");
                 let js_nid = mango_html::dom::node_id_to_js(node_id);
                 let script = format!(
-                    "if (typeof _mangoWrap === 'function') {{ var __el = _mangoWrap({}); if (__el && typeof document !== 'undefined') document.activeElement = __el; }}",
+                    "var __wrap = (typeof _wrapElement === 'function' ? _wrapElement : (globalThis._wrapElement || globalThis._mangoWrap)); if (typeof __wrap === 'function') {{ var __el = __wrap({}); if (__el && typeof document !== 'undefined') document.activeElement = __el; }}",
                     js_nid
                 );
                 let _ = rt.execute_script(&script);
@@ -282,8 +282,9 @@ impl BrowserChrome {
         if let Some(ref mut rt) = self.js_runtime {
             rt.set_node_attribute(node_id, "data-mango-fire", event_type);
             let script = format!(
-                r#"if (typeof _mangoWrap === 'function') {{
-                    var __el = _mangoWrap({});
+                r#"var __wrap = (typeof _wrapElement === 'function' ? _wrapElement : (globalThis._wrapElement || globalThis._mangoWrap));
+                if (typeof __wrap === 'function') {{
+                    var __el = __wrap({});
                     if (__el) {{
                         var __evt;
                         if (typeof PointerEvent === 'function' && '{evt}'.startsWith('pointer')) {{
@@ -486,7 +487,7 @@ impl BrowserChrome {
             );
             let js_nid = mango_html::dom::node_id_to_js(node_id);
             let script = format!(
-                "if (typeof _mangoWrap === 'function') {{ var __el = _mangoWrap({}); if (__el && typeof document !== 'undefined') document.activeElement = __el; }}",
+                "var __wrap = (typeof _wrapElement === 'function' ? _wrapElement : (globalThis._wrapElement || globalThis._mangoWrap)); if (typeof __wrap === 'function') {{ var __el = __wrap({}); if (__el && typeof document !== 'undefined') document.activeElement = __el; }}",
                 js_nid
             );
             let _ = rt.execute_script(&script);

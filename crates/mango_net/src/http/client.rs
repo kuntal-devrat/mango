@@ -8,6 +8,29 @@ use super::types::{
 use crate::cookies::{Cookie, CookieJar};
 use crate::url::Url;
 
+fn is_retryable_transport_error(error: &ureq::Error) -> bool {
+    match error {
+        ureq::Error::ConnectionFailed | ureq::Error::Timeout(_) => true,
+        ureq::Error::Io(err) => {
+            matches!(
+                err.kind(),
+                std::io::ErrorKind::ConnectionRefused
+                    | std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::ConnectionAborted
+                    | std::io::ErrorKind::TimedOut
+                    | std::io::ErrorKind::BrokenPipe
+            ) || {
+                let msg = err.to_string().to_ascii_lowercase();
+                msg.contains("temporary failure")
+                    || msg.contains("name resolution")
+                    || msg.contains("failed to lookup")
+                    || msg.contains("connection reset")
+            }
+        }
+        _ => false,
+    }
+}
+
 /// A high-performance, pure-Rust HTTP client with automatic cookie management and connection pooling.
 #[derive(Clone)]
 pub struct HttpClient {
@@ -186,32 +209,64 @@ impl HttpClient {
     ) -> Result<HttpResponse, NetworkError> {
         let url_str = url.as_str();
 
-        let mut req = self.agent
-            .get(&url_str)
-            .header("User-Agent", &self.user_agent)
-            .header(
-                "Accept",
-                "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
-            )
-            .header("Accept-Language", "en-US,en;q=0.9")
-            .header("Accept-Encoding", "gzip, deflate, br")
-            .header("sec-ch-ua", "\"Chromium\";v=\"128\", \"Not;A=Brand\";v=\"24\", \"Google Chrome\";v=\"128\"")
-            .header("sec-ch-ua-mobile", "?0")
-            .header("sec-ch-ua-platform", "\"Windows\"")
-            .header("upgrade-insecure-requests", "1");
+        let mut response = None;
+        let mut last_err = None;
+        for attempt in 0..3 {
+            let mut req = self.agent
+                .get(&url_str)
+                .header("User-Agent", &self.user_agent)
+                .header(
+                    "Accept",
+                    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+                )
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .header("Accept-Encoding", "gzip, deflate, br")
+                .header("sec-ch-ua", "\"Chromium\";v=\"128\", \"Not;A=Brand\";v=\"24\", \"Google Chrome\";v=\"128\"")
+                .header("sec-ch-ua-mobile", "?0")
+                .header("sec-ch-ua-platform", "\"Windows\"")
+                .header("upgrade-insecure-requests", "1");
 
-        if let Ok(jar) = self.cookie_jar.lock()
-            && let Some(cookie_hdr) =
-                jar.get_cookie_header_with_context(url, initiator_url, is_top_level, is_safe_method)
-        {
-            req = req.header("Cookie", &cookie_hdr);
+            if let Ok(jar) = self.cookie_jar.lock()
+                && let Some(cookie_hdr) = jar.get_cookie_header_with_context(
+                    url,
+                    initiator_url,
+                    is_top_level,
+                    is_safe_method,
+                )
+            {
+                req = req.header("Cookie", &cookie_hdr);
+            }
+
+            if let Some(ref_hdr) = self.compute_referrer_header(url, initiator_url) {
+                req = req.header("Referer", &ref_hdr);
+            }
+
+            match req.call() {
+                Ok(resp) => {
+                    response = Some(resp);
+                    break;
+                }
+                Err(e) => {
+                    let is_transient = is_retryable_transport_error(&e);
+                    last_err = Some(e);
+                    if is_transient && attempt < 2 {
+                        log::debug!(
+                            "transient HTTP connection failure for {} (attempt {}/3); retrying",
+                            url.host.as_deref().unwrap_or("server"),
+                            attempt + 1
+                        );
+                        std::thread::sleep(Duration::from_millis(200 * (attempt + 1) as u64));
+                        continue;
+                    }
+                    break;
+                }
+            }
         }
 
-        if let Some(ref_hdr) = self.compute_referrer_header(url, initiator_url) {
-            req = req.header("Referer", &ref_hdr);
-        }
-
-        let response = req.call().map_err(|e| map_ureq_error(e, url))?;
+        let response = match response {
+            Some(r) => r,
+            None => return Err(map_ureq_error(last_err.unwrap(), url)),
+        };
 
         // Extract Set-Cookie headers into the cookie jar
         if let Ok(mut jar) = self.cookie_jar.lock() {
@@ -285,9 +340,10 @@ impl HttpClient {
                     (":scheme", scheme.as_str()),
                     (":authority", authority.as_str()),
                 ];
-                let _stream_id =
+                let stream_id =
                     session.send_request_with_priority(&req_headers, true, stream_prio);
                 let _ = session.schedule_outbound_frames();
+                session.close_stream(stream_id);
             }
         }
         self.get_single_with_context(url, initiator_url, is_top_level, is_safe_method)
@@ -400,41 +456,69 @@ impl HttpClient {
 
             visited_urls.push(current_url.as_str());
 
-            let url_str = current_url.as_str();
-            let mut req = self
-                .agent
-                .get(&url_str)
-                .header("User-Agent", &self.user_agent)
-                .header(
-                    "Accept",
-                    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
-                )
-                .header("Accept-Language", "en-US,en;q=0.9")
-                .header("Accept-Encoding", "gzip, deflate, br")
-                .header(
-                    "sec-ch-ua",
-                    "\"Chromium\";v=\"128\", \"Not;A=Brand\";v=\"24\", \"Google Chrome\";v=\"128\"",
-                )
-                .header("sec-ch-ua-mobile", "?0")
-                .header("sec-ch-ua-platform", "\"Windows\"")
-                .header("upgrade-insecure-requests", "1");
+            let mut response = None;
+            let mut last_err = None;
+            for attempt in 0..3 {
+                let url_str = current_url.as_str();
+                let mut req = self
+                    .agent
+                    .get(&url_str)
+                    .header("User-Agent", &self.user_agent)
+                    .header(
+                        "Accept",
+                        "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+                    )
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                    .header("Accept-Encoding", "gzip, deflate, br")
+                    .header(
+                        "sec-ch-ua",
+                        "\"Chromium\";v=\"128\", \"Not;A=Brand\";v=\"24\", \"Google Chrome\";v=\"128\"",
+                    )
+                    .header("sec-ch-ua-mobile", "?0")
+                    .header("sec-ch-ua-platform", "\"Windows\"")
+                    .header("upgrade-insecure-requests", "1");
 
-            if let Ok(jar) = self.cookie_jar.lock()
-                && let Some(cookie_hdr) = jar.get_cookie_header_with_context(
-                    &current_url,
-                    initiator_url,
-                    is_top_level,
-                    is_safe_method,
-                )
-            {
-                req = req.header("Cookie", &cookie_hdr);
+                if let Ok(jar) = self.cookie_jar.lock()
+                    && let Some(cookie_hdr) = jar.get_cookie_header_with_context(
+                        &current_url,
+                        initiator_url,
+                        is_top_level,
+                        is_safe_method,
+                    )
+                {
+                    req = req.header("Cookie", &cookie_hdr);
+                }
+
+                if let Some(ref_hdr) = self.compute_referrer_header(&current_url, initiator_url) {
+                    req = req.header("Referer", &ref_hdr);
+                }
+
+                match req.call() {
+                    Ok(resp) => {
+                        response = Some(resp);
+                        break;
+                    }
+                    Err(e) => {
+                        let is_transient = is_retryable_transport_error(&e);
+                        last_err = Some(e);
+                        if is_transient && attempt < 2 {
+                            log::debug!(
+                                "transient HTTP connection failure for {} (attempt {}/3); retrying",
+                                current_url.host.as_deref().unwrap_or("server"),
+                                attempt + 1
+                            );
+                            std::thread::sleep(Duration::from_millis(200 * (attempt + 1) as u64));
+                            continue;
+                        }
+                        break;
+                    }
+                }
             }
 
-            if let Some(ref_hdr) = self.compute_referrer_header(&current_url, initiator_url) {
-                req = req.header("Referer", &ref_hdr);
-            }
-
-            let response = req.call().map_err(|e| map_ureq_error(e, &current_url))?;
+            let response = match response {
+                Some(r) => r,
+                None => return Err(map_ureq_error(last_err.unwrap(), &current_url)),
+            };
 
             if let Ok(mut jar) = self.cookie_jar.lock() {
                 for (name, val) in response.headers() {

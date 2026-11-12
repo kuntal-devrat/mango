@@ -31,15 +31,15 @@ pub fn collect_box_rects_with_scroll(
     ) {
         if let Some(node_id) = node.node_id {
             let border = node.dimensions.border_box();
-            let bx = border.x() + offset_x;
-            let by = border.y() + offset_y;
+            let bx = border.x() + offset_x - scroll_x;
+            let by = border.y() + offset_y - scroll_y;
             let bw = border.width();
             let bh = border.height();
 
             let rect = if let Some(style) = &node.style
-                && !style.transform.is_identity()
+                && !style.transform().is_identity()
             {
-                let [a, b, c, d, e, f] = style.transform.to_matrix_with_size(bw, bh);
+                let [a, b, c, d, e, f] = style.transform().to_matrix_with_size(bw, bh);
                 let cx = bx + bw / 2.0;
                 let cy = by + bh / 2.0;
                 let corners = [
@@ -64,7 +64,7 @@ pub fn collect_box_rects_with_scroll(
             } else {
                 [bx, by, bw, bh]
             };
-            out.insert(node_id.raw(), rect);
+            out.entry(node_id.raw()).or_insert(rect);
         }
 
         if matches!(node.box_type, BoxType::IFrame { .. }) {
@@ -96,14 +96,14 @@ pub fn collect_box_rects_with_scroll(
 
         let style = node.style.as_deref();
         let traps_fixed = style.is_some_and(|s| {
-            !s.transform.is_identity()
-                || !s.filter.is_empty()
-                || !s.backdrop_filter.is_empty()
+            !s.transform().is_identity()
+                || !s.filter().is_empty()
+                || !s.backdrop_filter().is_empty()
                 || matches!(
-                    s.contain,
+                    s.contain(),
                     mango_css::values::Contain::Paint | mango_css::values::Contain::Strict
                 )
-                || s.will_change
+                || s.will_change()
         });
 
         let traps_absolute = traps_fixed
@@ -111,7 +111,7 @@ pub fn collect_box_rects_with_scroll(
             || style.is_some_and(|s| {
                 s.position != mango_css::values::Position::Static
                     || matches!(
-                        s.contain,
+                        s.contain(),
                         mango_css::values::Contain::Layout | mango_css::values::Contain::Content
                     )
             });
@@ -162,9 +162,21 @@ pub fn collect_box_rects_with_scroll(
             }
         }
 
+        let (tx, ty) = if let Some(style) = &node.style
+            && !style.transform().is_identity()
+        {
+            let [_, _, _, _, e, f] = style.transform().to_matrix_with_size(
+                node.dimensions.border_box().width(),
+                node.dimensions.border_box().height(),
+            );
+            (e, f)
+        } else {
+            (0.0, 0.0)
+        };
+
         for child in &node.children {
-            let mut child_offset_x = offset_x;
-            let mut child_offset_y = offset_y;
+            let mut child_offset_x = offset_x + tx;
+            let mut child_offset_y = offset_y + ty;
 
             let child_pos = child.style.as_ref().map(|s| s.position);
             let _is_in_flow = child_pos.unwrap_or(mango_css::values::Position::Static)
@@ -186,6 +198,8 @@ pub fn collect_box_rects_with_scroll(
             let child_escaped_sy = escaped_scroll_y;
 
             if is_child_escaped {
+                child_offset_x -= tx;
+                child_offset_y -= ty;
                 if node.is_scroll_container() {
                     child_offset_x += node.scroll_offset_x;
                     child_offset_y += node.scroll_offset_y;
@@ -224,8 +238,20 @@ pub fn collect_box_rects_with_scroll(
 
             if let Some(inline_id) = child.containing_inline_id {
                 if let Some(&(idx, idy)) = inline_shifts.get(&inline_id) {
-                    child_offset_x += idx;
-                    child_offset_y += idy;
+                    let is_sticky_y = child.style.as_ref().is_some_and(|s| {
+                        s.position == mango_css::values::Position::Sticky
+                            && (s.top != mango_css::values::Length::Auto || s.bottom != mango_css::values::Length::Auto)
+                    });
+                    let is_sticky_x = child.style.as_ref().is_some_and(|s| {
+                        s.position == mango_css::values::Position::Sticky
+                            && (s.left != mango_css::values::Length::Auto || s.right != mango_css::values::Length::Auto)
+                    });
+                    if !is_sticky_x {
+                        child_offset_x += idx;
+                    }
+                    if !is_sticky_y {
+                        child_offset_y += idy;
+                    }
                 }
             }
 

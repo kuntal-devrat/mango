@@ -188,6 +188,7 @@ impl Value {
                 Length::MinContent => "min-content".to_string(),
                 Length::MaxContent => "max-content".to_string(),
                 Length::FitContent => "fit-content".to_string(),
+                Length::Stretch => "stretch".to_string(),
                 Length::Calc(calc) => {
                     let mut parts = Vec::new();
                     if calc.has_percent || calc.percent != 0.0 {
@@ -263,15 +264,7 @@ impl Value {
                 Length::Cqmin(v) => format!("{v}cqmin"),
                 Length::Cqmax(v) => format!("{v}cqmax"),
             },
-            Value::Color(c) => {
-                if c.a == 255 {
-                    format!("rgb({}, {}, {})", c.r, c.g, c.b)
-                } else if c.a == 0 {
-                    "rgba(0, 0, 0, 0)".to_string()
-                } else {
-                    format!("rgba({}, {}, {}, {})", c.r, c.g, c.b, c.a as f32 / 255.0)
-                }
-            }
+            Value::Color(c) => super::color::format_color_css(c),
             Value::Number(n) => {
                 let rounded = (*n * 1000.0).round() / 1000.0;
                 if (rounded - rounded.round()).abs() < 1e-4 {
@@ -377,6 +370,7 @@ impl Value {
                 BorderStyle::Ridge => "ridge",
                 BorderStyle::Inset => "inset",
                 BorderStyle::Outset => "outset",
+                BorderStyle::Auto => "auto",
             }
             .to_string(),
             Value::TextAlign(ta) => match ta {
@@ -461,6 +455,7 @@ impl Value {
                     format!("var({name})")
                 }
             }
+            Value::TimingFunction(tf) => tf.to_css_string(),
             _ => format!("{self:?}"),
         }
     }

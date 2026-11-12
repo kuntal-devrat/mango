@@ -20,7 +20,6 @@ pub mod dom;
 pub mod elements;
 pub mod entities;
 pub mod incremental;
-pub mod tokenizer;
 pub mod tree_builder;
 pub mod tree_sink;
 
@@ -28,9 +27,8 @@ pub use dom::{
     ChildrenIter, Document, DomError, ElementData, Node, NodeData, NodeDirtyFlags, NodeId,
     QuirksMode, node_id_from_js, node_id_to_js,
 };
-pub use entities::decode_entities;
+pub use entities::{expand_xml_entities, preprocess_xml_underscore_tags};
 pub use incremental::{IncrementalParser, PreloadHint, PreloadHintKind};
 pub use mango_core::Atom;
-pub use tokenizer::{Token, Tokenizer};
 pub use tree_builder::parse_html;
 pub use tree_sink::{MangoTreeSink, parse_html5ever};

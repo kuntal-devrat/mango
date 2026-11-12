@@ -155,6 +155,17 @@ pub(crate) fn svg_render_cache() -> &'static RwLock<BoundedSvgRenderStore<(Strin
     SVG_RENDER_CACHE.get_or_init(|| RwLock::new(BoundedSvgRenderStore::new(16 * 1024 * 1024)))
 }
 
+/// Evicts cached rendered SVG pixmaps while retaining parsed SVG documents,
+/// intrinsic dimensions, and globally registered symbols. Used after
+/// navigation so page-specific bitmaps do not accumulate across pages without
+/// forcing the next page to re-parse shared sprite definitions.
+pub fn prune_svg_render_cache() {
+    if let Ok(mut cache) = svg_render_cache().write() {
+        cache.entries.clear();
+        cache.total_bytes = 0;
+    }
+}
+
 /// Evicts all cached SVG DOMs and rendered SVG pixmaps to reclaim memory.
 pub fn prune_svg_caches() {
     if let Ok(mut cache) = svg_doc_cache().write() {
@@ -297,14 +308,11 @@ pub fn render_svg(
     doc.render(&mut pixmap, transform, &initial_state, current_color);
 
     // Convert pixmap to DecodedImage
-    let mut pixels = Vec::with_capacity((target_w * target_h) as usize);
-    for pixel in pixmap.pixels() {
-        let a = pixel.alpha();
-        let r = pixel.red();
-        let g = pixel.green();
-        let b = pixel.blue();
-        pixels.push(((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32));
-    }
+    let pixels: std::sync::Arc<[u32]> = pixmap
+        .data()
+        .chunks_exact(4)
+        .map(|c| ((c[3] as u32) << 24) | ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | (c[2] as u32))
+        .collect();
 
     let decoded = DecodedImage {
         width: target_w,

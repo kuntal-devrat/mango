@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use mango_core::{Arena, Atom, InternedString, StringInterner};
+use mango_core::{Arena, Atom};
 
 use super::node::{DomError, ElementData, Node, NodeData, NodeDirtyFlags, NodeId, QuirksMode};
 
@@ -19,8 +19,6 @@ pub struct Document {
     pub(crate) arena: Arena<Node>,
     pub(crate) root: NodeId,
     pub quirks_mode: QuirksMode,
-    /// String interner for deduplicating tag names and attribute names.
-    pub interner: StringInterner,
     /// Set of DOM nodes marked dirty due to attribute/class/DOM mutations.
     pub dirty_nodes: HashSet<NodeId>,
     /// The document's character encoding (canonical name e.g. "UTF-8", "windows-1252").
@@ -43,6 +41,20 @@ pub struct Document {
     /// Roots of subtrees that are currently detached from the document and
     /// therefore eligible for reclamation once no JS wrapper references them.
     pub(crate) detached_candidates: HashSet<NodeId>,
+    /// Whether this document contains any `<map>` elements.
+    pub has_image_maps: bool,
+    /// Whether this document has created an `<svg>` element.
+    /// This is a conservative fast-path hint: it may remain true after removals.
+    pub has_svg_elements: bool,
+    /// Element chains currently affected by pointer interaction state.
+    pub hovered_elements: HashSet<NodeId>,
+    pub active_elements: HashSet<NodeId>,
+    last_hovered_target: Option<NodeId>,
+    last_active_target: Option<NodeId>,
+    /// Constructed stylesheets adopted by the document.
+    pub adopted_stylesheets: Vec<String>,
+    /// Constructed stylesheets adopted by shadow roots.
+    pub shadow_adopted_stylesheets: HashMap<NodeId, Vec<String>>,
 }
 
 impl Document {
@@ -66,7 +78,6 @@ impl Document {
             arena,
             root,
             quirks_mode: QuirksMode::NoQuirks,
-            interner: StringInterner::with_common_strings(),
             dirty_nodes: HashSet::new(),
             character_set: "UTF-8".to_string(),
             content_type: "text/html".to_string(),
@@ -76,6 +87,14 @@ impl Document {
             style_version: 0,
             js_wrapper_counts: HashMap::new(),
             detached_candidates: HashSet::new(),
+            has_image_maps: false,
+            has_svg_elements: false,
+            hovered_elements: HashSet::new(),
+            active_elements: HashSet::new(),
+            last_hovered_target: None,
+            last_active_target: None,
+            adopted_stylesheets: Vec::new(),
+            shadow_adopted_stylesheets: HashMap::new(),
         }
     }
 
@@ -202,8 +221,7 @@ impl Document {
             {
                 elem.attributes[pos].1 = value.to_string();
             } else {
-                elem.attributes
-                    .push((Atom::from(name.to_ascii_lowercase()), value.to_string()));
+                elem.attributes.push((Atom::from(name), value.to_string()));
             }
             self.mark_dirty(node_id);
         }
@@ -265,8 +283,7 @@ impl Document {
             {
                 elem.attributes[pos].1 = new_class;
             }
-            self.dirty_nodes.insert(node_id);
-            self.version = self.version.wrapping_add(1);
+            self.mark_dirty(node_id);
         }
     }
 
@@ -291,14 +308,14 @@ impl Document {
         }
     }
 
-    /// Interns a string into the document's string interner.
-    pub fn intern(&mut self, s: &str) -> InternedString {
-        self.interner.intern(s)
+    /// Interns a string into an Atom.
+    pub fn intern(&mut self, s: &str) -> Atom {
+        Atom::from(s)
     }
 
-    /// Resolves an interned handle back to its string slice.
-    pub fn resolve_atom(&self, atom: InternedString) -> &str {
-        self.interner.resolve(atom)
+    /// Resolves an interned atom back to its string slice.
+    pub fn resolve_atom<'a>(&'a self, atom: &'a Atom) -> &'a str {
+        atom.as_str()
     }
 
     /// Returns the root document node ID.
@@ -337,18 +354,135 @@ impl Document {
         let slots = self.arena.total_slots();
         let mut bytes = slots * std::mem::size_of::<Node>();
         for (_, node) in self.arena.iter() {
-            if let NodeData::Element(el) = &node.data {
-                for (name, value) in &el.attributes {
-                    bytes += name.len() + value.len();
+            match &node.data {
+                NodeData::Element(el) => {
+                    bytes += el.attributes.capacity() * std::mem::size_of::<(Atom, String)>();
+                    bytes += el
+                        .attributes
+                        .iter()
+                        .map(|(_, value)| value.capacity())
+                        .sum::<usize>();
+                    bytes += el.shadow_root_mode.as_ref().map_or(0, String::capacity);
                 }
+                NodeData::Text(text) | NodeData::Comment(text) => bytes += text.capacity(),
+                NodeData::DocumentType {
+                    name,
+                    public_id,
+                    system_id,
+                } => {
+                    bytes += name.capacity() + public_id.capacity() + system_id.capacity();
+                }
+                NodeData::Document | NodeData::DocumentFragment => {}
             }
         }
+        bytes += self.dirty_nodes.capacity() * std::mem::size_of::<NodeId>();
+        bytes += self.shadow_hosts.capacity() * std::mem::size_of::<(NodeId, NodeId)>();
+        bytes += self.js_wrapper_counts.capacity() * std::mem::size_of::<(NodeId, u32)>();
+        bytes += self.detached_candidates.capacity() * std::mem::size_of::<NodeId>();
+        bytes += self.hovered_elements.capacity() * std::mem::size_of::<NodeId>();
+        bytes += self.active_elements.capacity() * std::mem::size_of::<NodeId>();
+        bytes += self.character_set.capacity() + self.content_type.capacity();
+        bytes += self.target_id.as_ref().map_or(0, String::capacity);
         bytes
     }
 
     /// Gets a reference to a node by its ID.
     pub fn get(&self, id: NodeId) -> Option<&Node> {
         self.arena.get(id)
+    }
+
+    /// Returns the element ancestors of a node, including the node itself when
+    /// it is an element. Text and document nodes are omitted. Bounded by MAX_DOM_DEPTH
+    /// to prevent cycles with zero allocations.
+    pub fn element_ancestor_chain(&self, id: NodeId) -> Vec<NodeId> {
+        let mut chain = Vec::with_capacity(16);
+        let mut current = Some(id);
+        let mut depth = 0;
+        while let Some(node_id) = current {
+            depth += 1;
+            if depth > crate::dom::MAX_DOM_DEPTH {
+                break;
+            }
+            let Some(node) = self.get(node_id) else {
+                break;
+            };
+            if matches!(node.data, NodeData::Element(_)) {
+                chain.push(node_id);
+            }
+            current = node.parent;
+        }
+        chain
+    }
+
+    /// Applies `:hover` to an element and its element ancestors. Returns true
+    /// only when the effective element chain changes.
+    pub fn set_hovered_node(&mut self, target: Option<NodeId>) -> bool {
+        if self.last_hovered_target == target {
+            return false;
+        }
+        self.last_hovered_target = target;
+        let next: HashSet<NodeId> = target
+            .map(|id| self.element_ancestor_chain(id).into_iter().collect())
+            .unwrap_or_default();
+        Self::replace_interaction_chain(
+            &mut self.arena,
+            &mut self.hovered_elements,
+            next,
+            |element, value| element.is_hovered = value,
+        )
+    }
+
+    /// Applies `:active` to an element and its element ancestors. Returns true
+    /// only when the effective element chain changes.
+    pub fn set_active_node(&mut self, target: Option<NodeId>) -> bool {
+        if self.last_active_target == target {
+            return false;
+        }
+        self.last_active_target = target;
+        let next: HashSet<NodeId> = target
+            .map(|id| self.element_ancestor_chain(id).into_iter().collect())
+            .unwrap_or_default();
+        Self::replace_interaction_chain(
+            &mut self.arena,
+            &mut self.active_elements,
+            next,
+            |element, value| element.is_active = value,
+        )
+    }
+
+    pub fn hovered_elements(&self) -> &HashSet<NodeId> {
+        &self.hovered_elements
+    }
+
+    pub fn active_elements(&self) -> &HashSet<NodeId> {
+        &self.active_elements
+    }
+
+    fn replace_interaction_chain(
+        arena: &mut Arena<Node>,
+        current: &mut HashSet<NodeId>,
+        next: HashSet<NodeId>,
+        mut set_state: impl FnMut(&mut ElementData, bool),
+    ) -> bool {
+        if *current == next {
+            return false;
+        }
+        for id in current.difference(&next) {
+            if let Some(node) = arena.get_mut(*id)
+                && let NodeData::Element(element) = &mut node.data
+            {
+                set_state(element, false);
+            }
+        }
+        for id in next.difference(current) {
+            if let Some(node) = arena.get_mut(*id)
+                && let NodeData::Element(element) = &mut node.data
+            {
+                set_state(element, true);
+            }
+        }
+        *current = next;
+        true
     }
 
     /// Gets a mutable reference to a node by its ID.
@@ -363,7 +497,34 @@ impl Document {
     /// (foreign SVG/MathML case adjustments are re-applied so `viewBox`,
     /// `linearGradient`, etc. keep their canonical casing).
     pub fn create_element(&mut self, tag_name: &str, attributes: Vec<(Atom, String)>) -> NodeId {
+        let default_ns =
+            if self.content_type == "text/html" || self.content_type == "application/xhtml+xml" {
+                Some("http://www.w3.org/1999/xhtml")
+            } else {
+                None
+            };
+        let tag = if self.content_type.is_empty() || self.content_type == "text/html" {
+            tag_name.to_ascii_lowercase()
+        } else {
+            tag_name.to_string()
+        };
+        self.create_element_ns(default_ns, &tag, attributes)
+    }
+
+    /// Creates an Element node with an explicit namespace in the document arena.
+    pub fn create_element_ns(
+        &mut self,
+        namespace: Option<&str>,
+        tag_name: &str,
+        attributes: Vec<(Atom, String)>,
+    ) -> NodeId {
         let lower_tag = tag_name.to_ascii_lowercase();
+        if lower_tag == "map" {
+            self.has_image_maps = true;
+        }
+        if lower_tag == "svg" {
+            self.has_svg_elements = true;
+        }
         // Re-apply SVG tag-name adjustment so foreign elements keep canonical case.
         let stored_tag: Atom = Atom::from(match lower_tag.as_str() {
             "altglyph" => "altGlyph",
@@ -403,9 +564,8 @@ impl Document {
             "lineargradient" => "linearGradient",
             "radialgradient" => "radialGradient",
             "textpath" => "textPath",
-            _ => lower_tag.as_str(),
+            _ => tag_name,
         });
-        let tag_atom = self.interner.intern(&stored_tag.to_ascii_lowercase());
         // Lowercase attribute keys, re-applying SVG attribute adjustments.
         let mut lowered_attrs: Vec<(Atom, String)> = Vec::with_capacity(attributes.len());
         for (k, v) in attributes {
@@ -472,7 +632,6 @@ impl Document {
                 _ if lk == *k => k,
                 _ => Atom::from(lk.as_str()),
             };
-            self.interner.intern(&lk);
             lowered_attrs.push((stored_k, v));
         }
         let template_contents = if stored_tag.to_ascii_lowercase() == "template" {
@@ -489,8 +648,8 @@ impl Document {
             next_sibling: None,
             data: NodeData::Element(ElementData {
                 tag_name: stored_tag,
-                tag_atom: Some(tag_atom),
                 attributes: lowered_attrs,
+                namespace: namespace.filter(|s| !s.is_empty()).map(Atom::from),
                 shadow_root: None,
                 shadow_root_mode: None,
                 shadow_root_clonable: false,

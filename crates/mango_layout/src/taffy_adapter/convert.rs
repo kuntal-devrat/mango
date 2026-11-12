@@ -7,13 +7,13 @@ use mango_css::values::{
     GridTrackSize as MangoGridTrackSize, JustifyContent as MangoJustifyContent,
     Length as MangoLength, Position as MangoPosition,
 };
-use taffy::geometry::{Line, Rect, Size};
+use taffy::geometry::{Line, Point, Rect, Size};
 use taffy::prelude::*;
 use taffy::style::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, Dimension, Direction, Display, FlexDirection,
     FlexWrap, GridAutoFlow, GridPlacement, GridTemplateComponent, JustifyContent, LengthPercentage,
-    LengthPercentageAuto, MaxTrackSizingFunction, MinTrackSizingFunction, Position, Style,
-    TrackSizingFunction,
+    LengthPercentageAuto, MaxTrackSizingFunction, MinTrackSizingFunction, Overflow, Position,
+    Style, TrackSizingFunction,
 };
 use taffy::style_helpers::{auto, fr, length, line, minmax, percent, repeat, span, zero};
 
@@ -27,12 +27,19 @@ pub fn to_taffy_dimension(
     ref_dim: f32,
 ) -> Dimension {
     match len {
+        MangoLength::Stretch => percent(1.0),
         MangoLength::Auto
         | MangoLength::MinContent
         | MangoLength::MaxContent
         | MangoLength::FitContent
         | MangoLength::Content => auto(),
-        MangoLength::Percent(p) => percent(p / 100.0),
+        MangoLength::Percent(p) => {
+            if ref_dim <= 0.0 {
+                auto()
+            } else {
+                percent(p / 100.0)
+            }
+        }
         MangoLength::Px(px) => length(*px),
         _ => {
             let (_, vp_h) = mango_css::get_current_viewport();
@@ -50,12 +57,19 @@ pub fn to_taffy_length_percentage_auto(
     ref_dim: f32,
 ) -> LengthPercentageAuto {
     match len {
+        MangoLength::Stretch => percent(1.0),
         MangoLength::Auto
         | MangoLength::MinContent
         | MangoLength::MaxContent
         | MangoLength::FitContent
         | MangoLength::Content => auto(),
-        MangoLength::Percent(p) => percent(p / 100.0),
+        MangoLength::Percent(p) => {
+            if ref_dim <= 0.0 {
+                auto()
+            } else {
+                percent(p / 100.0)
+            }
+        }
         MangoLength::Px(px) => length(*px),
         _ => {
             let (_, vp_h) = mango_css::get_current_viewport();
@@ -73,8 +87,15 @@ pub fn to_taffy_length_percentage(
     ref_dim: f32,
 ) -> LengthPercentage {
     match len {
+        MangoLength::Stretch => percent(1.0),
         MangoLength::Auto => zero(),
-        MangoLength::Percent(p) => percent(p / 100.0),
+        MangoLength::Percent(p) => {
+            if ref_dim <= 0.0 {
+                zero()
+            } else {
+                percent(p / 100.0)
+            }
+        }
         MangoLength::Px(px) => length(*px),
         _ => {
             let (_, vp_h) = mango_css::get_current_viewport();
@@ -85,12 +106,40 @@ pub fn to_taffy_length_percentage(
 }
 
 /// Converts Mango `FlexDirection` to Taffy `FlexDirection`.
-pub fn to_taffy_flex_direction(dir: MangoFlexDirection) -> FlexDirection {
-    match dir {
-        MangoFlexDirection::Row => FlexDirection::Row,
-        MangoFlexDirection::RowReverse => FlexDirection::RowReverse,
-        MangoFlexDirection::Column => FlexDirection::Column,
-        MangoFlexDirection::ColumnReverse => FlexDirection::ColumnReverse,
+pub fn to_taffy_flex_direction(
+    dir: MangoFlexDirection,
+    wm: mango_css::values::WritingMode,
+) -> FlexDirection {
+    if wm.is_vertical() {
+        let is_rl = matches!(
+            wm,
+            mango_css::values::WritingMode::VerticalRl | mango_css::values::WritingMode::SidewaysRl
+        );
+        match dir {
+            MangoFlexDirection::Row => FlexDirection::Column,
+            MangoFlexDirection::RowReverse => FlexDirection::ColumnReverse,
+            MangoFlexDirection::Column => {
+                if is_rl {
+                    FlexDirection::RowReverse
+                } else {
+                    FlexDirection::Row
+                }
+            }
+            MangoFlexDirection::ColumnReverse => {
+                if is_rl {
+                    FlexDirection::Row
+                } else {
+                    FlexDirection::RowReverse
+                }
+            }
+        }
+    } else {
+        match dir {
+            MangoFlexDirection::Row => FlexDirection::Row,
+            MangoFlexDirection::RowReverse => FlexDirection::RowReverse,
+            MangoFlexDirection::Column => FlexDirection::Column,
+            MangoFlexDirection::ColumnReverse => FlexDirection::ColumnReverse,
+        }
     }
 }
 
@@ -104,14 +153,60 @@ pub fn to_taffy_flex_wrap(wrap: MangoFlexWrap) -> FlexWrap {
 }
 
 /// Converts Mango `JustifyContent` to Taffy `JustifyContent`.
-pub fn to_taffy_justify_content(jc: MangoJustifyContent) -> JustifyContent {
+pub fn to_taffy_justify_content(
+    jc: MangoJustifyContent,
+    flex_dir: mango_css::values::FlexDirection,
+    dir: MangoDirection,
+) -> JustifyContent {
+    let is_reverse = matches!(
+        flex_dir,
+        mango_css::values::FlexDirection::RowReverse
+            | mango_css::values::FlexDirection::ColumnReverse
+    );
+    let is_rtl = matches!(dir, MangoDirection::Rtl);
+    let is_row = matches!(
+        flex_dir,
+        mango_css::values::FlexDirection::Row | mango_css::values::FlexDirection::RowReverse
+    );
+
     match jc {
-        MangoJustifyContent::Normal
-        | MangoJustifyContent::FlexStart
-        | MangoJustifyContent::Start
-        | MangoJustifyContent::Left => JustifyContent::FLEX_START,
-        MangoJustifyContent::FlexEnd | MangoJustifyContent::End | MangoJustifyContent::Right => {
-            JustifyContent::FLEX_END
+        MangoJustifyContent::Normal | MangoJustifyContent::FlexStart => JustifyContent::FLEX_START,
+        MangoJustifyContent::FlexEnd => JustifyContent::FLEX_END,
+        MangoJustifyContent::Start => {
+            if is_reverse {
+                JustifyContent::FLEX_END
+            } else {
+                JustifyContent::FLEX_START
+            }
+        }
+        MangoJustifyContent::End => {
+            if is_reverse {
+                JustifyContent::FLEX_START
+            } else {
+                JustifyContent::FLEX_END
+            }
+        }
+        MangoJustifyContent::Left => {
+            if is_row {
+                if (!is_reverse && !is_rtl) || (is_reverse && is_rtl) {
+                    JustifyContent::FLEX_START
+                } else {
+                    JustifyContent::FLEX_END
+                }
+            } else {
+                JustifyContent::FLEX_START
+            }
+        }
+        MangoJustifyContent::Right => {
+            if is_row {
+                if (!is_reverse && !is_rtl) || (is_reverse && is_rtl) {
+                    JustifyContent::FLEX_END
+                } else {
+                    JustifyContent::FLEX_START
+                }
+            } else {
+                JustifyContent::FLEX_END
+            }
         }
         MangoJustifyContent::Center => JustifyContent::CENTER,
         MangoJustifyContent::SpaceBetween => JustifyContent::SPACE_BETWEEN,
@@ -125,12 +220,26 @@ pub fn to_taffy_align_items(ai: MangoAlignItems) -> AlignItems {
     match ai {
         MangoAlignItems::Normal | MangoAlignItems::Stretch => AlignItems::STRETCH,
         MangoAlignItems::FlexStart
+        | MangoAlignItems::Start
+        | MangoAlignItems::SelfStart
         | MangoAlignItems::SafeFlexStart
-        | MangoAlignItems::SafeStart => AlignItems::FLEX_START,
-        MangoAlignItems::FlexEnd | MangoAlignItems::SafeFlexEnd | MangoAlignItems::SafeEnd => {
-            AlignItems::FLEX_END
+        | MangoAlignItems::SafeStart
+        | MangoAlignItems::SafeSelfStart
+        | MangoAlignItems::UnsafeFlexStart
+        | MangoAlignItems::UnsafeStart
+        | MangoAlignItems::UnsafeSelfStart => AlignItems::FLEX_START,
+        MangoAlignItems::FlexEnd
+        | MangoAlignItems::End
+        | MangoAlignItems::SelfEnd
+        | MangoAlignItems::SafeFlexEnd
+        | MangoAlignItems::SafeEnd
+        | MangoAlignItems::SafeSelfEnd
+        | MangoAlignItems::UnsafeFlexEnd
+        | MangoAlignItems::UnsafeEnd
+        | MangoAlignItems::UnsafeSelfEnd => AlignItems::FLEX_END,
+        MangoAlignItems::Center | MangoAlignItems::SafeCenter | MangoAlignItems::UnsafeCenter => {
+            AlignItems::CENTER
         }
-        MangoAlignItems::Center | MangoAlignItems::SafeCenter => AlignItems::CENTER,
         MangoAlignItems::Baseline | MangoAlignItems::LastBaseline => AlignItems::FLEX_START,
     }
 }
@@ -138,15 +247,29 @@ pub fn to_taffy_align_items(ai: MangoAlignItems) -> AlignItems {
 /// Converts Mango `AlignSelf` to Taffy `AlignSelf`.
 pub fn to_taffy_align_self(aself: MangoAlignSelf) -> Option<AlignSelf> {
     match aself {
-        MangoAlignSelf::Auto => None,
+        MangoAlignSelf::Auto | MangoAlignSelf::Normal => None,
         MangoAlignSelf::Stretch => Some(AlignSelf::STRETCH),
-        MangoAlignSelf::FlexStart | MangoAlignSelf::SafeFlexStart | MangoAlignSelf::SafeStart => {
-            Some(AlignSelf::FLEX_START)
+        MangoAlignSelf::FlexStart
+        | MangoAlignSelf::Start
+        | MangoAlignSelf::SelfStart
+        | MangoAlignSelf::SafeFlexStart
+        | MangoAlignSelf::SafeStart
+        | MangoAlignSelf::SafeSelfStart
+        | MangoAlignSelf::UnsafeFlexStart
+        | MangoAlignSelf::UnsafeStart
+        | MangoAlignSelf::UnsafeSelfStart => Some(AlignSelf::FLEX_START),
+        MangoAlignSelf::FlexEnd
+        | MangoAlignSelf::End
+        | MangoAlignSelf::SelfEnd
+        | MangoAlignSelf::SafeFlexEnd
+        | MangoAlignSelf::SafeEnd
+        | MangoAlignSelf::SafeSelfEnd
+        | MangoAlignSelf::UnsafeFlexEnd
+        | MangoAlignSelf::UnsafeEnd
+        | MangoAlignSelf::UnsafeSelfEnd => Some(AlignSelf::FLEX_END),
+        MangoAlignSelf::Center | MangoAlignSelf::SafeCenter | MangoAlignSelf::UnsafeCenter => {
+            Some(AlignSelf::CENTER)
         }
-        MangoAlignSelf::FlexEnd | MangoAlignSelf::SafeFlexEnd | MangoAlignSelf::SafeEnd => {
-            Some(AlignSelf::FLEX_END)
-        }
-        MangoAlignSelf::Center | MangoAlignSelf::SafeCenter => Some(AlignSelf::CENTER),
         MangoAlignSelf::Baseline | MangoAlignSelf::LastBaseline => Some(AlignSelf::FLEX_START),
     }
 }
@@ -329,19 +452,21 @@ pub fn to_taffy_style(style: &ComputedStyle, cb_w: f32, cb_h: f32) -> Style<Chea
             | mango_css::values::Overflow::Scroll
             | mango_css::values::Overflow::Auto
     );
-    let min_width = if style.min_width == MangoLength::Auto && has_overflow_x_clipping {
-        zero()
-    } else {
-        to_taffy_length_percentage_auto(&style.min_width, fs, root_fs, cb_w)
-    };
-
     let has_overflow_y_clipping = matches!(
         style.overflow_y,
         mango_css::values::Overflow::Hidden
             | mango_css::values::Overflow::Scroll
             | mango_css::values::Overflow::Auto
     );
-    let min_height = if style.min_height == MangoLength::Auto && has_overflow_y_clipping {
+    let has_clipping = has_overflow_x_clipping || has_overflow_y_clipping;
+
+    let min_width = if style.min_width == MangoLength::Auto && has_clipping {
+        zero()
+    } else {
+        to_taffy_length_percentage_auto(&style.min_width, fs, root_fs, cb_w)
+    };
+
+    let min_height = if style.min_height == MangoLength::Auto && has_clipping {
         zero()
     } else {
         to_taffy_length_percentage_auto(&style.min_height, fs, root_fs, cb_h)
@@ -379,38 +504,53 @@ pub fn to_taffy_style(style: &ComputedStyle, cb_w: f32, cb_h: f32) -> Style<Chea
     };
 
     let gap = Size {
-        width: to_taffy_length_percentage(&style.column_gap, fs, root_fs, cb_w),
-        height: to_taffy_length_percentage(&style.row_gap, fs, root_fs, cb_h),
+        width: to_taffy_length_percentage(&style.column_gap(), fs, root_fs, cb_w),
+        height: to_taffy_length_percentage(&style.row_gap(), fs, root_fs, cb_h),
     };
 
-    let flex_direction = to_taffy_flex_direction(style.flex_direction);
-    let flex_wrap = to_taffy_flex_wrap(style.flex_wrap);
-    let flex_basis = to_taffy_dimension(&style.flex_basis, fs, root_fs, cb_w);
-    let flex_grow = style.flex_grow.max(0.0);
-    let flex_shrink = style.flex_shrink.max(0.0);
+    let flex_direction = to_taffy_flex_direction(style.flex_direction(), style.writing_mode);
+    let flex_wrap = to_taffy_flex_wrap(style.flex_wrap());
+    let flex_basis = to_taffy_dimension(&style.flex_basis(), fs, root_fs, cb_w);
+    let flex_grow = style.flex_grow().max(0.0);
+    let flex_shrink = style.flex_shrink().max(0.0);
 
-    let justify_content = to_taffy_justify_content(style.justify_content);
-    let align_items = to_taffy_align_items(style.align_items);
-    let align_self = to_taffy_align_self(style.align_self);
-    let align_content = to_taffy_align_content(style.align_content);
+    let justify_content = to_taffy_justify_content(
+        style.justify_content(),
+        style.flex_direction(),
+        style.direction,
+    );
+    let align_items = to_taffy_align_items(style.align_items());
+    let align_self = to_taffy_align_self(style.align_self());
+    let align_content = to_taffy_align_content(style.align_content());
 
     let grid_template_columns =
-        to_taffy_grid_template(&style.grid_template_columns, fs, root_fs, cb_w);
-    let grid_template_rows = to_taffy_grid_template(&style.grid_template_rows, fs, root_fs, cb_h);
-    let grid_auto_flow = to_taffy_grid_auto_flow(style.grid_auto_flow);
+        to_taffy_grid_template(&style.grid_template_columns(), fs, root_fs, cb_w);
+    let grid_template_rows = to_taffy_grid_template(&style.grid_template_rows(), fs, root_fs, cb_h);
+    let grid_auto_flow = to_taffy_grid_auto_flow(style.grid_auto_flow());
 
     let grid_column = Line {
-        start: to_taffy_grid_placement(&style.grid_column_start),
-        end: to_taffy_grid_placement(&style.grid_column_end),
+        start: to_taffy_grid_placement(&style.grid_column_start()),
+        end: to_taffy_grid_placement(&style.grid_column_end()),
     };
     let grid_row = Line {
-        start: to_taffy_grid_placement(&style.grid_row_start),
-        end: to_taffy_grid_placement(&style.grid_row_end),
+        start: to_taffy_grid_placement(&style.grid_row_start()),
+        end: to_taffy_grid_placement(&style.grid_row_end()),
     };
 
     let direction = match style.direction {
         MangoDirection::Rtl => Direction::Rtl,
         _ => Direction::Ltr,
+    };
+
+    let overflow_x = match style.overflow_x {
+        mango_css::values::Overflow::Scroll => Overflow::Scroll,
+        mango_css::values::Overflow::Hidden => Overflow::Hidden,
+        _ => Overflow::Visible,
+    };
+    let overflow_y = match style.overflow_y {
+        mango_css::values::Overflow::Scroll => Overflow::Scroll,
+        mango_css::values::Overflow::Hidden => Overflow::Hidden,
+        _ => Overflow::Visible,
     };
 
     Style {
@@ -421,7 +561,7 @@ pub fn to_taffy_style(style: &ComputedStyle, cb_w: f32, cb_h: f32) -> Style<Chea
         size,
         min_size,
         max_size,
-        aspect_ratio: style.aspect_ratio.filter(|&r| r > 0.0),
+        aspect_ratio: style.aspect_ratio().filter(|&r| r > 0.0),
         margin,
         padding,
         border,
@@ -437,9 +577,16 @@ pub fn to_taffy_style(style: &ComputedStyle, cb_w: f32, cb_h: f32) -> Style<Chea
         align_content,
         grid_template_columns,
         grid_template_rows,
+        grid_auto_columns: vec![auto()],
+        grid_auto_rows: vec![auto()],
         grid_auto_flow,
         grid_column,
         grid_row,
+        overflow: Point {
+            x: overflow_x,
+            y: overflow_y,
+        },
+        scrollbar_width: 6.0,
         ..Default::default()
     }
 }

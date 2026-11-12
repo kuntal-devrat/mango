@@ -5,6 +5,7 @@
     globalThis.top    = globalThis;
     globalThis.parent = globalThis;
     globalThis.global = globalThis;
+    globalThis.devicePixelRatio = 1;
     var _framesProxy = new Proxy(globalThis, {
         get: function(target, prop, receiver) {
             if (typeof prop === 'string' && /^\d+$/.test(prop)) {
@@ -433,10 +434,18 @@
         return res;
     }
 
-    var _curHref = "__MANGO_PAGE_URL__";
+    var _curHref = (typeof globalThis._mangoPageUrl === 'string' && globalThis._mangoPageUrl) ? globalThis._mangoPageUrl : "__MANGO_PAGE_URL__";
     var _locParsed = _parseUrlComponents(_curHref);
     var _historyStack = [{ url: _curHref, state: null }];
     var _historyIdx   = 0;
+
+    globalThis._mangoSetLocation = function(newHref) {
+        if (!newHref) return;
+        _curHref = String(newHref);
+        _locParsed = _parseUrlComponents(_curHref);
+        _historyStack = [{ url: _curHref, state: null }];
+        _historyIdx = 0;
+    };
 
     function _updateLocationHref(newHref, triggerNav, isReplace) {
         var parsed = _parseUrlComponents(newHref, _curHref);
@@ -444,6 +453,9 @@
         var oldHash = _locParsed ? _locParsed.hash : '';
         _curHref = parsed.href;
         _locParsed = parsed;
+        if (typeof document !== 'undefined') {
+            document._url = _curHref;
+        }
         if (isReplace && _historyStack.length > 0) {
             _historyStack[_historyIdx] = { url: _curHref, state: _historyStack[_historyIdx].state };
         } else if (triggerNav) {
@@ -456,11 +468,16 @@
         }
         if (parsed.hash !== oldHash && !triggerNav) {
             var win = typeof window !== 'undefined' ? window : globalThis;
-            if (win && win.dispatchEvent) {
+            if (win) {
                 var evt = (typeof HashChangeEvent === 'function')
                     ? new HashChangeEvent('hashchange', { oldURL: oldHref, newURL: _curHref })
                     : (typeof Event === 'function' ? new Event('hashchange') : { type: 'hashchange', oldURL: oldHref, newURL: _curHref });
-                win.dispatchEvent(evt);
+                if (typeof win.onhashchange === 'function') {
+                    try { win.onhashchange.call(win, evt); } catch(e) {}
+                }
+                if (typeof win.dispatchEvent === 'function') {
+                    try { win.dispatchEvent(evt); } catch(e) {}
+                }
             }
         }
     }

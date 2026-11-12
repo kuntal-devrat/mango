@@ -1,5 +1,8 @@
     function _wrapElement(nodeId) {
         if (nodeId === null || nodeId === undefined) return null;
+        if (typeof nodeId === 'object' && nodeId !== null) {
+            return nodeId;
+        }
         var cached = _getCachedWrapper(nodeId);
         if (cached) {
             if (typeof _ensureWrapperPrototype === 'function') {
@@ -31,6 +34,12 @@
                 }
             },
             get textContent() {
+                var tag = (this.tagName || '').toUpperCase();
+                if (tag === 'NOSCRIPT') {
+                    if (this.firstElementChild || (this.children && this.children.length > 0)) {
+                        return this.innerHTML;
+                    }
+                }
                 return (typeof _defaultGetTextContent === 'function') ? _defaultGetTextContent(this) : (typeof globalThis !== 'undefined' && globalThis._defaultGetTextContent ? globalThis._defaultGetTextContent(this) : '');
             },
             set textContent(val) {
@@ -42,6 +51,9 @@
             },
             get innerHTML() { return _getInnerHTML(this._nodeId); },
             set innerHTML(val) {
+                if (typeof globalThis !== 'undefined' && globalThis._bumpDOMVersion) {
+                    globalThis._bumpDOMVersion();
+                }
                 var curDoc = this.ownerDocument || this._ownerDocument || (typeof document !== 'undefined' ? document : null);
                 this._lastInnerHTMLRealm = (curDoc && (curDoc._creationRealm || curDoc.defaultView)) ? (curDoc._creationRealm || curDoc.defaultView) : (typeof globalThis !== 'undefined' ? globalThis : null);
                 var oldKids = this.childNodes ? Array.prototype.slice.call(this.childNodes) : [];
@@ -60,9 +72,25 @@
                 if (typeof globalThis !== 'undefined' && globalThis._upgradeTree) {
                     globalThis._upgradeTree(this, null, null);
                 }
+                if (typeof globalThis !== 'undefined' && globalThis._reportDOMMutation) {
+                    var newKids = this.childNodes ? Array.prototype.slice.call(this.childNodes) : [];
+                    globalThis._reportDOMMutation({
+                        type: 'childList',
+                        target: this,
+                        addedNodes: newKids,
+                        removedNodes: oldKids,
+                        previousSibling: null,
+                        nextSibling: null
+                    });
+                }
             },
             get outerHTML() { return _getOuterHTML(this._nodeId); },
-            set outerHTML(val) { _setOuterHTML(this._nodeId, String(val)); },
+            set outerHTML(val) {
+                if (typeof globalThis !== 'undefined' && globalThis._bumpDOMVersion) {
+                    globalThis._bumpDOMVersion();
+                }
+                _setOuterHTML(this._nodeId, String(val));
+            },
             get nodeType() {
                 if (this._nodeType !== undefined) return this._nodeType;
                 if (this._isPI) return 7;
@@ -77,6 +105,7 @@
                 var nt = this.nodeType;
                 if (nt === 2) return this.value !== undefined ? this.value : (this._value !== undefined ? this._value : null);
                 if (nt === 3 || nt === 4 || nt === 7 || nt === 8) {
+                    if (this._isPI) return (this._data !== undefined) ? this._data : '';
                     if (this._data !== undefined) return this._data;
                     if (this._nodeValue !== undefined) return this._nodeValue;
                     var v = _getNodeValue(this._nodeId);
@@ -112,14 +141,18 @@
             DOCUMENT_NODE: 9,
             DOCUMENT_FRAGMENT_NODE: 11,
             get tagName() {
-                if (this._tagName !== undefined) return this._tagName;
-                var t = _getTagName(this._nodeId);
-                if (this.namespaceURI !== 'http://www.w3.org/1999/xhtml') return t ? t.toLowerCase() : t;
+                if (typeof _htmlUppercasedQualifiedName === 'function') {
+                    return _htmlUppercasedQualifiedName(this);
+                }
+                if (typeof globalThis !== 'undefined' && typeof globalThis._htmlUppercasedQualifiedName === 'function') {
+                    return globalThis._htmlUppercasedQualifiedName(this);
+                }
+                var t = (this._nodeId !== undefined && typeof _getTagName === 'function') ? _getTagName(this._nodeId) : (this._qualifiedName || '');
                 return t;
             },
             get localName() {
                 if (this._localName !== undefined) return this._localName;
-                var t = this.tagName;
+                var t = (this._nodeId !== undefined && typeof _getTagName === 'function') ? _getTagName(this._nodeId) : (this._qualifiedName || '');
                 if (!t) return t;
                 var colon = t.indexOf(':');
                 var local = colon !== -1 ? t.substring(colon + 1) : t;
@@ -131,7 +164,7 @@
             },
             get prefix() {
                 if (this._prefix !== undefined) return this._prefix;
-                var t = this.tagName;
+                var t = (this._nodeId !== undefined && typeof _getTagName === 'function') ? _getTagName(this._nodeId) : (this._qualifiedName || '');
                 if (!t) return null;
                 var colon = t.indexOf(':');
                 if (colon !== -1) {
@@ -141,26 +174,51 @@
             },
             get namespaceURI() {
                 if (this._namespaceURI !== undefined) return this._namespaceURI;
+                if (this._nodeId !== undefined && typeof _getElementNamespace === 'function') {
+                    var rustNs = _getElementNamespace(this._nodeId);
+                    this._namespaceURI = rustNs;
+                    return rustNs;
+                }
+                var res = 'http://www.w3.org/1999/xhtml';
                 if (this._nodeId !== undefined && typeof _getParentNode === 'function') {
                     var currId = this._nodeId;
                     while (currId > 0) {
                         var t = (_getTagName(currId) || '').toLowerCase();
-                        if (t === 'svg' || t === 'use' || t === 'g' || t === 'path' || t === 'circle' || t === 'rect' || t === 'line' || t === 'polygon' || t === 'polyline' || t === 'ellipse' || t === 'text' || t === 'defs' || t === 'marker' || t === 'pattern' || t === 'mask' || t === 'clippath') return 'http://www.w3.org/2000/svg';
-                        if (t === 'math' || t === 'mrow' || t === 'mi' || t === 'mo' || t === 'mn' || t === 'ms' || t === 'mspace' || t === 'mtext') return 'http://www.w3.org/1998/Math/MathML';
+                        if (t === 'svg' || t === 'use' || t === 'g' || t === 'path' || t === 'circle' || t === 'rect' || t === 'line' || t === 'polygon' || t === 'polyline' || t === 'ellipse' || t === 'text' || t === 'defs' || t === 'marker' || t === 'pattern' || t === 'mask' || t === 'clippath') {
+                            res = 'http://www.w3.org/2000/svg';
+                            this._namespaceURI = res;
+                            return res;
+                        }
+                        if (t === 'math' || t === 'mrow' || t === 'mi' || t === 'mo' || t === 'mn' || t === 'ms' || t === 'mspace' || t === 'mtext') {
+                            res = 'http://www.w3.org/1998/Math/MathML';
+                            this._namespaceURI = res;
+                            return res;
+                        }
                         currId = _getParentNode(currId);
                     }
                 } else {
                     var cur = this;
                     while (cur && cur.nodeType === 1) {
                         var t = (cur._tagName || '').toLowerCase();
-                        if (t === 'svg' || t === 'use' || t === 'g' || t === 'path' || t === 'circle' || t === 'rect' || t === 'line' || t === 'polygon' || t === 'polyline' || t === 'ellipse' || t === 'text' || t === 'defs' || t === 'marker' || t === 'pattern' || t === 'mask' || t === 'clippath') return 'http://www.w3.org/2000/svg';
-                        if (t === 'math' || t === 'mrow' || t === 'mi' || t === 'mo' || t === 'mn' || t === 'ms' || t === 'mspace' || t === 'mtext') return 'http://www.w3.org/1998/Math/MathML';
+                        if (t === 'svg' || t === 'use' || t === 'g' || t === 'path' || t === 'circle' || t === 'rect' || t === 'line' || t === 'polygon' || t === 'polyline' || t === 'ellipse' || t === 'text' || t === 'defs' || t === 'marker' || t === 'pattern' || t === 'mask' || t === 'clippath') {
+                            res = 'http://www.w3.org/2000/svg';
+                            this._namespaceURI = res;
+                            return res;
+                        }
+                        if (t === 'math' || t === 'mrow' || t === 'mi' || t === 'mo' || t === 'mn' || t === 'ms' || t === 'mspace' || t === 'mtext') {
+                            res = 'http://www.w3.org/1998/Math/MathML';
+                            this._namespaceURI = res;
+                            return res;
+                        }
                         cur = cur._parentNode || null;
                     }
                 }
                 var doc = this.ownerDocument || (typeof document !== 'undefined' ? document : null);
-                if (doc && doc._isXml && doc.contentType !== 'application/xhtml+xml') return null;
-                return 'http://www.w3.org/1999/xhtml';
+                if (doc && doc._isXml && doc.contentType !== 'application/xhtml+xml') {
+                    res = null;
+                }
+                this._namespaceURI = res;
+                return res;
             },
             get content() {
                 var tag = (this.tagName || '').toUpperCase();
@@ -250,8 +308,8 @@
                 }
                 return this._dataset;
             },
-            get id() { return (typeof this.getAttribute === 'function') ? (this.getAttribute("id") || "") : (this._id || ""); },
-            set id(val) { if (typeof this.setAttribute === 'function') this.setAttribute("id", val); else this._id = val; },
+            get id() { return (this._id !== null && this._id !== undefined) ? this._id : ((typeof this.getAttribute === 'function') ? (this.getAttribute("id") || "") : ""); },
+            set id(val) { this._id = String(val); if (typeof this.setAttribute === 'function') this.setAttribute("id", val); },
             get className() { return (typeof this.getAttribute === 'function') ? (this.getAttribute("class") || "") : (this._className || ""); },
             set className(val) { if (typeof this.setAttribute === 'function') this.setAttribute("class", val); else this._className = val; },
             get title() { return (typeof this.getAttribute === 'function') ? (this.getAttribute("title") || "") : (this._title || ""); },
@@ -263,6 +321,9 @@
             get classList() {
                 if (!this._classList) this._classList = _createClassList(this._nodeId, this);
                 return this._classList;
+            },
+            set classList(_val) {
+                // Lenient no-op setter per WebIDL [LegacyLenientSetter]
             },
             get style() {
                 if (!this._style) this._style = _createStyleObject(this._nodeId, this);
@@ -537,15 +598,19 @@
             set required(val) { if (val) this.setAttribute("required", ""); else this.removeAttribute("required"); },
             get readOnly() { return this.hasAttribute("readonly"); },
             set readOnly(val) { if (val) this.setAttribute("readonly", ""); else this.removeAttribute("readonly"); },
-            get placeholder() { var a = _getAttribute(this._nodeId, "placeholder"); return a === null ? "" : a; },
-            set placeholder(val) { _setAttribute(this._nodeId, "placeholder", String(val)); },
+            get placeholder() { var a = this.getAttribute("placeholder"); return a === null ? "" : a; },
+            set placeholder(val) { this.setAttribute("placeholder", String(val)); },
             get name() {
                 if (this.nodeType === 10) return (this._name !== undefined) ? this._name : (typeof _getNodeName === 'function' ? _getNodeName(this._nodeId) : '');
-                var a = _getAttribute(this._nodeId, "name"); return a === null ? "" : a;
+                var a = this.getAttribute ? this.getAttribute("name") : _getAttribute(this._nodeId, "name"); return a === null ? "" : a;
             },
             set name(val) {
                 if (this.nodeType === 10) { this._name = String(val); return; }
-                _setAttribute(this._nodeId, "name", String(val));
+                if (typeof this.setAttribute === 'function') {
+                    this.setAttribute("name", String(val));
+                } else {
+                    _setAttribute(this._nodeId, "name", String(val));
+                }
             },
             get pattern() { var p = this.getAttribute('pattern'); return p === null ? '' : p; },
             set pattern(val) { this.setAttribute('pattern', String(val)); },
@@ -555,57 +620,81 @@
                 if (tag === 'fieldset') return 'fieldset';
                 if (tag === 'select') return this.multiple ? 'select-multiple' : 'select-one';
                 if (tag === 'button') {
-                    var bt = _getAttribute(this._nodeId, "type");
+                    var bt = this.getAttribute ? this.getAttribute("type") : _getAttribute(this._nodeId, "type");
                     if (bt !== null && bt !== '') {
                         var btl = String(bt).toLowerCase();
                         if (btl === 'submit' || btl === 'reset' || btl === 'button') return btl;
                     }
                     return 'submit';
                 }
-                var t = _getAttribute(this._nodeId, "type");
+                var t = (this.getAttributeNS ? this.getAttributeNS(null, "type") : (this.getAttribute ? this.getAttribute("type") : _getAttribute(this._nodeId, "type")));
                 if (t !== null && t !== '') return String(t).toLowerCase();
                 return tag === 'textarea' ? 'textarea' : 'text';
             },
-            set type(val) { _setAttribute(this._nodeId, "type", String(val)); },
+            set type(val) {
+                if (typeof this.setAttribute === 'function') {
+                    this.setAttribute("type", String(val));
+                } else {
+                    _setAttribute(this._nodeId, "type", String(val));
+                }
+            },
             get min() {
                 var tag = (this.tagName || '').toLowerCase();
                 if (tag === 'meter') {
-                    var m = _getAttribute(this._nodeId, "min");
+                    var m = this.getAttribute ? this.getAttribute("min") : _getAttribute(this._nodeId, "min");
                     var num = parseFloat(m);
                     return isNaN(num) ? 0.0 : num;
                 }
-                var a = _getAttribute(this._nodeId, "min"); return a === null ? "" : a;
+                var a = this.getAttribute ? this.getAttribute("min") : _getAttribute(this._nodeId, "min"); return a === null ? "" : a;
             },
-            set min(val) { _setAttribute(this._nodeId, "min", String(val)); },
+            set min(val) {
+                if (typeof this.setAttribute === 'function') {
+                    this.setAttribute("min", String(val));
+                } else {
+                    _setAttribute(this._nodeId, "min", String(val));
+                }
+            },
             get max() {
                 var tag = (this.tagName || '').toLowerCase();
                 if (tag === 'progress') {
-                    var m = _getAttribute(this._nodeId, "max");
+                    var m = this.getAttribute ? this.getAttribute("max") : _getAttribute(this._nodeId, "max");
                     if (m === null) return 1.0;
                     var num = parseFloat(m);
                     return isNaN(num) || num <= 0 ? 1.0 : num;
                 }
                 if (tag === 'meter') {
-                    var m = _getAttribute(this._nodeId, "max");
+                    var m = this.getAttribute ? this.getAttribute("max") : _getAttribute(this._nodeId, "max");
                     var num = parseFloat(m);
                     var min = this.min;
                     return isNaN(num) ? Math.max(min, 1.0) : Math.max(min, num);
                 }
-                var a = _getAttribute(this._nodeId, "max"); return a === null ? "" : a;
+                var a = this.getAttribute ? this.getAttribute("max") : _getAttribute(this._nodeId, "max"); return a === null ? "" : a;
             },
-            set max(val) { _setAttribute(this._nodeId, "max", String(val)); },
-            get step() { var a = _getAttribute(this._nodeId, "step"); return a === null ? "" : a; },
+            set max(val) {
+                if (typeof this.setAttribute === 'function') {
+                    this.setAttribute("max", String(val));
+                } else {
+                    _setAttribute(this._nodeId, "max", String(val));
+                }
+            },
+            get step() { var a = this.getAttribute ? this.getAttribute("step") : _getAttribute(this._nodeId, "step"); return a === null ? "" : a; },
             get low() {
-                var l = _getAttribute(this._nodeId, "low");
+                var l = this.getAttribute ? this.getAttribute("low") : _getAttribute(this._nodeId, "low");
                 var num = parseFloat(l);
                 var min = this.min;
                 var max = this.max;
                 if (isNaN(num)) return min;
                 return Math.max(min, Math.min(max, num));
             },
-            set low(val) { _setAttribute(this._nodeId, "low", String(val)); },
+            set low(val) {
+                if (typeof this.setAttribute === 'function') {
+                    this.setAttribute("low", String(val));
+                } else {
+                    _setAttribute(this._nodeId, "low", String(val));
+                }
+            },
             get high() {
-                var h = _getAttribute(this._nodeId, "high");
+                var h = this.getAttribute ? this.getAttribute("high") : _getAttribute(this._nodeId, "high");
                 var num = parseFloat(h);
                 var min = this.min;
                 var max = this.max;
@@ -613,16 +702,28 @@
                 if (isNaN(num)) return max;
                 return Math.max(low, Math.min(max, num));
             },
-            set high(val) { _setAttribute(this._nodeId, "high", String(val)); },
+            set high(val) {
+                if (typeof this.setAttribute === 'function') {
+                    this.setAttribute("high", String(val));
+                } else {
+                    _setAttribute(this._nodeId, "high", String(val));
+                }
+            },
             get optimum() {
-                var o = _getAttribute(this._nodeId, "optimum");
+                var o = this.getAttribute ? this.getAttribute("optimum") : _getAttribute(this._nodeId, "optimum");
                 var num = parseFloat(o);
                 var min = this.min;
                 var max = this.max;
                 if (isNaN(num)) return min + (max - min) / 2.0;
                 return Math.max(min, Math.min(max, num));
             },
-            set optimum(val) { _setAttribute(this._nodeId, "optimum", String(val)); },
+            set optimum(val) {
+                if (typeof this.setAttribute === 'function') {
+                    this.setAttribute("optimum", String(val));
+                } else {
+                    _setAttribute(this._nodeId, "optimum", String(val));
+                }
+            },
             get position() {
                 var tag = (this.tagName || '').toLowerCase();
                 if (tag === 'progress') {
@@ -636,7 +737,7 @@
             },
             get multiple() {
                 var tag = (this.tagName || '').toLowerCase();
-                return (tag === 'select' || tag === 'input') ? this.hasAttribute('multiple') : false;
+                return (tag === 'select' || tag === 'input') ? (this.hasAttributeNS ? this.hasAttributeNS(null, 'multiple') : this.hasAttribute('multiple')) : false;
             },
             set multiple(val) {
                 if (val) this.setAttribute('multiple', '');
@@ -645,7 +746,7 @@
             get size() {
                 var tag = (this.tagName || '').toLowerCase();
                 if (tag === 'select' || tag === 'input') {
-                    var s = this.getAttribute('size');
+                    var s = (this.getAttributeNS ? this.getAttributeNS(null, 'size') : this.getAttribute('size'));
                     if (s === null) return tag === 'select' ? (this.multiple ? 4 : 1) : 20;
                     var n = parseInt(s, 10);
                     return isNaN(n) || n <= 0 ? (tag === 'select' ? 1 : 20) : n;
@@ -663,7 +764,6 @@
                     for (var i = 0; i < opts.length; i++) {
                         if (opts[i].selected) return i;
                     }
-                    if (!this.multiple && opts.length > 0) return 0;
                     return -1;
                 }
                 return -1;
@@ -707,7 +807,26 @@
                 if (tag === 'option') {
                     var dyn = this.getAttribute('data-mango-selected');
                     if (dyn !== null) return dyn === 'true';
-                    return this.hasAttribute('selected');
+                    var hasAttr = this.hasAttributeNS ? this.hasAttributeNS(null, 'selected') : this.hasAttribute('selected');
+                    if (hasAttr) return true;
+                    var p = this.parentElement;
+                    while (p && (p.tagName || '').toLowerCase() !== 'select') {
+                        p = p.parentElement;
+                    }
+                    if (p && !p.multiple && p.size <= 1) {
+                        var all = p.options || [];
+                        var hasAnyAttr = false;
+                        for (var j = 0; j < all.length; j++) {
+                            if (all[j].hasAttributeNS ? all[j].hasAttributeNS(null, 'selected') : all[j].hasAttribute('selected')) {
+                                hasAnyAttr = true;
+                                break;
+                            }
+                        }
+                        if (!hasAnyAttr && all.length > 0 && all[0] === this && !this.disabled) {
+                            return true;
+                        }
+                    }
+                    return false;
                 }
                 return false;
             },

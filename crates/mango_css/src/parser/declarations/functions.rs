@@ -1,3 +1,5 @@
+use lightningcss::traits::Parse;
+
 use crate::parser::declarations::gradient::token_to_string;
 use crate::parser::declarations::value::parse_value_from_tokens;
 use crate::tokenizer::Token;
@@ -132,10 +134,14 @@ pub fn parse_color_fn(tokens: &[Token]) -> Option<(Value, usize)> {
                 || name.eq_ignore_ascii_case("rgba")
                 || name.eq_ignore_ascii_case("hsl")
                 || name.eq_ignore_ascii_case("hsla")
-                || name.eq_ignore_ascii_case("color")
+                || name.eq_ignore_ascii_case("hwb")
+                || name.eq_ignore_ascii_case("lab")
+                || name.eq_ignore_ascii_case("lch")
                 || name.eq_ignore_ascii_case("oklab")
                 || name.eq_ignore_ascii_case("oklch")
-                || name.eq_ignore_ascii_case("color-mix") =>
+                || name.eq_ignore_ascii_case("color")
+                || name.eq_ignore_ascii_case("color-mix")
+                || name.eq_ignore_ascii_case("light-dark") =>
         {
             name.clone()
         }
@@ -170,8 +176,22 @@ pub fn parse_color_fn(tokens: &[Token]) -> Option<(Value, usize)> {
     for t in &tokens[idx - 1..=close_idx] {
         call_str.push_str(&token_to_string(t));
     }
-    let col = Value::parse_color(&call_str)?;
-    Some((Value::Color(col), close_idx + 1))
+    if let Some(col) = Value::parse_color(&call_str) {
+        return Some((Value::Color(col), close_idx + 1));
+    }
+    let lower = call_str.to_ascii_lowercase();
+    if lower.contains("var(")
+        || lower.contains("currentcolor")
+        || lower.contains("from ")
+        || lower.contains("calc(")
+        || lower.contains("sibling-index")
+        || lower.contains("color-mix(")
+        || lower.contains("em")
+        || lower.contains("sign(")
+    {
+        return Some((Value::String(call_str), close_idx + 1));
+    }
+    None
 }
 
 pub fn parse_url_fn(tokens: &[Token]) -> Option<(Value, usize)> {
@@ -228,7 +248,7 @@ pub fn parse_url_fn(tokens: &[Token]) -> Option<(Value, usize)> {
     Some((Value::Url(url_str), close_idx + 1))
 }
 
-/// Parses CSS `aspect-ratio: auto || <ratio>` where ratio is `<number [0,∞]> [ / <number [0,∞]> ]?`.
+/// Parses CSS `aspect-ratio: auto || <ratio>` using `lightningcss::values::ratio::Ratio`.
 pub fn try_parse_aspect_ratio(tokens: &[Token]) -> Option<Value> {
     if tokens.is_empty() {
         return None;
@@ -251,41 +271,31 @@ pub fn try_parse_aspect_ratio(tokens: &[Token]) -> Option<Value> {
         return None;
     }
 
-    let mut numbers = Vec::new();
+    let mut ratio_tokens = Vec::new();
     let mut has_auto = false;
-    let mut has_slash = false;
 
     for tok in &filtered {
-        match tok {
-            Token::Ident(s) if s.eq_ignore_ascii_case("auto") => has_auto = true,
-            Token::Number(n) => numbers.push(*n),
-            Token::Delim('/') => has_slash = true,
-            _ => return None,
+        if let Token::Ident(s) = tok
+            && s.eq_ignore_ascii_case("auto")
+        {
+            has_auto = true;
+        } else {
+            ratio_tokens.push(token_to_string(tok));
         }
     }
 
-    if numbers.is_empty() {
+    if ratio_tokens.is_empty() {
         if has_auto {
             return Some(Value::Keyword("auto".to_string()));
         }
         return None;
     }
 
-    if numbers.len() == 1 && !has_slash {
-        let n = numbers[0];
-        if n > 0.0 {
-            return Some(Value::Number(n));
+    let ratio_str = ratio_tokens.join("");
+    if let Ok(ratio) = lightningcss::values::ratio::Ratio::parse_string(&ratio_str) {
+        if ratio.0 > 0.0 && ratio.1 > 0.0 {
+            return Some(Value::Number(ratio.0 / ratio.1));
         }
-        return None;
-    }
-
-    if numbers.len() == 2 && has_slash {
-        let w = numbers[0];
-        let h = numbers[1];
-        if w > 0.0 && h > 0.0 {
-            return Some(Value::Number(w / h));
-        }
-        return None;
     }
 
     None

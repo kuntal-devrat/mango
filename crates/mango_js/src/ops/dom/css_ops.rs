@@ -23,6 +23,10 @@ pub fn op_mango_css_parse_declaration(
         return Some(vec![(prop, value)]);
     }
 
+    if !mango_css::properties::is_supported_property(&p) {
+        return None;
+    }
+
     let decls = mango_css::parse_declaration_list(&format!("{p}: {v}"));
     if decls.is_empty() {
         return None;
@@ -34,8 +38,18 @@ pub fn op_mango_css_parse_declaration(
     // `rgb(255, 0, 0)`, so for a non-shorthand property we echo the value text
     // back. Shorthands are still expanded into their longhands.
     if decls.len() == 1 && decls[0].name == p {
-        if p == "text-decoration-line" {
+        if p == "text-decoration-line"
+            || matches!(decls[0].value, mango_css::Value::Number(_))
+            || matches!(decls[0].value, mango_css::Value::TimingFunction(_))
+            || matches!(
+                decls[0].value,
+                mango_css::Value::Length(mango_css::Length::Calc(_) | mango_css::Length::Math(_))
+            )
+        {
             return Some(vec![(p.clone(), decls[0].value.to_css_string())]);
+        }
+        if v.trim() == "0" && matches!(decls[0].value, mango_css::Value::Length(_)) {
+            return Some(vec![(p.clone(), "0px".to_string())]);
         }
         let specified = strip_important(v);
         return Some(vec![(p.clone(), specified)]);
@@ -43,7 +57,7 @@ pub fn op_mango_css_parse_declaration(
 
     let mut result = Vec::with_capacity(decls.len());
     for d in decls {
-        result.push((d.name, d.value.to_css_string()));
+        result.push((d.name.to_string(), d.value.to_css_string()));
     }
     Some(result)
 }

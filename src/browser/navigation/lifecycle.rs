@@ -120,6 +120,7 @@ impl BrowserChrome {
                     self.address_focused = false;
                     true
                 } else if let Some(tab) = self.tabs.get_mut(tab_id) {
+                    let renderer_generation = self.renderer_generation;
                     tab.url = target.clone();
                     tab.title = format!("Error: {message}");
                     if push_history {
@@ -143,6 +144,8 @@ impl BrowserChrome {
                         canvas_bg: mango_core::Color::WHITE,
                         engine: None,
                         renderer_actor: None,
+                        renderer_generation,
+                        preloaded_scripts: Vec::new(),
                     });
                     false
                 } else {
@@ -160,6 +163,7 @@ impl BrowserChrome {
         prep: PreparedDocument,
         push_history: bool,
     ) {
+        let renderer_generation = self.renderer_generation;
         let Some(tab) = self.tabs.get_mut(tab_id) else {
             return;
         };
@@ -202,6 +206,8 @@ impl BrowserChrome {
             canvas_bg: mango_core::Color::WHITE,
             engine: None,
             renderer_actor: None,
+            renderer_generation,
+            preloaded_scripts: prep.preloaded_scripts,
         });
     }
 
@@ -264,19 +270,35 @@ impl BrowserChrome {
             super::pipeline::check_meta_refresh(&prep.doc, Some(&final_url))
         {
             if delay == 0 && refresh_url != final_url.to_string() {
-                log::info!("Meta refresh redirecting immediately to: {}", refresh_url);
+                log::info!("Meta refresh redirecting immediately to: {}", &refresh_url);
                 self.navigate(&refresh_url);
                 return;
             }
         }
 
+        // Move the prepared payload instead of cloning document, HTML,
+        // stylesheets, and scripts into the renderer and then cloning the
+        // document again into the UI-side cache. The renderer needs its own
+        // document copy, so exactly one clone remains for that boundary.
+        let crate::browser::types::PreparedDocument {
+            url: final_url,
+            doc,
+            html,
+            status,
+            content_type,
+            cached_stylesheets,
+            preloaded_scripts,
+            image_sources,
+            ..
+        } = prep;
+
         self.base_url = Some(final_url.clone());
-        self.cached_stylesheets = prep.cached_stylesheets.clone();
+        self.cached_stylesheets = cached_stylesheets;
         self.layer_tree.clear_page_tiles();
         self.display_list_cache.lock().unwrap().clear();
         self.page_display_list = DisplayList::new();
         self.root_box = None;
-        mango_render::prune_image_caches();
+        mango_render::trim_transient_caches_after_navigation();
         mango_render::clear_global_svg_symbols();
 
         // Web fonts are already fetched and registered on the background worker
@@ -286,15 +308,15 @@ impl BrowserChrome {
         self.status_text = format!(
             "Loaded {} ({} bytes, HTTP {})",
             final_url,
-            prep.html.len(),
-            prep.status
+            html.len(),
+            status
         );
         self.devtools.record_network(
             final_url.to_string(),
             "GET",
-            prep.status,
-            prep.content_type.clone(),
-            prep.html.len(),
+            status,
+            content_type,
+            html.len(),
         );
         self.devtools.log(
             crate::devtools::ConsoleLevel::Info,
@@ -313,10 +335,10 @@ impl BrowserChrome {
 
             let payload = crate::renderer_actor::LoadDocumentPayload {
                 url: final_url.to_string(),
-                doc: prep.doc.clone(),
-                html: prep.html.clone(),
-                stylesheets: prep.cached_stylesheets.clone(),
-                preloaded_scripts: prep.preloaded_scripts.clone(),
+                doc: doc.clone(),
+                html: html.clone(),
+                stylesheets: self.cached_stylesheets.clone(),
+                preloaded_scripts,
                 viewport_width: vp_width,
                 viewport_height: vp_height,
                 base_url: Some(final_url.clone()),
@@ -333,21 +355,17 @@ impl BrowserChrome {
 
             // Fast, decoupled async path: avoid duplicate V8 isolate instantiation, CSS matching,
             // and layout on the UI thread. The isolated renderer actor computes layout in the background.
-            self.apply_async_navigation_state(
-                &prep.doc,
-                &prep.html,
-                &final_url.to_string(),
-                push_history,
-            );
+            let final_url_text = final_url.as_str();
+            self.apply_async_navigation_state(doc, html, &final_url_text, push_history);
         } else {
             // Synchronous fallback for headless testing
             self.load_document_internal_with_scripts(
-                prep.doc,
-                prep.html,
+                doc,
+                html,
                 final_url.to_string(),
                 push_history,
                 true,
-                Some(prep.preloaded_scripts),
+                Some(preloaded_scripts),
             );
         }
         // Start image work only after the document generation has been
@@ -355,7 +373,7 @@ impl BrowserChrome {
         // resets the per-document scheduler; queueing before it would make
         // every image disappear from the resource report and detach image
         // work from the active generation.
-        self.queue_image_backlog(prep.image_sources, final_url.clone());
+        self.queue_image_backlog(image_sources, final_url);
         self.address_focused = false;
     }
 

@@ -84,7 +84,7 @@ pub(crate) fn expand_border_sides(
     let default_width = if is_none_style {
         Length::Px(0.0)
     } else {
-        Length::Px(1.0)
+        Length::Px(3.0)
     };
     let default_style = if is_none_style {
         BorderStyle::None
@@ -257,7 +257,7 @@ pub(crate) fn expand_outline_shorthand(value: &Value, important: bool) -> Vec<De
     let default_width = if is_none_style {
         Length::Px(0.0)
     } else {
-        Length::Px(1.0)
+        Length::Px(3.0)
     };
     let default_style = if is_none_style {
         BorderStyle::None

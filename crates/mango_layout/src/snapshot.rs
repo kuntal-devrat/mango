@@ -90,11 +90,15 @@ impl LayoutSnapshot {
         env: &mango_css::MediaEnvironment,
     ) -> Option<Self> {
         let styled_root = crate::style_tree::build_style_tree_with_env(doc, author_styles, env)?;
-        let maps = crate::style_tree::collect_image_maps(doc);
+        let maps = if doc.has_image_maps {
+            Some(crate::style_tree::collect_image_maps(doc))
+        } else {
+            None
+        };
         let viewport = Size::new(env.viewport_width, env.viewport_height);
         Some(Self::from_styled_tree_with_maps(
             &styled_root,
-            Some(&maps),
+            maps.as_ref(),
             viewport,
         ))
     }

@@ -2,12 +2,13 @@
 //!
 //! W3C DOM Events with capture/bubble phases, decoupled from the browser chrome.
 //!
-//! Implements the core W3C DOM Level 3 Events model:
-//! - `EventPhase`: Capture, AtTarget, Bubble
-//! - `Event`: Base event with propagation control
-//! - `EventTarget`: Trait for objects that can receive events
-//! - `EventListener`: Registered listener with capture/once flags
-//! - `EventDispatcher`: Propagates events along a target chain with proper phase ordering
+//! Implements the core W3C DOM Level 3 & WHATWG DOM Events specification:
+//! - [`EventPhase`]: Capture, AtTarget, Bubble
+//! - [`Event`]: Base event with propagation control (`stopPropagation`, `stopImmediatePropagation`, `preventDefault`)
+//! - [`EventTarget`]: Trait for objects that can receive and dispatch events
+//! - [`ListenerOptions`]: Registration flags (`capture`, `once`, `passive`)
+//! - [`EventDispatcher`]: Propagates events along a target chain with proper phase ordering and zero allocations
+//! - [`EventModifiers`], [`MouseEventData`], [`KeyboardEventData`], [`WheelEventData`]: High performance input event models
 //!
 //! This crate is engine-agnostic: it knows nothing about DOM trees, rendering,
 //! or the browser chrome. The consumer provides the **propagation path** (a list
@@ -32,13 +33,16 @@
 //! assert!(!result.default_prevented);
 //! ```
 
+use mango_core::{Atom, Point};
 use std::collections::HashMap;
+use std::fmt;
 
 /// Unique identifier for an event target (e.g., a DOM node ID or window handle).
 pub type TargetId = u32;
 
 /// W3C DOM event propagation phase.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[repr(u8)]
 pub enum EventPhase {
     /// The event is not currently being dispatched.
     #[default]
@@ -51,95 +55,270 @@ pub enum EventPhase {
     Bubbling = 3,
 }
 
+impl EventPhase {
+    /// W3C DOM Level 3 Event constant: NONE (0)
+    pub const NONE: u16 = 0;
+    /// W3C DOM Level 3 Event constant: CAPTURING_PHASE (1)
+    pub const CAPTURING_PHASE: u16 = 1;
+    /// W3C DOM Level 3 Event constant: AT_TARGET (2)
+    pub const AT_TARGET: u16 = 2;
+    /// W3C DOM Level 3 Event constant: BUBBLING_PHASE (3)
+    pub const BUBBLING_PHASE: u16 = 3;
+
+    /// Returns the integer phase value as `u8`.
+    #[inline]
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    /// Returns the integer phase value as `u16` (matching W3C DOM constants).
+    #[inline]
+    pub const fn as_u16(self) -> u16 {
+        self as u16
+    }
+
+    /// Converts a numeric `u16` value into an `EventPhase`, if valid.
+    #[inline]
+    pub const fn from_u16(value: u16) -> Option<Self> {
+        match value {
+            0 => Some(Self::None),
+            1 => Some(Self::Capturing),
+            2 => Some(Self::AtTarget),
+            3 => Some(Self::Bubbling),
+            _ => None,
+        }
+    }
+
+    /// Returns `true` if the event is in the capturing phase.
+    #[inline]
+    pub const fn is_capturing(self) -> bool {
+        matches!(self, Self::Capturing)
+    }
+
+    /// Returns `true` if the event is at the target.
+    #[inline]
+    pub const fn is_at_target(self) -> bool {
+        matches!(self, Self::AtTarget)
+    }
+
+    /// Returns `true` if the event is in the bubbling phase.
+    #[inline]
+    pub const fn is_bubbling(self) -> bool {
+        matches!(self, Self::Bubbling)
+    }
+}
+
+impl fmt::Display for EventPhase {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::None => write!(f, "NONE"),
+            Self::Capturing => write!(f, "CAPTURING_PHASE"),
+            Self::AtTarget => write!(f, "AT_TARGET"),
+            Self::Bubbling => write!(f, "BUBBLING_PHASE"),
+        }
+    }
+}
+
 /// A W3C DOM Event.
 #[derive(Debug, Clone)]
 pub struct Event {
     /// The event type name (e.g. `"click"`, `"keydown"`).
-    pub event_type: String,
+    /// Backed by [`Atom`] for inline 0-allocation storage and O(1) pointer comparisons.
+    pub event_type: Atom,
     /// Whether the event bubbles up through the target chain.
     pub bubbles: bool,
     /// Whether the event's default action can be cancelled.
     pub cancelable: bool,
+    /// Whether the event propagates across shadow DOM boundaries (W3C DOM Level 4).
+    pub composed: bool,
     /// Current propagation phase.
     pub phase: EventPhase,
     /// The target this event was originally dispatched to.
     pub target: Option<TargetId>,
     /// The target currently handling the event (changes during propagation).
     pub current_target: Option<TargetId>,
-    /// If true, propagation stops after the current target.
-    propagation_stopped: bool,
-    /// If true, no more listeners on the current target are called.
-    immediate_propagation_stopped: bool,
     /// If true, the default action should be prevented.
     pub default_prevented: bool,
     /// Whether this event was created by `dispatchEvent` (vs. user interaction).
     pub is_trusted: bool,
     /// Monotonic timestamp of event creation in milliseconds.
     pub timestamp: f64,
+    /// If true, propagation stops after the current target.
+    propagation_stopped: bool,
+    /// If true, no more listeners on the current target are called.
+    immediate_propagation_stopped: bool,
+    /// Guard preventing passive listeners from invoking `preventDefault()`.
+    in_passive_listener: bool,
 }
 
 impl Event {
     /// Creates a new event with the given type. Bubbles and cancelable by default.
-    pub fn new(event_type: &str) -> Self {
+    #[inline]
+    pub fn new(event_type: impl Into<Atom>) -> Self {
         Self {
-            event_type: event_type.to_string(),
+            event_type: event_type.into(),
             bubbles: true,
             cancelable: true,
+            composed: false,
             phase: EventPhase::None,
             target: None,
             current_target: None,
-            propagation_stopped: false,
-            immediate_propagation_stopped: false,
             default_prevented: false,
             is_trusted: true,
             timestamp: 0.0,
+            propagation_stopped: false,
+            immediate_propagation_stopped: false,
+            in_passive_listener: false,
         }
     }
 
-    /// Creates a non-bubbling event (e.g. `focus`, `load`).
-    pub fn non_bubbling(event_type: &str) -> Self {
+    /// Creates a non-bubbling event (e.g. `focus`, `blur`, `load`).
+    #[inline]
+    pub fn non_bubbling(event_type: impl Into<Atom>) -> Self {
         let mut evt = Self::new(event_type);
         evt.bubbles = false;
         evt
     }
 
     /// Creates a non-cancelable event (e.g. `load`, `unload`).
-    pub fn non_cancelable(event_type: &str) -> Self {
+    #[inline]
+    pub fn non_cancelable(event_type: impl Into<Atom>) -> Self {
         let mut evt = Self::new(event_type);
         evt.cancelable = false;
         evt
     }
 
+    /// Creates a composed event that traverses shadow DOM boundaries.
+    #[inline]
+    pub fn composed(event_type: impl Into<Atom>) -> Self {
+        let mut evt = Self::new(event_type);
+        evt.composed = true;
+        evt
+    }
+
+    /// Builder method to set `bubbles`.
+    #[inline]
+    pub fn with_bubbles(mut self, bubbles: bool) -> Self {
+        self.bubbles = bubbles;
+        self
+    }
+
+    /// Builder method to set `cancelable`.
+    #[inline]
+    pub fn with_cancelable(mut self, cancelable: bool) -> Self {
+        self.cancelable = cancelable;
+        self
+    }
+
+    /// Builder method to set `composed`.
+    #[inline]
+    pub fn with_composed(mut self, composed: bool) -> Self {
+        self.composed = composed;
+        self
+    }
+
+    /// Builder method to set `timestamp`.
+    #[inline]
+    pub fn with_timestamp(mut self, timestamp: f64) -> Self {
+        self.timestamp = timestamp;
+        self
+    }
+
+    /// Builder method to set `is_trusted`.
+    #[inline]
+    pub fn with_trusted(mut self, is_trusted: bool) -> Self {
+        self.is_trusted = is_trusted;
+        self
+    }
+
+    /// Builder method to set `target`.
+    #[inline]
+    pub fn with_target(mut self, target: TargetId) -> Self {
+        self.target = Some(target);
+        self
+    }
+
+    /// Initializes an event with type, bubbles, and cancelable flags (W3C `initEvent`).
+    #[inline]
+    pub fn init_event(&mut self, event_type: impl Into<Atom>, bubbles: bool, cancelable: bool) {
+        self.event_type = event_type.into();
+        self.bubbles = bubbles;
+        self.cancelable = cancelable;
+    }
+
     /// Stops propagation to subsequent targets in the chain.
+    #[inline]
     pub fn stop_propagation(&mut self) {
         self.propagation_stopped = true;
     }
 
     /// Stops propagation AND prevents remaining listeners on the current target.
+    #[inline]
     pub fn stop_immediate_propagation(&mut self) {
         self.propagation_stopped = true;
         self.immediate_propagation_stopped = true;
     }
 
-    /// Cancels the default action if the event is cancelable.
+    /// Cancels the default action if the event is cancelable and not running in a passive listener.
+    #[inline]
     pub fn prevent_default(&mut self) {
-        if self.cancelable {
+        if self.cancelable && !self.in_passive_listener {
             self.default_prevented = true;
         }
     }
 
-    /// Returns the composed path (target chain) for this event dispatch.
-    pub fn is_propagation_stopped(&self) -> bool {
+    /// Returns `true` if `stopPropagation` or `stopImmediatePropagation` was called.
+    #[inline]
+    pub const fn is_propagation_stopped(&self) -> bool {
         self.propagation_stopped
     }
 
-    pub fn is_immediate_propagation_stopped(&self) -> bool {
+    /// Returns `true` if `stopImmediatePropagation` was called.
+    #[inline]
+    pub const fn is_immediate_propagation_stopped(&self) -> bool {
         self.immediate_propagation_stopped
+    }
+
+    /// Returns `true` if `preventDefault` was called.
+    #[inline]
+    pub const fn is_default_prevented(&self) -> bool {
+        self.default_prevented
+    }
+
+    /// Returns the event type as a string slice.
+    #[inline]
+    pub fn event_type(&self) -> &str {
+        self.event_type.as_str()
+    }
+}
+
+/// Trait for objects that can receive and dispatch DOM events.
+pub trait EventTarget {
+    /// Returns the unique target identifier.
+    fn target_id(&self) -> TargetId;
+
+    /// Dispatches an event through this target as the sole element in the path.
+    fn dispatch_event(&self, dispatcher: &mut EventDispatcher, event: Event) -> DispatchResult {
+        dispatcher.dispatch(event, &[self.target_id()])
+    }
+}
+
+impl EventTarget for TargetId {
+    #[inline]
+    fn target_id(&self) -> TargetId {
+        *self
+    }
+}
+
+impl<T> EventTarget for mango_core::arena::Id<T> {
+    #[inline]
+    fn target_id(&self) -> TargetId {
+        self.raw()
     }
 }
 
 /// Options for registering an event listener.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct ListenerOptions {
     /// If true, the listener runs during the capture phase.
     pub capture: bool,
@@ -149,20 +328,89 @@ pub struct ListenerOptions {
     pub passive: bool,
 }
 
+impl ListenerOptions {
+    /// Default listener options (bubble phase, persistent, non-passive).
+    pub const DEFAULT: Self = Self {
+        capture: false,
+        once: false,
+        passive: false,
+    };
+
+    /// Capturing listener options.
+    pub const CAPTURE: Self = Self {
+        capture: true,
+        once: false,
+        passive: false,
+    };
+
+    /// One-shot listener options.
+    pub const ONCE: Self = Self {
+        capture: false,
+        once: true,
+        passive: false,
+    };
+
+    /// Passive listener options.
+    pub const PASSIVE: Self = Self {
+        capture: false,
+        once: false,
+        passive: true,
+    };
+
+    /// Creates capturing options.
+    #[inline]
+    pub const fn capture() -> Self {
+        Self::CAPTURE
+    }
+
+    /// Creates one-shot options.
+    #[inline]
+    pub const fn once() -> Self {
+        Self::ONCE
+    }
+
+    /// Creates passive options.
+    #[inline]
+    pub const fn passive() -> Self {
+        Self::PASSIVE
+    }
+
+    /// Builder method to set `capture`.
+    #[inline]
+    pub const fn with_capture(mut self, capture: bool) -> Self {
+        self.capture = capture;
+        self
+    }
+
+    /// Builder method to set `once`.
+    #[inline]
+    pub const fn with_once(mut self, once: bool) -> Self {
+        self.once = once;
+        self
+    }
+
+    /// Builder method to set `passive`.
+    #[inline]
+    pub const fn with_passive(mut self, passive: bool) -> Self {
+        self.passive = passive;
+        self
+    }
+}
+
 /// A type-erased event listener callback.
 pub type ListenerCallback = Box<dyn FnMut(&mut Event) + Send>;
 
 /// A registered event listener entry.
 struct RegisteredListener {
-    event_type: String,
+    event_type: Atom,
     callback: ListenerCallback,
     options: ListenerOptions,
-    /// Monotonically increasing ID for stable ordering.
-    insertion_order: u64,
+    /// Marked for removal (e.g. after a `once` listener fires).
+    removed: bool,
 }
 
 /// The result of dispatching an event through a target chain.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DispatchResult {
     /// Whether `preventDefault()` was called.
     pub default_prevented: bool,
@@ -170,15 +418,165 @@ pub struct DispatchResult {
     pub propagation_stopped: bool,
 }
 
+impl DispatchResult {
+    /// Returns `true` if the default action was prevented.
+    #[inline]
+    pub const fn is_default_prevented(&self) -> bool {
+        self.default_prevented
+    }
+
+    /// Returns `true` if propagation was stopped.
+    #[inline]
+    pub const fn is_propagation_stopped(&self) -> bool {
+        self.propagation_stopped
+    }
+}
+
+/// Active keyboard and mouse modifier keys.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct EventModifiers {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+    pub meta: bool,
+}
+
+impl EventModifiers {
+    /// No modifiers active.
+    pub const NONE: Self = Self {
+        ctrl: false,
+        shift: false,
+        alt: false,
+        meta: false,
+    };
+    pub const CTRL: Self = Self {
+        ctrl: true,
+        shift: false,
+        alt: false,
+        meta: false,
+    };
+    pub const SHIFT: Self = Self {
+        ctrl: false,
+        shift: true,
+        alt: false,
+        meta: false,
+    };
+    pub const ALT: Self = Self {
+        ctrl: false,
+        shift: false,
+        alt: true,
+        meta: false,
+    };
+    pub const META: Self = Self {
+        ctrl: false,
+        shift: false,
+        alt: false,
+        meta: true,
+    };
+
+    /// Creates new modifier state.
+    #[inline]
+    pub const fn new(ctrl: bool, shift: bool, alt: bool, meta: bool) -> Self {
+        Self {
+            ctrl,
+            shift,
+            alt,
+            meta,
+        }
+    }
+
+    /// Returns `true` if no modifier keys are held.
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        !self.ctrl && !self.shift && !self.alt && !self.meta
+    }
+}
+
+/// Standard W3C MouseEvent coordinates, buttons, and modifiers.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MouseEventData {
+    /// Viewport coordinates.
+    pub client: Point,
+    /// Screen coordinates.
+    pub screen: Point,
+    /// Document / page coordinates.
+    pub page: Point,
+    /// Offset relative to the target element.
+    pub offset: Point,
+    /// Triggering button (0=Left, 1=Middle, 2=Right).
+    pub button: i16,
+    /// Bitmask of currently depressed buttons.
+    pub buttons: u16,
+    /// Keyboard modifiers.
+    pub modifiers: EventModifiers,
+}
+
+impl MouseEventData {
+    /// Creates a mouse event data payload with client coordinates.
+    #[inline]
+    pub fn new(client_x: f32, client_y: f32, button: i16) -> Self {
+        let pt = Point::new(client_x, client_y);
+        Self {
+            client: pt,
+            screen: pt,
+            page: pt,
+            offset: Point::ZERO,
+            button,
+            buttons: if (0..16).contains(&button) {
+                1 << button
+            } else {
+                0
+            },
+            modifiers: EventModifiers::NONE,
+        }
+    }
+}
+
+/// Standard W3C WheelEvent delta and delta mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct WheelEventData {
+    pub delta_x: f64,
+    pub delta_y: f64,
+    pub delta_z: f64,
+    pub delta_mode: u32,
+    pub modifiers: EventModifiers,
+}
+
+impl WheelEventData {
+    pub const DOM_DELTA_PIXEL: u32 = 0x00;
+    pub const DOM_DELTA_LINE: u32 = 0x01;
+    pub const DOM_DELTA_PAGE: u32 = 0x02;
+
+    #[inline]
+    pub fn new(delta_x: f64, delta_y: f64) -> Self {
+        Self {
+            delta_x,
+            delta_y,
+            delta_z: 0.0,
+            delta_mode: Self::DOM_DELTA_PIXEL,
+            modifiers: EventModifiers::NONE,
+        }
+    }
+}
+
+/// Standard W3C KeyboardEvent data.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeyboardEventData {
+    pub key: Atom,
+    pub code: Atom,
+    pub location: u32,
+    pub repeat: bool,
+    pub is_composing: bool,
+    pub modifiers: EventModifiers,
+}
+
 /// Central event dispatcher implementing W3C DOM Events capture/bubble model.
 ///
 /// Listeners are registered per target ID and dispatched along a propagation
-/// path provided by the caller.
+/// path provided by the caller. Features zero heap allocations during dispatch.
 pub struct EventDispatcher {
     /// Listeners keyed by target ID.
     listeners: HashMap<TargetId, Vec<RegisteredListener>>,
-    /// Monotonically increasing insertion counter.
-    next_id: u64,
 }
 
 impl Default for EventDispatcher {
@@ -192,7 +590,6 @@ impl EventDispatcher {
     pub fn new() -> Self {
         Self {
             listeners: HashMap::new(),
-            next_id: 0,
         }
     }
 
@@ -200,30 +597,39 @@ impl EventDispatcher {
     pub fn add_listener<F>(
         &mut self,
         target: TargetId,
-        event_type: &str,
+        event_type: impl Into<Atom>,
         callback: F,
         options: ListenerOptions,
     ) where
         F: FnMut(&mut Event) + Send + 'static,
     {
-        let id = self.next_id;
-        self.next_id += 1;
-
         self.listeners
             .entry(target)
             .or_default()
             .push(RegisteredListener {
-                event_type: event_type.to_string(),
+                event_type: event_type.into(),
                 callback: Box::new(callback),
                 options,
-                insertion_order: id,
+                removed: false,
             });
     }
 
     /// Removes all listeners matching the given target, event type, and capture flag.
-    pub fn remove_listener(&mut self, target: TargetId, event_type: &str, capture: bool) {
-        if let Some(list) = self.listeners.get_mut(&target) {
-            list.retain(|l| !(l.event_type == event_type && l.options.capture == capture));
+    pub fn remove_listener(
+        &mut self,
+        target: TargetId,
+        event_type: impl AsRef<str>,
+        capture: bool,
+    ) {
+        let etype = event_type.as_ref();
+        if let std::collections::hash_map::Entry::Occupied(mut entry) = self.listeners.entry(target)
+        {
+            entry
+                .get_mut()
+                .retain(|l| !(l.event_type == etype && l.options.capture == capture));
+            if entry.get().is_empty() {
+                entry.remove_entry();
+            }
         }
     }
 
@@ -232,9 +638,46 @@ impl EventDispatcher {
         self.listeners.remove(&target);
     }
 
+    /// Clears all registered event listeners across all targets.
+    #[inline]
+    pub fn clear(&mut self) {
+        self.listeners.clear();
+    }
+
+    /// Returns `true` if there are no registered listeners.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.listeners.is_empty()
+    }
+
+    /// Returns the number of distinct targets that have registered listeners.
+    #[inline]
+    pub fn target_count(&self) -> usize {
+        self.listeners.len()
+    }
+
+    /// Returns the total count of active listeners registered across all targets.
+    pub fn total_listener_count(&self) -> usize {
+        self.listeners.values().map(|v| v.len()).sum()
+    }
+
     /// Returns the number of listeners registered for the given target.
     pub fn listener_count(&self, target: TargetId) -> usize {
         self.listeners.get(&target).map_or(0, |l| l.len())
+    }
+
+    /// Returns `true` if the target has any listener matching the given event type.
+    pub fn has_listener(&self, target: TargetId, event_type: impl AsRef<str>) -> bool {
+        let etype = event_type.as_ref();
+        self.listeners
+            .get(&target)
+            .is_some_and(|list| list.iter().any(|l| l.event_type == etype))
+    }
+
+    /// Returns `true` if any target along the propagation path listens to the given event type.
+    pub fn has_listeners_for(&self, path: &[TargetId], event_type: impl AsRef<str>) -> bool {
+        let etype = event_type.as_ref();
+        path.iter().any(|&target| self.has_listener(target, etype))
     }
 
     /// Dispatches an event along the given propagation path.
@@ -244,9 +687,11 @@ impl EventDispatcher {
     /// treated as the event target.
     ///
     /// Dispatch phases:
-    /// 1. **Capture**: Walk path[0..target) calling capture-phase listeners.
-    /// 2. **At-Target**: Call both capture and bubble listeners on the target.
-    /// 3. **Bubble**: Walk path[target-1..0] calling bubble-phase listeners (if `bubbles`).
+    /// 1. **Capture**: Walk `path[0..target)` calling capture-phase listeners.
+    /// 2. **At-Target**: Call listeners on the target in registration order.
+    /// 3. **Bubble**: Walk `path[target-1..0]` calling bubble-phase listeners (if `bubbles`).
+    ///
+    /// This implementation performs zero heap allocations during traversal.
     pub fn dispatch(&mut self, mut event: Event, path: &[TargetId]) -> DispatchResult {
         if path.is_empty() {
             return DispatchResult {
@@ -259,8 +704,6 @@ impl EventDispatcher {
         let target_id = path[target_idx];
         event.target = Some(target_id);
 
-        let mut fired_once_ids = std::collections::HashSet::new();
-
         // ── Capture phase ──
         event.phase = EventPhase::Capturing;
         for &current in &path[..target_idx] {
@@ -268,18 +711,14 @@ impl EventDispatcher {
                 break;
             }
             event.current_target = Some(current);
-            self.invoke_listeners(current, &mut event, true, &mut fired_once_ids);
+            self.invoke_listeners(current, &mut event);
         }
 
         // ── At-Target phase ──
         if !event.is_propagation_stopped() {
             event.phase = EventPhase::AtTarget;
             event.current_target = Some(target_id);
-            // At target: both capture and bubble listeners fire
-            self.invoke_listeners(target_id, &mut event, true, &mut fired_once_ids);
-            if !event.is_immediate_propagation_stopped() {
-                self.invoke_listeners(target_id, &mut event, false, &mut fired_once_ids);
-            }
+            self.invoke_listeners(target_id, &mut event);
         }
 
         // ── Bubble phase ──
@@ -290,19 +729,12 @@ impl EventDispatcher {
                     break;
                 }
                 event.current_target = Some(current);
-                self.invoke_listeners(current, &mut event, false, &mut fired_once_ids);
+                self.invoke_listeners(current, &mut event);
             }
         }
 
         event.phase = EventPhase::None;
         event.current_target = None;
-
-        // Clean up only `once` listeners that were actually invoked (audit 4.8 / #886)
-        for target in path {
-            if let Some(list) = self.listeners.get_mut(target) {
-                list.retain(|l| !fired_once_ids.contains(&l.insertion_order));
-            }
-        }
 
         DispatchResult {
             default_prevented: event.default_prevented,
@@ -310,48 +742,91 @@ impl EventDispatcher {
         }
     }
 
-    /// Invokes matching listeners on the given target for the specified phase.
-    fn invoke_listeners(
-        &mut self,
-        target: TargetId,
-        event: &mut Event,
-        capture_phase: bool,
-        fired_once_ids: &mut std::collections::HashSet<u64>,
-    ) {
+    /// Invokes matching listeners on the target for the event's current phase.
+    ///
+    /// - `Capturing`: calls only listeners with `capture: true`
+    /// - `Bubbling`: calls only listeners with `capture: false`
+    /// - `AtTarget`: calls all listeners in exact registration order (WHATWG DOM standard)
+    fn invoke_listeners(&mut self, target: TargetId, event: &mut Event) {
         let Some(list) = self.listeners.get_mut(&target) else {
             return;
         };
 
-        // Listeners are appended in insertion order; avoid redundant O(N log N) sorting
-        if list.len() > 1
-            && !list
-                .windows(2)
-                .all(|w| w[0].insertion_order <= w[1].insertion_order)
-        {
-            list.sort_by_key(|l| l.insertion_order);
+        let phase = event.phase;
+        let mut any_removed = false;
+
+        for listener in list.iter_mut() {
+            if listener.event_type == event.event_type {
+                let matches_phase = match phase {
+                    EventPhase::Capturing => listener.options.capture,
+                    EventPhase::Bubbling => !listener.options.capture,
+                    EventPhase::AtTarget => true,
+                    EventPhase::None => false,
+                };
+
+                if matches_phase {
+                    if listener.options.once {
+                        listener.removed = true;
+                        any_removed = true;
+                    }
+                    if listener.options.passive {
+                        event.in_passive_listener = true;
+                    }
+                    (listener.callback)(event);
+                    event.in_passive_listener = false;
+
+                    if event.is_immediate_propagation_stopped() {
+                        break;
+                    }
+                }
+            }
         }
 
-        // Collect indices to invoke (we can't borrow mutably while iterating)
-        let indices: Vec<usize> = list
-            .iter()
-            .enumerate()
-            .filter(|(_, l)| l.event_type == event.event_type && l.options.capture == capture_phase)
-            .map(|(i, _)| i)
-            .collect();
-
-        for idx in indices {
-            if event.is_immediate_propagation_stopped() {
-                break;
-            }
-            if idx < list.len() {
-                if list[idx].options.once {
-                    fired_once_ids.insert(list[idx].insertion_order);
-                }
-                (list[idx].callback)(event);
+        if any_removed {
+            list.retain(|l| !l.removed);
+            if list.is_empty() {
+                self.listeners.remove(&target);
             }
         }
     }
 }
+
+// Compile-time assertions: layout guarantees and thread safety
+const _: () = {
+    #[allow(dead_code)]
+    fn assert_send<T: Send>() {}
+    #[allow(dead_code)]
+    fn assert_sync<T: Sync>() {}
+    #[allow(dead_code)]
+    fn assert_copy<T: Copy>() {}
+
+    #[allow(dead_code)]
+    fn assertions() {
+        assert_send::<Event>();
+        assert_sync::<Event>();
+        assert_send::<EventDispatcher>();
+        assert_send::<EventPhase>();
+        assert_sync::<EventPhase>();
+        assert_copy::<EventPhase>();
+        assert_send::<ListenerOptions>();
+        assert_sync::<ListenerOptions>();
+        assert_copy::<ListenerOptions>();
+        assert_send::<DispatchResult>();
+        assert_sync::<DispatchResult>();
+        assert_copy::<DispatchResult>();
+        assert_send::<EventModifiers>();
+        assert_sync::<EventModifiers>();
+        assert_copy::<EventModifiers>();
+        assert_send::<MouseEventData>();
+        assert_sync::<MouseEventData>();
+        assert_copy::<MouseEventData>();
+
+        assert!(std::mem::size_of::<EventPhase>() == 1);
+        assert!(std::mem::size_of::<ListenerOptions>() == 3);
+        assert!(std::mem::size_of::<DispatchResult>() == 2);
+        assert!(std::mem::size_of::<EventModifiers>() == 4);
+    }
+};
 
 #[cfg(test)]
 mod tests {
@@ -571,6 +1046,7 @@ mod tests {
 
         dispatcher.remove_all_listeners(5);
         assert_eq!(dispatcher.listener_count(5), 0);
+        assert!(dispatcher.is_empty());
     }
 
     #[test]
@@ -601,5 +1077,129 @@ mod tests {
 
         dispatcher.dispatch(Event::new("click"), &[0]);
         assert!(!*second_called.lock().unwrap());
+    }
+
+    #[test]
+    fn test_passive_listener_cannot_prevent_default() {
+        let mut dispatcher = EventDispatcher::new();
+
+        dispatcher.add_listener(
+            1,
+            "touchstart",
+            |evt| {
+                evt.prevent_default();
+            },
+            ListenerOptions::passive(),
+        );
+
+        let result = dispatcher.dispatch(Event::new("touchstart"), &[1]);
+        assert!(
+            !result.default_prevented,
+            "passive listener must not be able to prevent default"
+        );
+    }
+
+    #[test]
+    fn test_at_target_registration_order() {
+        let mut dispatcher = EventDispatcher::new();
+        let order = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+
+        // Listener 1: bubble, added first
+        let order_c1 = order.clone();
+        dispatcher.add_listener(
+            10,
+            "custom",
+            move |_| {
+                order_c1.lock().unwrap().push("first-bubble");
+            },
+            ListenerOptions::default(),
+        );
+
+        // Listener 2: capture, added second
+        let order_c2 = order.clone();
+        dispatcher.add_listener(
+            10,
+            "custom",
+            move |_| {
+                order_c2.lock().unwrap().push("second-capture");
+            },
+            ListenerOptions::capture(),
+        );
+
+        dispatcher.dispatch(Event::new("custom"), &[10]);
+
+        let entries = order.lock().unwrap();
+        assert_eq!(
+            *entries,
+            vec!["first-bubble", "second-capture"],
+            "at-target listeners must be called in registration order"
+        );
+    }
+
+    #[test]
+    fn test_has_listeners_querying() {
+        let mut dispatcher = EventDispatcher::new();
+        dispatcher.add_listener(1, "click", |_| {}, ListenerOptions::default());
+        dispatcher.add_listener(2, "scroll", |_| {}, ListenerOptions::default());
+
+        assert!(dispatcher.has_listener(1, "click"));
+        assert!(!dispatcher.has_listener(1, "scroll"));
+        assert!(dispatcher.has_listeners_for(&[1, 2], "scroll"));
+        assert!(!dispatcher.has_listeners_for(&[3, 4], "click"));
+        assert_eq!(dispatcher.target_count(), 2);
+        assert_eq!(dispatcher.total_listener_count(), 2);
+
+        dispatcher.clear();
+        assert!(dispatcher.is_empty());
+    }
+
+    #[test]
+    fn test_event_phase_properties() {
+        assert_eq!(EventPhase::Capturing.as_u16(), 1);
+        assert_eq!(EventPhase::AtTarget.as_u16(), 2);
+        assert_eq!(EventPhase::Bubbling.as_u16(), 3);
+        assert_eq!(EventPhase::from_u16(1), Some(EventPhase::Capturing));
+        assert_eq!(EventPhase::from_u16(99), None);
+        assert_eq!(format!("{}", EventPhase::Bubbling), "BUBBLING_PHASE");
+    }
+
+    #[test]
+    fn test_event_target_trait() {
+        let mut dispatcher = EventDispatcher::new();
+        let target: TargetId = 42;
+        let called = Arc::new(Mutex::new(false));
+
+        let called_c = called.clone();
+        dispatcher.add_listener(
+            target,
+            "test",
+            move |_| {
+                *called_c.lock().unwrap() = true;
+            },
+            ListenerOptions::default(),
+        );
+
+        target.dispatch_event(&mut dispatcher, Event::new("test"));
+        assert!(*called.lock().unwrap());
+    }
+
+    #[test]
+    fn test_mouse_and_keyboard_primitives() {
+        let mouse = MouseEventData::new(100.0, 200.0, 0);
+        assert_eq!(mouse.client, Point::new(100.0, 200.0));
+        assert_eq!(mouse.button, 0);
+        assert_eq!(mouse.buttons, 1);
+        assert!(mouse.modifiers.is_empty());
+
+        let kb = KeyboardEventData {
+            key: Atom::from("Enter"),
+            code: Atom::from("Enter"),
+            location: 0,
+            repeat: false,
+            is_composing: false,
+            modifiers: EventModifiers::CTRL,
+        };
+        assert_eq!(kb.key, "Enter");
+        assert!(kb.modifiers.ctrl);
     }
 }

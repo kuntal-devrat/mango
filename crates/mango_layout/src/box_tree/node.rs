@@ -3,10 +3,10 @@ use std::sync::Arc;
 use mango_css::computed::ComputedStyle;
 use mango_css::values::Display;
 
+use super::attributes::CompactAttributes;
+use super::types::{LayoutBox, next_box_id};
 use crate::box_model::BoxType;
 use crate::dimensions::Dimensions;
-
-use super::types::LayoutBox;
 
 impl LayoutBox {
     /// Counts this box and descendants without allocating. Used by browser
@@ -21,6 +21,7 @@ impl LayoutBox {
 
     pub fn new(box_type: BoxType, style: Option<Arc<ComputedStyle>>) -> Self {
         Self {
+            box_id: next_box_id(),
             box_type,
             dimensions: Dimensions::default(),
             style,
@@ -29,21 +30,24 @@ impl LayoutBox {
             link_frame: None,
             node_id: None,
             tag_name: None,
-            attributes: Vec::new(),
+            attributes: CompactAttributes::new(),
             map_areas: Vec::new(),
             is_dirty: true,
-            raw_children: None,
             scroll_offset_x: 0.0,
             scroll_offset_y: 0.0,
             is_independent_formatting_context: false,
             positioned_descendant_cache: std::sync::OnceLock::new(),
+            hit_test_child_order: std::sync::OnceLock::new(),
             custom_containing_block: None,
             fixed_containing_block: None,
             containing_inline_id: None,
             positioned_inline_style: None,
             static_position: None,
+            static_position_rect: None,
             is_static_bottom_anchored: false,
             containing_block_writing_mode: None,
+            containing_block_direction: None,
+            trimmed_margins: Default::default(),
         }
     }
 
@@ -53,6 +57,8 @@ impl LayoutBox {
 
     pub fn set_style(&mut self, style: impl Into<Arc<ComputedStyle>>) {
         self.style = Some(style.into());
+        self.hit_test_child_order = std::sync::OnceLock::new();
+        self.positioned_descendant_cache = std::sync::OnceLock::new();
     }
 
     /// Marks this box and all descendants as dirty for display list invalidation.
@@ -63,13 +69,10 @@ impl LayoutBox {
         }
     }
 
-    /// Recursively clears all retained `raw_children` subtrees in this box hierarchy,
-    /// freeing duplicate layout input copies once formatting passes have finished.
+    /// Clears duplicate unflattened child subtrees (no-op since raw_children was eliminated).
+    #[inline]
     pub fn prune_raw_children(&mut self) {
-        self.raw_children = None;
-        for child in &mut self.children {
-            child.prune_raw_children();
-        }
+        // No-op: raw_children has been eliminated from LayoutBox
     }
 
     /// Marks this box and all descendants as clean after display list generation.
@@ -125,7 +128,6 @@ impl LayoutBox {
             s.overflow_x = mango_css::values::Overflow::Visible;
             s.overflow_y = mango_css::values::Overflow::Visible;
             s.z_index = None;
-            s.transform = mango_css::values::Transform::default();
             s.opacity = 1.0;
             s.margin_top = mango_css::values::Length::Px(0.0);
             s.margin_right = mango_css::values::Length::Px(0.0);
@@ -160,27 +162,15 @@ impl LayoutBox {
             s.background_color = mango_core::Color::TRANSPARENT;
             s.background_image = None;
             s.background_layers = Vec::new();
-            s.background_gradient = None;
-            s.box_shadow = None;
-            s.outline_width = 0.0;
-            s.outline_style = mango_css::values::BorderStyle::None;
-            s.outline_color = mango_core::Color::TRANSPARENT;
-            s.outline_offset = 0.0;
+            s.rare_box = None;
+            s.rare_animation = None;
+            s.rare_layout = None;
+            s.rare_flex = None;
+            s.rare_grid = None;
             s.top = mango_css::values::Length::Auto;
             s.right = mango_css::values::Length::Auto;
             s.bottom = mango_css::values::Length::Auto;
             s.left = mango_css::values::Length::Auto;
-            s.filter = Vec::new();
-            s.backdrop_filter = Vec::new();
-            s.mix_blend_mode = mango_css::values::BlendMode::Normal;
-            s.background_blend_mode = mango_css::values::BlendMode::Normal;
-            s.clip_path = mango_css::values::ClipPath::None;
-            s.mask_image = None;
-            s.isolation = mango_css::values::Isolation::Auto;
-            s.contain = mango_css::values::Contain::None;
-            s.content_visibility = mango_css::values::ContentVisibility::Visible;
-            s.will_change = false;
-            s.will_change_properties = Vec::new();
             Arc::new(s)
         });
         let mut dimensions = Dimensions::default();
@@ -188,6 +178,7 @@ impl LayoutBox {
             dimensions.writing_mode = s.writing_mode;
         }
         Self {
+            box_id: next_box_id(),
             box_type: BoxType::AnonymousBlock,
             dimensions,
             style,
@@ -196,21 +187,24 @@ impl LayoutBox {
             link_frame: None,
             node_id: None,
             tag_name: None,
-            attributes: Vec::new(),
+            attributes: CompactAttributes::new(),
             map_areas: Vec::new(),
             is_dirty: true,
-            raw_children: None,
             scroll_offset_x: 0.0,
             scroll_offset_y: 0.0,
             is_independent_formatting_context: false,
             positioned_descendant_cache: std::sync::OnceLock::new(),
+            hit_test_child_order: std::sync::OnceLock::new(),
             custom_containing_block: None,
             fixed_containing_block: None,
             containing_inline_id: None,
             positioned_inline_style: None,
             static_position: None,
+            static_position_rect: None,
             is_static_bottom_anchored: false,
             containing_block_writing_mode: None,
+            containing_block_direction: None,
+            trimmed_margins: Default::default(),
         }
     }
 
@@ -234,10 +228,7 @@ impl LayoutBox {
     /// Looks up an attribute value by name (case-insensitive).
     #[inline]
     pub fn get_attribute(&self, name: &str) -> Option<&str> {
-        self.attributes
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.as_str())
+        self.attributes.get(name)
     }
 
     #[inline]

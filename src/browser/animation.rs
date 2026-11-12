@@ -41,6 +41,9 @@ impl BrowserChrome {
         if dt_ms <= 0.0 {
             return needs_redraw;
         }
+        // Paint-only animations (colours, backgrounds, shadows, filters, opacity,
+        // transforms) never change geometry, so they only need a new display list.
+        let is_layout_free = self.anim_state.is_layout_free();
         self.anim_state.advance(dt_ms);
 
         let mut root = match self.root_box.take() {
@@ -52,8 +55,14 @@ impl BrowserChrome {
         // owned root box in place.
         let snapshot = &self.style_snapshot;
         let anim_state = &self.anim_state;
+        // Only visit nodes with active animations or transitions: blending every
+        // box copies a `ComputedStyle` (1.6 KiB) for the whole document on each
+        // frame, even when a single skeleton bar is animating.
         mango_layout::apply_box_style_overrides(&mut root, &mut |node, style| {
             let Some(node) = node else { return };
+            if !anim_state.has_active_work(node) {
+                return;
+            }
             let Some(base) = snapshot.get(&node.raw()) else {
                 return;
             };
@@ -62,9 +71,16 @@ impl BrowserChrome {
             *style = blended;
         });
 
-        let viewport = Size::new(self.content_width(), self.content_height());
-        self.page_display_list = mango_layout::relayout_box_tree(&mut root, viewport);
-        self.cached_scrollable_height = crate::scroll::compute_scrollable_height(Some(&root));
+        if is_layout_free {
+            // Rebuild the display list from the existing layout tree instead of
+            // re-running style, Taffy/flex/grid and inline layout for every frame.
+            self.page_display_list =
+                mango_layout::display_list::build_display_list_with_scroll(&root, self.scroll_y);
+        } else {
+            let viewport = Size::new(self.content_width(), self.content_height());
+            self.page_display_list = mango_layout::relayout_box_tree(&mut root, viewport);
+            self.cached_scrollable_height = crate::scroll::compute_scrollable_height(Some(&root));
+        }
         self.page_dirty = true;
         self.root_box = Some(root);
         true

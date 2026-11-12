@@ -34,12 +34,12 @@ pub(crate) fn parse_presentational_dimension(raw: &str) -> Option<Value> {
 fn push_hint(
     matched_decls: &mut Vec<MatchedDeclaration>,
     source_order: &mut usize,
-    name: impl Into<String>,
+    name: impl Into<smol_str::SmolStr>,
     val: Value,
 ) {
     *source_order += 1;
     matched_decls.push(MatchedDeclaration {
-        declaration: Declaration::new(name, val, false),
+        declaration: Declaration::new(name.into(), val, false),
         specificity: Specificity(0, 0, 0),
         origin: Origin::PresentationalHint,
         source_order: *source_order,

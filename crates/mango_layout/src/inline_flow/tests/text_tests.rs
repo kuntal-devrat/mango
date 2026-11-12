@@ -94,7 +94,7 @@ fn test_cjk_line_wrapping() {
     container_keep.dimensions.content = Rect::new(0.0, 0.0, 60.0, 0.0);
     let mut keep_style = ComputedStyle::default();
     keep_style.font_size = 16.0;
-    keep_style.word_break = mango_css::values::WordBreak::KeepAll;
+    keep_style.rare_text_mut().word_break = mango_css::values::WordBreak::KeepAll;
 
     let raw_unbroken = "这是一个测试包含中文";
     let text_keep = LayoutBox::new(
@@ -284,7 +284,7 @@ fn test_rtl_text_indent_start_edge() {
     let mut style = ComputedStyle::default();
     style.font_size = 16.0;
     style.direction = mango_css::values::Direction::Rtl;
-    style.text_indent = mango_css::values::Length::Px(40.0);
+    style.rare_text_mut().text_indent = mango_css::values::Length::Px(40.0);
     container.style = Some(style.clone().into());
 
     let text = LayoutBox::new(BoxType::TextNode("مرحبا".to_string()), Some(style.into()));
@@ -408,7 +408,7 @@ fn test_text_wrap_balance_and_pretty() {
 
     let mut style = ComputedStyle::default();
     style.font_size = 16.0;
-    style.text_wrap = mango_css::values::TextWrap::Balance;
+    style.rare_text_mut().text_wrap = mango_css::values::TextWrap::Balance;
     container.style = Some(style.clone().into());
 
     let text = LayoutBox::new(
@@ -440,7 +440,7 @@ fn test_text_wrap_balance_and_pretty() {
 
     let mut pretty_style = ComputedStyle::default();
     pretty_style.font_size = 16.0;
-    pretty_style.text_wrap = mango_css::values::TextWrap::Pretty;
+    pretty_style.rare_text_mut().text_wrap = mango_css::values::TextWrap::Pretty;
     pretty_container.style = Some(pretty_style.clone().into());
 
     let pretty_text = LayoutBox::new(

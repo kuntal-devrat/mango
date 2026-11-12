@@ -122,6 +122,8 @@ pub fn build_display_list_with_scroll_xy(
         init_offset_x = scroll_x;
         init_offset_y = scroll_y;
     }
+    let (viewport_width, viewport_height) = mango_css::get_current_viewport();
+    let viewport = Rect::new(scroll_x, scroll_y, viewport_width, viewport_height);
     render_layout_box(
         root,
         &mut list,
@@ -130,7 +132,7 @@ pub fn build_display_list_with_scroll_xy(
         init_offset_y,
         scroll_x,
         scroll_y,
-        None,
+        Some(viewport),
         None,
         0.0,
         0.0,
@@ -164,11 +166,11 @@ pub(crate) fn render_layout_box(
     let s_ref = box_node.style.as_ref();
 
     let push_blend =
-        s_ref.is_some_and(|st| st.mix_blend_mode != mango_css::values::BlendMode::Normal);
+        s_ref.is_some_and(|st| st.mix_blend_mode() != mango_css::values::BlendMode::Normal);
     if let Some(st) = s_ref {
         if push_blend {
             list.push(DisplayCommand::PushBlendMode {
-                mode: st.mix_blend_mode,
+                mode: st.mix_blend_mode(),
             });
         }
     }
@@ -176,23 +178,23 @@ pub(crate) fn render_layout_box(
     // A CSS transform establishes a containing block for fixed/absolute descendants
     // and offsets the element and everything inside it.
     let transform_matrix = s_ref.and_then(|s| {
-        if s.transform.is_identity() {
+        if s.transform().is_identity() {
             None
         } else {
             let border_box = box_node.dimensions.border_box();
             let origin_x = border_box.x()
                 + offset_x
-                + resolve_origin(s.transform_origin_x, border_box.width());
+                + resolve_origin(s.transform_origin_x(), border_box.width());
             let origin_y = border_box.y()
                 + offset_y
-                + resolve_origin(s.transform_origin_y, border_box.height());
+                + resolve_origin(s.transform_origin_y(), border_box.height());
             // translate(origin) * transform * translate(-origin)
             let to_origin = [1.0, 0.0, 0.0, 1.0, origin_x, origin_y];
             let from_origin = [1.0, 0.0, 0.0, 1.0, -origin_x, -origin_y];
             Some(mul_matrix(
                 mul_matrix(
                     to_origin,
-                    s.transform
+                    s.transform()
                         .to_matrix_with_size(border_box.width(), border_box.height()),
                 ),
                 from_origin,
@@ -212,13 +214,14 @@ pub(crate) fn render_layout_box(
         border_box.height(),
     );
 
-    let push_clip_path = s_ref.is_some_and(|st| st.clip_path != mango_css::values::ClipPath::None);
-    let push_filter = s_ref.is_some_and(|st| !st.filter.is_empty());
-    let push_backdrop = s_ref.is_some_and(|st| !st.backdrop_filter.is_empty());
+    let push_clip_path =
+        s_ref.is_some_and(|st| *st.clip_path() != mango_css::values::ClipPath::None);
+    let push_filter = s_ref.is_some_and(|st| !st.filter().is_empty());
+    let push_backdrop = s_ref.is_some_and(|st| !st.backdrop_filter().is_empty());
 
     let mut pushed_clip_cmd = false;
     if let Some(st) = s_ref {
-        if st.clip != mango_css::values::ClipRect::Auto
+        if st.clip() != mango_css::values::ClipRect::Auto
             && matches!(
                 st.position,
                 mango_css::values::Position::Absolute | mango_css::values::Position::Fixed
@@ -229,7 +232,7 @@ pub(crate) fn render_layout_box(
                 right,
                 bottom,
                 left,
-            } = st.clip
+            } = st.clip()
             {
                 let fs = st.font_size;
                 let rfs = st.root_font_size;
@@ -271,21 +274,21 @@ pub(crate) fn render_layout_box(
 
         if push_clip_path {
             list.push(DisplayCommand::PushClipPath {
-                clip_path: Box::new(st.clip_path.clone()),
+                clip_path: Box::new(st.clip_path().clone()),
                 rect: elem_rect,
             });
         }
 
         if push_filter {
             list.push(DisplayCommand::PushFilter {
-                filters: st.filter.clone(),
+                filters: st.filter().to_vec(),
                 rect: elem_rect,
             });
         }
 
         if push_backdrop {
             list.push(DisplayCommand::PushBackdropFilter {
-                filters: st.backdrop_filter.clone(),
+                filters: st.backdrop_filter().to_vec(),
                 rect: elem_rect,
             });
         }
@@ -416,32 +419,6 @@ fn render_layout_box_inner(
     }
 
     if is_visible {
-        if box_node.tag_name.as_deref() == Some("div") {
-            if std::env::var("WPT_TEST_FILTER")
-                .map(|f| f.contains("in-multicol"))
-                .unwrap_or(false)
-            {
-                eprintln!(
-                    "DIV IN DISPLAY LIST: id={:?} origin={:?}",
-                    box_node.node_id, box_node.dimensions.content.origin
-                );
-            }
-        }
-        if let BoxType::TextNode(ref t) = box_node.box_type {
-            if std::env::var("WPT_TEST_FILTER")
-                .map(|f| f.contains("in-multicol"))
-                .unwrap_or(false)
-            {
-                eprintln!(
-                    "TEXT IN BUILDER: {:?} node_id={:?} orig_content={:?} offset_y={} border_box_y={}",
-                    t,
-                    box_node.node_id,
-                    box_node.dimensions.content.origin,
-                    offset_y,
-                    border_box.y()
-                );
-            }
-        }
         paint_text(
             box_node, style, border_box, content_x, content_y, opacity, list,
         );

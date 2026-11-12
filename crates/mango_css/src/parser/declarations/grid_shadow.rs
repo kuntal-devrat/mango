@@ -312,11 +312,6 @@ impl CssParser {
         (tracks, lines)
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn parse_raw_tracks(&self, filtered: &[&Token]) -> Vec<GridTrackSize> {
-        self.parse_raw_tracks_with_lines(filtered).0
-    }
-
     pub(crate) fn parse_grid_auto_flow(&self, tokens: &[Token]) -> Option<Value> {
         let filtered: Vec<&Token> = tokens
             .iter()

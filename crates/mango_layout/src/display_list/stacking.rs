@@ -1,6 +1,7 @@
 use mango_core::Rect;
 use mango_css::computed::ComputedStyle;
 use mango_render::display_list::{DisplayCommand, DisplayList};
+use smallvec::SmallVec;
 
 use crate::box_model::BoxType;
 use crate::box_tree::LayoutBox;
@@ -21,80 +22,90 @@ fn sticky_axis_target(
     size: f32,
     viewport_start: f32,
     viewport_size: f32,
-    start: mango_css::values::Length,
-    end: mango_css::values::Length,
+    min_inset: mango_css::values::Length,
+    max_inset: mango_css::values::Length,
     font_size: f32,
     containing_start: f32,
     containing_end: f32,
     containing_scroll_end: Option<f32>,
     inline_offset: f32,
+    margin_start: f32,
     margin_end: f32,
+    is_rtl: bool,
 ) -> f32 {
-    let has_start = start != mango_css::values::Length::Auto;
-    let has_end = end != mango_css::values::Length::Auto;
-    if !has_start && !has_end {
+    let has_min = min_inset != mango_css::values::Length::Auto;
+    let has_max = max_inset != mango_css::values::Length::Auto;
+    if !has_min && !has_max {
         return in_flow;
     }
 
-    let start_px = if has_start {
-        start.to_px(font_size, 16.0, viewport_size)
+    let mut min_px = if has_min {
+        min_inset.to_px(font_size, 16.0, viewport_size)
     } else {
         0.0
     };
-    let mut end_px = if has_end {
-        end.to_px(font_size, 16.0, viewport_size)
+    let mut max_px = if has_max {
+        max_inset.to_px(font_size, 16.0, viewport_size)
     } else {
         0.0
     };
 
-    // CSS Position 3 expands the view rectangle's auto side when the sticky
-    // border box is larger than the inset-constrained rectangle. This keeps
-    // large-top/large-bottom sticky boxes reachable instead of disabling
-    // sticky positioning entirely.
-    let oversized_view = viewport_size - start_px - end_px < size;
+    // CSS Position 3 § 6.2:
+    // If the sticky view rectangle size in this axis is less than the size
+    // of the border box of the sticky box, the effective end-edge inset
+    // is reduced (possibly becoming negative) to bring the sticky view
+    // rectangle's size up to the size of the border box.
+    // In LTR/vertical, start is min (top/left) and end is max (bottom/right).
+    // In RTL, start is max (right) and end is min (left).
+    let oversized_view = viewport_size - min_px - max_px < size;
     if oversized_view {
-        if has_start {
-            end_px = viewport_size - start_px - size;
+        if is_rtl {
+            if has_max {
+                min_px = viewport_size - max_px - size;
+            }
+        } else if has_min {
+            max_px = viewport_size - min_px - size;
         }
     }
 
-    let start_edge = viewport_start + start_px + inline_offset;
-    let end_edge = viewport_start + viewport_size - end_px - size - margin_end;
+    let min_edge = viewport_start + min_px + inline_offset;
+    let max_edge = viewport_start + viewport_size - max_px - size - margin_end;
     let mut target = in_flow;
 
-    if oversized_view && has_start && start_px > 0.0 {
-        // With an oversized sticky box, the start inset is a displacement
-        // from its scrolled in-flow position; anchoring it to the scrollport
-        // edge would incorrectly erase the scroll offset.
-        target = in_flow + start_px;
-    } else if has_start && in_flow < start_edge {
-        target = start_edge;
-    }
-    if has_end && target > end_edge {
-        target = end_edge;
-    }
-
-    let eff_containing_end = if oversized_view && has_start && start_px > 0.0 {
-        containing_scroll_end
-            .unwrap_or(containing_end)
-            .max(containing_end)
+    if is_rtl {
+        if has_max && in_flow > max_edge {
+            target = max_edge;
+        }
+        if has_min && target < min_edge {
+            target = min_edge;
+        }
     } else {
-        containing_end
-    };
+        if has_min && in_flow < min_edge {
+            target = min_edge;
+        }
+        if has_max && target > max_edge {
+            target = max_edge;
+        }
+    }
 
-    // A sticky translation cannot move the border box outside its containing
+    let eff_containing_end = containing_scroll_end
+        .unwrap_or(containing_end)
+        .max(containing_end);
+
+    // A sticky translation cannot move the margin box outside its containing
     // block. If the requested movement would require an inverted range (for
     // example, an item larger than the containing block), leave it in-flow.
     if target > in_flow {
-        let max_target = eff_containing_end - size;
+        let max_target = eff_containing_end - size - margin_end;
         if max_target >= in_flow {
             target = target.min(max_target);
         } else {
             target = in_flow;
         }
     } else if target < in_flow {
-        if containing_start <= in_flow {
-            target = target.max(containing_start);
+        let min_target = containing_start + margin_start;
+        if min_target <= in_flow {
+            target = target.max(min_target);
         } else {
             target = in_flow;
         }
@@ -152,10 +163,15 @@ pub(crate) fn sticky_shift(
         parent.tag_name.as_deref(),
         Some("tr" | "tbody" | "thead" | "tfoot" | "table")
     );
+    let parent_is_inline = matches!(parent.box_type, BoxType::InlineNode | BoxType::TextNode(_))
+        || parent
+            .style
+            .as_ref()
+            .is_some_and(|s| s.display == mango_css::values::Display::Inline);
     let (cb_top, cb_bottom, cb_left, cb_right, containing_scroll_right, containing_scroll_bottom) =
         if is_table_part && let Some(tb) = active_table {
             (tb.y(), tb.bottom(), tb.x(), tb.right(), None, None)
-        } else if let Some(scb) = sticky_cb {
+        } else if (parent_is_inline || parent.is_anonymous()) && let Some(scb) = sticky_cb {
             (
                 scb.rect.y() + parent.dimensions.padding.top,
                 scb.rect.bottom() - parent.dimensions.padding.bottom,
@@ -168,20 +184,35 @@ pub(crate) fn sticky_shift(
             let (sr, sb) = if parent.is_scroll_container() {
                 let (sw, sh) = parent.scrollable_extent();
                 (
-                    Some(pad_box.x() + sw - parent.dimensions.padding.right),
-                    Some(pad_box.y() + sh - parent.dimensions.padding.bottom),
+                    Some(
+                        pad_box.x() + sw - parent.dimensions.padding.right - parent.scroll_offset_x,
+                    ),
+                    Some(
+                        pad_box.y() + sh
+                            - parent.dimensions.padding.bottom
+                            - parent.scroll_offset_y,
+                    ),
                 )
             } else {
                 (None, None)
             };
-            (
-                pad_box.y() + parent.dimensions.padding.top,
-                pad_box.bottom() - parent.dimensions.padding.bottom,
-                pad_box.x() + parent.dimensions.padding.left,
-                pad_box.right() - parent.dimensions.padding.right,
-                sr,
-                sb,
-            )
+            let (cb_t, cb_b, cb_l, cb_r) = if parent.is_scroll_container() {
+                let (sw, sh) = parent.scrollable_extent();
+                (
+                    pad_box.y() + parent.dimensions.padding.top - parent.scroll_offset_y,
+                    pad_box.y() + sh - parent.dimensions.padding.bottom - parent.scroll_offset_y,
+                    pad_box.x() + parent.dimensions.padding.left - parent.scroll_offset_x,
+                    pad_box.x() + sw - parent.dimensions.padding.right - parent.scroll_offset_x,
+                )
+            } else {
+                (
+                    pad_box.y() + parent.dimensions.padding.top,
+                    pad_box.bottom() - parent.dimensions.padding.bottom,
+                    pad_box.x() + parent.dimensions.padding.left,
+                    pad_box.right() - parent.dimensions.padding.right,
+                )
+            };
+            (cb_t, cb_b, cb_l, cb_r, sr, sb)
         };
 
     let is_inline_text = matches!(child.box_type, BoxType::TextNode(_));
@@ -196,6 +227,27 @@ pub(crate) fn sticky_shift(
         0.0
     };
 
+    let margin_top = if cs.margin_top == mango_css::values::Length::Auto {
+        0.0
+    } else {
+        cs.margin_top.to_px(cs.font_size, 16.0, viewport_h)
+    };
+    let margin_bottom = if cs.margin_bottom == mango_css::values::Length::Auto {
+        0.0
+    } else {
+        cs.margin_bottom.to_px(cs.font_size, 16.0, viewport_h)
+    };
+    let margin_left = if cs.margin_left == mango_css::values::Length::Auto {
+        0.0
+    } else {
+        cs.margin_left.to_px(cs.font_size, 16.0, viewport_w)
+    };
+    let margin_right = if cs.margin_right == mango_css::values::Length::Auto {
+        0.0
+    } else {
+        cs.margin_right.to_px(cs.font_size, 16.0, viewport_w)
+    };
+
     let target_y = sticky_axis_target(
         in_flow_y,
         h,
@@ -208,8 +260,15 @@ pub(crate) fn sticky_shift(
         cb_bottom,
         containing_scroll_bottom,
         inline_offset_y,
-        child.dimensions.margin.bottom,
+        margin_top,
+        margin_bottom,
+        false,
     );
+    let is_rtl_x = parent
+        .style
+        .as_ref()
+        .map(|s| s.direction == mango_css::values::Direction::Rtl)
+        .unwrap_or(false);
     let target_x = sticky_axis_target(
         in_flow_x,
         w,
@@ -222,7 +281,9 @@ pub(crate) fn sticky_shift(
         cb_right,
         containing_scroll_right,
         inline_offset_x,
-        child.dimensions.margin.right,
+        margin_left,
+        margin_right,
+        is_rtl_x,
     );
 
     (target_x - in_flow_x, target_y - in_flow_y)
@@ -241,7 +302,7 @@ fn collect_hoisted_stacking_contexts<'a>(
     parent: &'a LayoutBox,
     offset_x: f32,
     offset_y: f32,
-    out: &mut Vec<PaintItem<'a>>,
+    out: &mut SmallVec<[PaintItem<'a>; 8]>,
     orig_idx_counter: &mut usize,
 ) {
     if matches!(
@@ -266,22 +327,19 @@ fn collect_hoisted_stacking_contexts<'a>(
         child_offset_y -= parent.scroll_offset_y;
     }
     for child in &parent.children {
-        if child.is_out_of_flow() {
-            continue;
-        }
-        let is_item = parent_is_fg;
-        let should_hoist = is_item && child.style.as_ref().and_then(|s| s.z_index).is_some();
-        if should_hoist {
+        let is_item = parent_is_fg && !child.is_out_of_flow();
+        let is_sc = creates_stacking_context(child, is_item);
+        if is_sc {
             *orig_idx_counter += 1;
             out.push(PaintItem {
                 child,
-                is_flex_or_grid_item: true,
+                is_flex_or_grid_item: is_item,
                 is_sc: true,
                 orig_idx: *orig_idx_counter,
                 offset_x: child_offset_x,
                 offset_y: child_offset_y,
             });
-        } else if !creates_stacking_context(child, is_item) {
+        } else {
             collect_hoisted_stacking_contexts(
                 child,
                 child_offset_x,
@@ -312,6 +370,17 @@ pub(crate) fn paint_children_and_scrollbars(
     skip_body_bg: bool,
     is_stacking_context: bool,
 ) {
+    if box_node.children.is_empty() && !box_node.is_scroll_container() {
+        let has_column_rules = style.is_some_and(|s| {
+            s.column_rule_style() != mango_css::values::BorderStyle::None
+                && s.column_rule_color().a > 0
+                && s.column_count().unwrap_or(0) > 1
+        });
+        if !has_column_rules {
+            return;
+        }
+    }
+
     let active_viewport = if box_node.is_scroll_container() {
         Some(pad_box)
     } else {
@@ -331,7 +400,7 @@ pub(crate) fn paint_children_and_scrollbars(
                 | mango_css::values::Display::InlineGrid
         )
     });
-    let mut items: Vec<PaintItem> = Vec::new();
+    let mut items: SmallVec<[PaintItem; 8]> = SmallVec::new();
     let mut orig_idx_counter = box_node.children.len();
 
     if is_stacking_context {
@@ -375,14 +444,13 @@ pub(crate) fn paint_children_and_scrollbars(
         for (idx, child) in box_node.children.iter().enumerate() {
             let is_item = is_flex_or_grid && !child.is_out_of_flow();
             let is_sc = creates_stacking_context(child, is_item);
-            let should_hoist = is_item && child.style.as_ref().and_then(|s| s.z_index).is_some();
-            if should_hoist {
+            if is_sc {
                 continue;
             }
             items.push(PaintItem {
                 child,
                 is_flex_or_grid_item: is_item,
-                is_sc,
+                is_sc: false,
                 orig_idx: idx,
                 offset_x,
                 offset_y,
@@ -390,21 +458,33 @@ pub(crate) fn paint_children_and_scrollbars(
         }
     }
 
-    items.sort_by(|a, b| {
-        let layer_a = paint_layer_of(a.child, a.is_flex_or_grid_item);
-        let layer_b = paint_layer_of(b.child, b.is_flex_or_grid_item);
-        if layer_a != layer_b {
-            return layer_a.cmp(&layer_b);
-        }
-        if a.is_flex_or_grid_item && b.is_flex_or_grid_item {
-            let order_a = a.child.style.as_ref().map(|s| s.order).unwrap_or(0);
-            let order_b = b.child.style.as_ref().map(|s| s.order).unwrap_or(0);
-            if order_a != order_b {
-                return order_a.cmp(&order_b);
-            }
-        }
-        a.orig_idx.cmp(&b.orig_idx)
+    let needs_sort = items.iter().any(|item| {
+        item.is_sc
+            || item.child.is_out_of_flow()
+            || item.child.style.as_ref().is_some_and(|s| {
+                s.position != mango_css::values::Position::Static
+                    || s.order() != 0
+                    || s.z_index.is_some()
+            })
     });
+
+    if needs_sort {
+        items.sort_by(|a, b| {
+            let layer_a = paint_layer_of(a.child, a.is_flex_or_grid_item);
+            let layer_b = paint_layer_of(b.child, b.is_flex_or_grid_item);
+            if layer_a != layer_b {
+                return layer_a.cmp(&layer_b);
+            }
+            if a.is_flex_or_grid_item && b.is_flex_or_grid_item {
+                let order_a = a.child.style.as_ref().map(|s| s.order()).unwrap_or(0);
+                let order_b = b.child.style.as_ref().map(|s| s.order()).unwrap_or(0);
+                if order_a != order_b {
+                    return order_a.cmp(&order_b);
+                }
+            }
+            a.orig_idx.cmp(&b.orig_idx)
+        });
+    }
 
     // Root element (<html>) and <body> overflow belongs to the viewport (CSS 2.1 §11.1.1).
     // They must never clip their children in the document display list.
@@ -437,7 +517,7 @@ pub(crate) fn paint_children_and_scrollbars(
 
     let contains_paint = if let Some(s) = style {
         matches!(
-            s.contain,
+            s.contain(),
             mango_css::values::Contain::Paint | mango_css::values::Contain::Strict
         )
     } else {
@@ -446,8 +526,11 @@ pub(crate) fn paint_children_and_scrollbars(
     let clips_children = !is_root_or_body && (clips_x || clips_y || contains_paint);
 
     let clip_rect = if clips_children && pad_box.width() > 0.0 {
-        let r = if clips_y || contains_paint {
+        let r = if (clips_x && clips_y) || contains_paint {
             pad_box
+        } else if clips_y {
+            // Only clips vertically; horizontal extent is unconstrained
+            Rect::new(-100_000.0, pad_box.y(), 200_000.0, pad_box.height())
         } else {
             // Only clips horizontally; vertical extent is unconstrained
             Rect::new(pad_box.x(), -100_000.0, pad_box.width(), 200_000.0)
@@ -471,7 +554,7 @@ pub(crate) fn paint_children_and_scrollbars(
 
     // Skip painting children if content-visibility: hidden
     let is_content_hidden = if let Some(s) = style {
-        s.content_visibility == mango_css::values::ContentVisibility::Hidden
+        s.content_visibility() == mango_css::values::ContentVisibility::Hidden
     } else {
         false
     };
@@ -484,15 +567,15 @@ pub(crate) fn paint_children_and_scrollbars(
 
     // Render CSS multi-column rules if defined
     if let Some(s) = style
-        && s.column_rule_style != mango_css::values::BorderStyle::None
-        && s.column_rule_color.a > 0
+        && s.column_rule_style() != mango_css::values::BorderStyle::None
+        && s.column_rule_color().a > 0
     {
-        let cols = s.column_count.unwrap_or(0);
+        let cols = s.column_count().unwrap_or(0);
         if cols > 1 && pad_box.width() > 0.0 && pad_box.height() > 0.0 {
-            let col_gap = s.column_gap.to_px(s.font_size, 16.0, pad_box.width());
+            let col_gap = s.column_gap().to_px(s.font_size, 16.0, pad_box.width());
             let col_w = ((pad_box.width() - (cols - 1) as f32 * col_gap) / cols as f32).max(1.0);
             let rule_w = s
-                .column_rule_width
+                .column_rule_width()
                 .to_px(s.font_size, 16.0, pad_box.width())
                 .max(1.0);
             for c in 1..cols {
@@ -505,21 +588,21 @@ pub(crate) fn paint_children_and_scrollbars(
                         rule_w,
                         pad_box.height(),
                     ),
-                    color: s.column_rule_color,
+                    color: s.column_rule_color(),
                 });
             }
         }
     }
 
     let traps_fixed = style.is_some_and(|s| {
-        !s.transform.is_identity()
-            || !s.filter.is_empty()
-            || !s.backdrop_filter.is_empty()
+        !s.transform().is_identity()
+            || !s.filter().is_empty()
+            || !s.backdrop_filter().is_empty()
             || matches!(
-                s.contain,
+                s.contain(),
                 mango_css::values::Contain::Paint | mango_css::values::Contain::Strict
             )
-            || s.will_change
+            || s.will_change()
     });
 
     let traps_absolute = traps_fixed
@@ -527,74 +610,98 @@ pub(crate) fn paint_children_and_scrollbars(
         || style.is_some_and(|s| {
             s.position != mango_css::values::Position::Static
                 || matches!(
-                    s.contain,
+                    s.contain(),
                     mango_css::values::Contain::Layout | mango_css::values::Contain::Content
                 )
         });
 
-    let mut inline_shifts: std::collections::HashMap<mango_html::dom::NodeId, (f32, f32)> =
-        std::collections::HashMap::new();
+    let has_sticky = box_node.children.iter().any(|child| {
+        child
+            .style
+            .as_ref()
+            .is_some_and(|s| s.position == mango_css::values::Position::Sticky)
+    });
 
-    let (_max_scroll_x, _max_scroll_y) = if box_node.is_scroll_container() {
-        box_node.max_scroll()
-    } else {
-        (0.0, 0.0)
-    };
-    let base_child_offset_x = if box_node.is_scroll_container() {
-        offset_x - box_node.scroll_offset_x
-    } else {
-        offset_x
-    };
-    let base_child_offset_y = if box_node.is_scroll_container() {
-        offset_y - box_node.scroll_offset_y
-    } else {
-        offset_y
-    };
+    let mut inline_shifts: Option<std::collections::HashMap<mango_html::dom::NodeId, (f32, f32)>> =
+        None;
 
-    for child in &box_node.children {
-        if let Some(cs) = &child.style {
-            if cs.position == mango_css::values::Position::Sticky {
-                if let Some(nid) = child.node_id {
-                    inline_shifts.entry(nid).or_insert_with(|| {
-                        let (dx, dy) = sticky_shift(
-                            box_node,
-                            child,
-                            cs,
-                            pad_box,
-                            active_viewport,
-                            active_table,
-                            base_child_offset_x,
-                            base_child_offset_y,
-                            scroll_x,
-                            scroll_y,
-                            escaped_scroll_x,
-                            escaped_scroll_y,
-                            sticky_cb,
-                        );
-                        (dx - escaped_scroll_x, dy - escaped_scroll_y)
-                    });
+    if has_sticky {
+        let (_max_scroll_x, _max_scroll_y) = if box_node.is_scroll_container() {
+            box_node.max_scroll()
+        } else {
+            (0.0, 0.0)
+        };
+        let base_child_offset_x = if box_node.is_scroll_container() {
+            offset_x - box_node.scroll_offset_x
+        } else {
+            offset_x
+        };
+        let base_child_offset_y = if box_node.is_scroll_container() {
+            offset_y - box_node.scroll_offset_y
+        } else {
+            offset_y
+        };
+
+        let mut map = std::collections::HashMap::new();
+        for child in &box_node.children {
+            if let Some(cs) = &child.style {
+                if cs.position == mango_css::values::Position::Sticky {
+                    if let Some(nid) = child.node_id {
+                        map.entry(nid).or_insert_with(|| {
+                            let (dx, dy) = sticky_shift(
+                                box_node,
+                                child,
+                                cs,
+                                pad_box,
+                                active_viewport,
+                                active_table,
+                                base_child_offset_x,
+                                base_child_offset_y,
+                                scroll_x,
+                                scroll_y,
+                                escaped_scroll_x,
+                                escaped_scroll_y,
+                                sticky_cb,
+                            );
+                            (dx - escaped_scroll_x, dy - escaped_scroll_y)
+                        });
+                    }
                 }
             }
         }
+        inline_shifts = Some(map);
     }
 
     let should_escape = clips_children || box_node.is_scroll_container();
-    let mut normal_children = Vec::new();
-    let mut escaped_children = Vec::new();
-    for item in items {
-        let child = item.child;
-        let child_pos = child.style.as_ref().map(|s| s.position);
-        let is_fixed_escaped =
-            should_escape && child_pos == Some(mango_css::values::Position::Fixed) && !traps_fixed;
-        let is_absolute_escaped = should_escape
-            && child_pos == Some(mango_css::values::Position::Absolute)
-            && !traps_absolute
-            && child.containing_inline_id.is_none();
-        if is_fixed_escaped || is_absolute_escaped {
-            escaped_children.push(item);
-        } else {
-            normal_children.push(item);
+    let mut normal_children = SmallVec::<[PaintItem; 8]>::new();
+    let mut escaped_children = SmallVec::<[PaintItem; 2]>::new();
+    if should_escape {
+        for item in items {
+            let child = item.child;
+            let child_pos = child.style.as_ref().map(|s| s.position);
+            let is_fixed_escaped = should_escape
+                && child_pos == Some(mango_css::values::Position::Fixed)
+                && !traps_fixed;
+            let is_absolute_escaped = should_escape
+                && child_pos == Some(mango_css::values::Position::Absolute)
+                && !traps_absolute
+                && child.containing_inline_id.is_none();
+            let is_top_layer = (child.tag_name.as_deref() == Some("dialog")
+                && child.get_attribute("open").is_some())
+                || child.get_attribute("data-mango-popover-open") == Some("true")
+                || child.get_attribute(":popover-open") == Some("true")
+                || (child.tag_name.as_deref() == Some("select")
+                    && (child.get_attribute("open").is_some()
+                        || child.get_attribute("data-mango-open") == Some("true")
+                        || child.get_attribute(":open") == Some("true")));
+            if is_top_layer || is_fixed_escaped || is_absolute_escaped {
+                escaped_children.push(item);
+            } else {
+                normal_children.push(item);
+            }
         }
+    } else {
+        normal_children = items;
     }
 
     for item in normal_children {
@@ -639,7 +746,8 @@ pub(crate) fn paint_children_and_scrollbars(
                 child_offset_y += scroll_y;
             } else if cs.position == mango_css::values::Position::Sticky {
                 let (dx, dy) = if let Some(nid) = child.node_id
-                    && let Some(&(idx, idy)) = inline_shifts.get(&nid)
+                    && let Some(shifts) = &inline_shifts
+                    && let Some(&(idx, idy)) = shifts.get(&nid)
                 {
                     (idx + child_escaped_sx, idy + child_escaped_sy)
                 } else {
@@ -665,9 +773,23 @@ pub(crate) fn paint_children_and_scrollbars(
         }
 
         if let Some(inline_id) = child.containing_inline_id {
-            if let Some(&(idx, idy)) = inline_shifts.get(&inline_id) {
-                child_offset_x += idx;
-                child_offset_y += idy;
+            if let Some(shifts) = &inline_shifts
+                && let Some(&(idx, idy)) = shifts.get(&inline_id)
+            {
+                let is_sticky_y = child.style.as_ref().is_some_and(|s| {
+                    s.position == mango_css::values::Position::Sticky
+                        && (s.top != mango_css::values::Length::Auto || s.bottom != mango_css::values::Length::Auto)
+                });
+                let is_sticky_x = child.style.as_ref().is_some_and(|s| {
+                    s.position == mango_css::values::Position::Sticky
+                        && (s.left != mango_css::values::Length::Auto || s.right != mango_css::values::Length::Auto)
+                });
+                if !is_sticky_x {
+                    child_offset_x += idx;
+                }
+                if !is_sticky_y {
+                    child_offset_y += idy;
+                }
             }
         }
 
@@ -714,12 +836,28 @@ pub(crate) fn paint_children_and_scrollbars(
         }
 
         if let Some(inline_id) = child.containing_inline_id {
-            if let Some(&(idx, idy)) = inline_shifts.get(&inline_id) {
-                child_offset_x += idx;
-                child_offset_y += idy;
+            if let Some(shifts) = &inline_shifts
+                && let Some(&(idx, idy)) = shifts.get(&inline_id)
+            {
+                let is_sticky_y = child.style.as_ref().is_some_and(|s| {
+                    s.position == mango_css::values::Position::Sticky
+                        && (s.top != mango_css::values::Length::Auto || s.bottom != mango_css::values::Length::Auto)
+                });
+                let is_sticky_x = child.style.as_ref().is_some_and(|s| {
+                    s.position == mango_css::values::Position::Sticky
+                        && (s.left != mango_css::values::Length::Auto || s.right != mango_css::values::Length::Auto)
+                });
+                if !is_sticky_x {
+                    child_offset_x += idx;
+                }
+                if !is_sticky_y {
+                    child_offset_y += idy;
+                }
             }
         }
 
+        let child_escaped_sx = escaped_scroll_x;
+        let child_escaped_sy = escaped_scroll_y;
         render_layout_box(
             child,
             list,
@@ -730,8 +868,8 @@ pub(crate) fn paint_children_and_scrollbars(
             scroll_y,
             scroll_viewport,
             active_table,
-            escaped_scroll_x,
-            escaped_scroll_y,
+            child_escaped_sx,
+            child_escaped_sy,
             sticky_cb,
             skip_html_bg,
             skip_body_bg,

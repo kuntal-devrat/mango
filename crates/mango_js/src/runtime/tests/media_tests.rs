@@ -360,6 +360,7 @@ fn test_dom_measurement_and_layout() {
         parent.appendChild(newSpan);
         parent.setAttribute("data-test", "val");
         newSpan.textContent = "Hi";
+        if (newSpan.firstChild) newSpan.firstChild.data = "Hello";
 
         // Test takeRecords() synchronously
         var syncRecords = mo.takeRecords();
@@ -561,4 +562,350 @@ fn test_offscreen_canvas_backing_store_is_reclaimed_on_gc() {
         mango_render::get_canvas_pixels(key).is_none(),
         "offscreen canvas backing store must be reclaimed after the JS object is collected"
     );
+}
+
+#[test]
+fn test_observers_and_matchmedia_conformance() {
+    let doc = parse_html(
+        "<html><body><div id='target-box' style='width:250px;height:120px;'></div></body></html>",
+    );
+    let mut rt = JsRuntime::new(doc, 800.0, 600.0);
+    rt.execute_script(
+        r#"
+        // 1. matchMedia Conformance
+        if (typeof window.matchMedia !== 'function') throw new Error("window.matchMedia missing");
+        if (typeof window.MediaQueryList !== 'function') throw new Error("window.MediaQueryList missing");
+        if (typeof window.MediaQueryListEvent !== 'function') throw new Error("window.MediaQueryListEvent missing");
+
+        var mql1 = window.matchMedia("(min-width: 500px)");
+        if (!mql1.matches) throw new Error("min-width: 500px should match 800px viewport");
+        if (mql1.media !== "(min-width: 500px)") throw new Error("media property mismatch");
+
+        var mql2 = window.matchMedia("(max-width: 600px)");
+        if (mql2.matches) throw new Error("max-width: 600px should not match 800px viewport");
+
+        var mql3 = window.matchMedia("screen and (min-width: 700px), print");
+        if (!mql3.matches) throw new Error("screen and min-width 700px should match");
+
+        var mql4 = window.matchMedia("not print");
+        if (!mql4.matches) throw new Error("not print should match screen");
+
+        var mql5 = window.matchMedia("(prefers-color-scheme: light)");
+        if (!mql5.matches) throw new Error("prefers-color-scheme: light should match");
+
+        // Event listener dispatch
+        var changeFired = false;
+        var changeHandler = function(e) {
+            changeFired = true;
+            if (e.media !== mql1.media) throw new Error("event media mismatch");
+        };
+        mql1.addEventListener("change", changeHandler);
+        var evt = new MediaQueryListEvent("change", { media: mql1.media, matches: true });
+        mql1.dispatchEvent(evt);
+        if (!changeFired) throw new Error("MediaQueryListEvent dispatch failed");
+        mql1.removeEventListener("change", changeHandler);
+
+        // 2. IntersectionObserver Conformance
+        if (typeof window.IntersectionObserver !== 'function') throw new Error("window.IntersectionObserver missing");
+        if (typeof window.IntersectionObserverEntry !== 'function') throw new Error("window.IntersectionObserverEntry missing");
+
+        var target = document.getElementById("target-box");
+        var ioThrewRange = false;
+        try {
+            new IntersectionObserver(function() {}, { threshold: [0, 1.5] });
+        } catch(e) {
+            if (e instanceof RangeError) ioThrewRange = true;
+        }
+        if (!ioThrewRange) throw new Error("IntersectionObserver threshold > 1 must throw RangeError");
+
+        var io = new IntersectionObserver(function(entries) {}, {
+            threshold: [0.75, 0.25, 0.5],
+            rootMargin: "10px 20px"
+        });
+        if (!Object.isFrozen(io.thresholds)) throw new Error("io.thresholds must be frozen");
+        if (io.thresholds[0] !== 0.25 || io.thresholds[1] !== 0.5 || io.thresholds[2] !== 0.75) {
+            throw new Error("io.thresholds must be sorted ascending");
+        }
+        if (io.rootMargin !== "10px 20px 10px 20px") {
+            throw new Error("io.rootMargin normalization failed: " + io.rootMargin);
+        }
+
+        var ioThrewType = false;
+        try {
+            io.observe(null);
+        } catch(e) {
+            if (e instanceof TypeError) ioThrewType = true;
+        }
+        if (!ioThrewType) throw new Error("IntersectionObserver.observe(null) must throw TypeError");
+
+        io.observe(target);
+        var ioRecords = io.takeRecords();
+        if (ioRecords.length !== 1) throw new Error("io.takeRecords() should return 1 entry");
+        var ioEntry = ioRecords[0];
+        if (ioEntry.target !== target) throw new Error("ioEntry target mismatch");
+        if (!(ioEntry.boundingClientRect instanceof DOMRectReadOnly)) throw new Error("boundingClientRect must be DOMRectReadOnly");
+        if (!(ioEntry.rootBounds instanceof DOMRectReadOnly)) throw new Error("rootBounds must be DOMRectReadOnly");
+        if (!(ioEntry.intersectionRect instanceof DOMRectReadOnly)) throw new Error("intersectionRect must be DOMRectReadOnly");
+        if (typeof ioEntry.isIntersecting !== 'boolean') throw new Error("isIntersecting must be boolean");
+        if (typeof ioEntry.intersectionRatio !== 'number') throw new Error("intersectionRatio must be number");
+        io.disconnect();
+
+        // 3. ResizeObserver Conformance
+        if (typeof window.ResizeObserver !== 'function') throw new Error("window.ResizeObserver missing");
+        if (typeof window.ResizeObserverEntry !== 'function') throw new Error("window.ResizeObserverEntry missing");
+        if (typeof window.ResizeObserverSize !== 'function') throw new Error("window.ResizeObserverSize missing");
+
+        var ro = new ResizeObserver(function(entries) {});
+        var roThrewType = false;
+        try {
+            ro.observe(undefined);
+        } catch(e) {
+            if (e instanceof TypeError) roThrewType = true;
+        }
+        if (!roThrewType) throw new Error("ResizeObserver.observe(undefined) must throw TypeError");
+
+        ro.observe(target);
+        var roRecords = ro.takeRecords();
+        if (roRecords.length !== 1) throw new Error("ro.takeRecords() should return 1 entry");
+        var roEntry = roRecords[0];
+        if (roEntry.target !== target) throw new Error("roEntry target mismatch");
+        if (!(roEntry.contentRect instanceof DOMRectReadOnly)) throw new Error("roEntry.contentRect must be DOMRectReadOnly");
+        if (!Object.isFrozen(roEntry.borderBoxSize)) throw new Error("roEntry.borderBoxSize must be frozen");
+        if (!(roEntry.borderBoxSize[0] instanceof ResizeObserverSize)) throw new Error("borderBoxSize item must be ResizeObserverSize");
+        if (!Object.isFrozen(roEntry.contentBoxSize)) throw new Error("roEntry.contentBoxSize must be frozen");
+        if (!Object.isFrozen(roEntry.devicePixelContentBoxSize)) throw new Error("roEntry.devicePixelContentBoxSize must be frozen");
+        ro.disconnect();
+        var emptyRecords = ro.takeRecords();
+        if (emptyRecords.length !== 0) throw new Error("takeRecords after disconnect should be empty");
+
+        // 4. MutationObserver Conformance
+        var mo = new MutationObserver(function() {});
+        var moThrewType = false;
+        try {
+            mo.observe(null, { childList: true });
+        } catch(e) {
+            if (e instanceof TypeError) moThrewType = true;
+        }
+        if (!moThrewType) throw new Error("MutationObserver.observe(null) must throw TypeError");
+        mo.disconnect();
+        "#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn test_async_scheduling_history_and_observers() {
+    let doc = parse_html("<!DOCTYPE html><html><head></head><body></body></html>");
+    let mut rt = JsRuntime::new(doc, 800.0, 600.0);
+
+    // 1. Test Microtask vs Macrotask vs RAF ordering
+    let setup_script = r#"
+        globalThis.execOrder = [];
+        setTimeout(function() {
+            globalThis.execOrder.push("timeout_0");
+        }, 0);
+        requestAnimationFrame(function() {
+            globalThis.execOrder.push("raf");
+        });
+        queueMicrotask(function() {
+            globalThis.execOrder.push("microtask");
+        });
+        Promise.resolve().then(function() {
+            globalThis.execOrder.push("promise");
+        });
+        globalThis.execOrder.push("sync");
+    "#;
+    rt.execute_script(setup_script).unwrap();
+
+    // After synchronous script, run_jobs() executes microtasks:
+    rt.run_jobs();
+    // Then requestAnimationFrame runs before rendering/macrotask:
+    if rt.has_pending_animation_frames() {
+        rt.run_animation_frame_callbacks(16.6);
+    }
+    // Then tick() runs expired timers:
+    rt.tick();
+
+    let check_order = r#"
+        // Expected order: sync -> microtask -> promise -> raf -> timeout_0
+        var order = globalThis.execOrder.join(",");
+        if (order !== "sync,microtask,promise,raf,timeout_0") {
+            throw new Error("Execution order incorrect: " + order);
+        }
+    "#;
+    rt.execute_script(check_order).unwrap();
+
+    // 2. Test SPA History and Navigation API
+    let history_script = r##"
+        var popFired = false;
+        var popStateVal = null;
+        window.onpopstate = function(e) {
+            popFired = true;
+            popStateVal = e.state;
+        };
+
+        var hashFired = false;
+        var hashOld = null;
+        var hashNew = null;
+        window.onhashchange = function(e) {
+            hashFired = true;
+            hashOld = e.oldURL;
+            hashNew = e.newURL;
+        };
+
+        // pushState
+        history.pushState({ page: 1, tab: "summary" }, "Page 1", "/item/1");
+        if (history.length < 2) throw new Error("history.length should be at least 2");
+        if (history.state.tab !== "summary") throw new Error("history.state tab mismatch");
+        if (location.pathname !== "/item/1") throw new Error("location.pathname mismatch: " + location.pathname);
+
+        // replaceState
+        history.replaceState({ page: 1, tab: "details" }, "Page 1 Details", "/item/1#details");
+        if (history.state.tab !== "details") throw new Error("history.state after replaceState mismatch");
+        if (location.hash !== "#details") throw new Error("location.hash after replaceState mismatch: " + location.hash);
+
+        // pushState page 2
+        history.pushState({ page: 2 }, "Page 2", "/item/2#overview");
+
+        // Navigate back
+        history.go(-1);
+        if (!popFired) throw new Error("popstate event did not fire on history.go(-1)");
+        if (!popStateVal || popStateVal.tab !== "details") throw new Error("popstate state value mismatch");
+    "##;
+    rt.execute_script(history_script).unwrap();
+
+    // 3. Test Subpixel Precision for getBoundingClientRect
+    let subpixel_script = r#"
+        var div = document.createElement("div");
+        document.body.appendChild(div);
+        div._nodeId = 999;
+        // Mock subpixel bounding rect
+        globalThis._getElementRect = function(id) {
+            if (id === 999) return [12.375, 24.625, 100.5, 50.25];
+            return null;
+        };
+        var r = div.getBoundingClientRect();
+        if (r.x !== 12.375 || r.y !== 24.625 || r.width !== 100.5 || r.height !== 50.25) {
+            throw new Error("Subpixel coordinates truncated: " + JSON.stringify(r));
+        }
+        if (r.left !== 12.375 || r.top !== 24.625 || r.right !== 112.875 || r.bottom !== 74.875) {
+            throw new Error("Subpixel bounds truncated: " + JSON.stringify(r));
+        }
+    "#;
+    rt.execute_script(subpixel_script).unwrap();
+
+    // 4. Test ResizeObserver dynamic notification
+    let ro_setup = r#"
+        globalThis.roFiredCount = 0;
+        globalThis.roLastWidth = 0;
+        var roEl = document.createElement("div");
+        document.body.appendChild(roEl);
+        roEl._nodeId = 1001;
+
+        globalThis.currentW = 100;
+        globalThis.currentH = 40;
+        globalThis._getElementRect = function(id) {
+            if (id === 1001) return [0, 0, globalThis.currentW, globalThis.currentH];
+            return null;
+        };
+
+        var observer = new ResizeObserver(function(entries) {
+            globalThis.roFiredCount++;
+            globalThis.roLastWidth = entries[0].contentRect.width;
+        });
+        observer.observe(roEl);
+    "#;
+    rt.execute_script(ro_setup).unwrap();
+    rt.run_jobs();
+
+    let ro_verify_1 = r#"
+        if (globalThis.roFiredCount !== 1) throw new Error("ResizeObserver initial notification count should be 1, got: " + globalThis.roFiredCount);
+        if (globalThis.roLastWidth !== 100) throw new Error("ResizeObserver initial width should be 100, got: " + globalThis.roLastWidth);
+
+        // Mutate size
+        globalThis.currentW = 250;
+        if (typeof _mangoNotifyObservers === 'function') _mangoNotifyObservers();
+    "#;
+    rt.execute_script(ro_verify_1).unwrap();
+    rt.run_jobs();
+
+    let ro_verify_2 = r#"
+        if (globalThis.roFiredCount !== 2) throw new Error("ResizeObserver second notification count should be 2, got: " + globalThis.roFiredCount);
+        if (globalThis.roLastWidth !== 250) throw new Error("ResizeObserver updated width should be 250, got: " + globalThis.roLastWidth);
+    "#;
+    rt.execute_script(ro_verify_2).unwrap();
+}
+
+#[test]
+fn test_web_animations_api_complete() {
+    let doc = parse_html("<!DOCTYPE html><html><head></head><body><div id='target' style='opacity: 1; transform: translateX(0px);'></div></body></html>");
+    let mut rt = JsRuntime::new(doc, 800.0, 600.0);
+
+    let script = r#"
+        if (typeof Animation !== 'function') throw new Error("Animation constructor missing");
+        if (typeof KeyframeEffect !== 'function') throw new Error("KeyframeEffect constructor missing");
+
+        var el = document.getElementById("target");
+        if (!el) throw new Error("Target element missing");
+
+        // 1. Create animation via element.animate
+        var anim = el.animate([
+            { opacity: 0, transform: 'translateX(0px)' },
+            { opacity: 1, transform: 'translateX(200px)' }
+        ], { duration: 1000, easing: 'linear' });
+
+        if (!anim) throw new Error("element.animate returned null/undefined");
+        if (!(anim instanceof Animation)) throw new Error("anim must be instanceof Animation");
+        if (anim.playState !== 'running') throw new Error("anim.playState should be 'running', got: " + anim.playState);
+
+        var animations = el.getAnimations();
+        if (animations.length !== 1 || animations[0] !== anim) {
+            throw new Error("el.getAnimations() failed: " + JSON.stringify(animations));
+        }
+
+        // 2. Test currentTime setter and intermediate interpolation
+        anim.currentTime = 500;
+        if (anim.currentTime !== 500) throw new Error("anim.currentTime should be 500, got: " + anim.currentTime);
+
+        var curOpacity = el.style.getPropertyValue('opacity');
+        if (curOpacity !== '0.5') throw new Error("Intermediate opacity at 50% should be 0.5, got: " + curOpacity);
+
+        // 3. Test pause() and play()
+        anim.pause();
+        if (anim.playState !== 'paused') throw new Error("anim.pause() failed, playState: " + anim.playState);
+        anim.play();
+        if (anim.playState !== 'running') throw new Error("anim.play() failed, playState: " + anim.playState);
+
+        // 4. Test finish() and onfinish callback / finished promise
+        globalThis.finishFired = false;
+        anim.onfinish = function(evt) {
+            globalThis.finishFired = true;
+        };
+
+        globalThis.promiseResolved = false;
+        anim.finished.then(function(res) {
+            if (res === anim) globalThis.promiseResolved = true;
+        });
+
+        anim.finish();
+        if (anim.playState !== 'finished') throw new Error("anim.finish() failed, playState: " + anim.playState);
+        if (anim.currentTime !== 1000) throw new Error("anim.currentTime after finish should be 1000, got: " + anim.currentTime);
+        if (!globalThis.finishFired) throw new Error("onfinish callback did not fire");
+
+        var finalOpacity = el.style.getPropertyValue('opacity');
+        if (finalOpacity !== '1') throw new Error("Final opacity should be 1, got: " + finalOpacity);
+
+        // 5. Test cancel() reverts to snapshot
+        var anim2 = el.animate([{ opacity: 0 }], 500);
+        anim2.currentTime = 250;
+        anim2.cancel();
+        if (anim2.playState !== 'idle') throw new Error("anim2.playState after cancel should be idle");
+    "#;
+    rt.execute_script(script).unwrap();
+    rt.run_jobs();
+
+    let verify_promise = r#"
+        if (!globalThis.promiseResolved) throw new Error("anim.finished Promise did not resolve with anim");
+    "#;
+    rt.execute_script(verify_promise).unwrap();
 }

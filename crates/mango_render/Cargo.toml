@@ -24,3 +24,4 @@ euclid.workspace = true
 percent-encoding.workspace = true
 quick_cache.workspace = true
 smol_str.workspace = true
+smallvec.workspace = true

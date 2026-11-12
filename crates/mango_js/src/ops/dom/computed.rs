@@ -27,7 +27,6 @@ pub fn op_mango_get_computed_style(
         return HashMap::new();
     }
 
-    let mut sheets = Vec::new();
     fn collect_styles_recursive(
         d: &mango_html::dom::Document,
         curr: NodeId,
@@ -42,6 +41,8 @@ pub fn op_mango_get_computed_style(
                     let css_text = d.text_content(child.id);
                     if !css_text.trim().is_empty() {
                         let mut sheet = mango_css::parser::parse_stylesheet(&css_text);
+                        let base_dir = mango_css::current_document_base_dir();
+                        sheet.resolve_imports(base_dir.as_deref(), None);
                         sheet.scoping_element = d
                             .get_enclosing_shadow_root(child.id)
                             .and_then(|sr| d.get_host_for_shadow_root(sr));
@@ -59,48 +60,50 @@ pub fn op_mango_get_computed_style(
         root_of_nid = parent;
     }
 
-    let is_main_doc = root_of_nid == d.root();
-    let is_dom_dirty = state
-        .try_borrow::<crate::dom_bindings::DomDirtyFlag>()
-        .map(|d| *d.borrow())
-        .unwrap_or(true);
-    let cached_holder = state
+    let root_is_doc = root_of_nid == d.root();
+    let cached_sheets = state
         .try_borrow::<crate::dom_bindings::CachedStylesheets>()
         .cloned();
 
-    let have_cached = is_main_doc
-        && !is_dom_dirty
-        && cached_holder
-            .as_ref()
-            .and_then(|h| h.borrow().as_ref().map(|s| !s.is_empty()))
-            .unwrap_or(false);
-
-    let borrowed_cached: Option<Vec<mango_css::parser::Stylesheet>> = if have_cached {
-        cached_holder.as_ref().and_then(|h| h.borrow().clone())
-    } else {
-        if root_of_nid != d.root() {
-            collect_styles_recursive(&d, root_of_nid, &mut sheets);
-        } else {
-            collect_styles_recursive(&d, d.root(), &mut sheets);
-        }
-        if is_main_doc && let Some(ref h) = cached_holder {
-            *h.borrow_mut() = Some(sheets.clone());
-        }
-        None
-    };
-
-    let sheets_to_use = borrowed_cached.as_ref().unwrap_or(&sheets);
-    let sheet_refs: Vec<&mango_css::parser::Stylesheet> = sheets_to_use.iter().collect();
-    let mut author_order = 1000;
     let vp_w = viewport_width.unwrap_or(1280.0) as f32;
     let vp_h = viewport_height.unwrap_or(900.0) as f32;
-    let author_index = mango_css::cascade::RuleIndex::from_stylesheets_with_size(
-        &sheet_refs,
-        mango_css::cascade::Origin::Author,
-        &mut author_order,
-        vp_w,
-        vp_h,
-    );
+
+    let cs;
+    let cs_borrow;
+    let local_index;
+    let author_index: &mango_css::RuleIndex = if root_is_doc && cached_sheets.is_some() {
+        cs = cached_sheets.unwrap();
+        if cs.borrow().is_none() {
+            let mut collected = Vec::new();
+            collect_styles_recursive(&d, d.root(), &mut collected);
+            for text in &d.adopted_stylesheets {
+                let mut sheet = mango_css::parser::parse_stylesheet(text);
+                let base_dir = mango_css::current_document_base_dir();
+                sheet.resolve_imports(base_dir.as_deref(), None);
+                sheet.scoping_element = None;
+                sheet.owner_parent = Some(d.root());
+                collected.push(sheet);
+            }
+            let psi = mango_css::PageStyleIndex::from_stylesheets_with_size(collected, vp_w, vp_h);
+            *cs.borrow_mut() = Some(psi);
+        }
+        cs_borrow = cs.borrow();
+        cs_borrow.as_ref().unwrap().index()
+    } else {
+        let mut local_sheets = Vec::new();
+        collect_styles_recursive(&d, root_of_nid, &mut local_sheets);
+        for text in &d.adopted_stylesheets {
+            let mut sheet = mango_css::parser::parse_stylesheet(text);
+            let base_dir = mango_css::current_document_base_dir();
+            sheet.resolve_imports(base_dir.as_deref(), None);
+            sheet.scoping_element = None;
+            sheet.owner_parent = Some(d.root());
+            local_sheets.push(sheet);
+        }
+        local_index =
+            mango_css::PageStyleIndex::from_stylesheets_with_size(local_sheets, vp_w, vp_h);
+        local_index.index()
+    };
 
     let node_elem = d.get(nid).and_then(|n| match &n.data {
         NodeData::Element(el) => Some(el),
@@ -123,6 +126,16 @@ pub fn op_mango_get_computed_style(
     let mut shadow_sheets = Vec::new();
     if let Some(sr_id) = shadow_root_id {
         collect_styles_recursive(&d, sr_id, &mut shadow_sheets);
+        if let Some(adopted) = d.shadow_adopted_stylesheets.get(&sr_id) {
+            let host_id = d.get_host_for_shadow_root(sr_id);
+            for text in adopted {
+                let mut sheet = mango_css::parser::parse_stylesheet(text);
+                sheet.resolve_imports(None, None);
+                sheet.scoping_element = host_id;
+                sheet.owner_parent = host_id;
+                shadow_sheets.push(sheet);
+            }
+        }
     }
     let shadow_refs: Vec<&mango_css::parser::Stylesheet> = shadow_sheets.iter().collect();
     let mut shadow_order = 50000;
@@ -136,10 +149,36 @@ pub fn op_mango_get_computed_style(
         None
     };
 
-    let parent_style = d
-        .get(nid)
-        .and_then(|n| n.parent)
-        .map(|pid| mango_css::compute_style_with_index(pid, &d, &author_index, None));
+    let mut ancestors = Vec::new();
+    let mut curr = d.get(nid).and_then(|n| n.parent);
+    while let Some(pid) = curr {
+        if d.get(pid)
+            .map(|n| matches!(n.data, mango_html::dom::NodeData::Element(_)))
+            .unwrap_or(false)
+        {
+            ancestors.push(pid);
+        }
+        curr = d.get(pid).and_then(|n| n.parent);
+    }
+    ancestors.reverse();
+
+    let mut current_parent_style: Option<mango_css::computed::ComputedStyle> = None;
+    for anc in ancestors {
+        let s = mango_css::compute_style_with_index(
+            anc,
+            &d,
+            &author_index,
+            current_parent_style.as_ref(),
+        );
+        current_parent_style = Some(s);
+    }
+    let parent_style = current_parent_style;
+
+    let container_w = author_index
+        .find_container_size_for_node(nid, &d, None)
+        .map(|(w, _)| w)
+        .unwrap_or(100.0);
+    mango_css::set_context_container_size(container_w);
 
     let style = mango_css::compute_style_with_shadow_index(
         nid,
@@ -161,10 +200,10 @@ pub fn op_mango_get_computed_style(
         let anc_style = mango_css::compute_style_with_index(anc_id, &d, &author_index, None);
         let is_cb = if is_abspos {
             anc_style.position != mango_css::values::Position::Static
-                || !anc_style.transform.is_identity()
-                || anc_style.will_change
+                || !anc_style.transform().is_identity()
+                || anc_style.will_change()
                 || anc_style
-                    .will_change_properties
+                    .will_change_properties()
                     .iter()
                     .any(|p| p == "transform" || p == "perspective")
         } else {
@@ -271,9 +310,9 @@ pub fn op_mango_get_computed_style(
 
     // Text decoration & typography
     let td_line = style.text_decoration.to_css_string();
-    let td_style = style.text_decoration_style.as_str().to_string();
+    let td_style = style.text_decoration_style().as_str().to_string();
     let td_color = format_css_color(&style.resolved_text_decoration_color());
-    let td_thickness = match &style.text_decoration_thickness {
+    let td_thickness = match &style.text_decoration_thickness() {
         mango_css::values::TextDecorationThickness::Auto => "auto".to_string(),
         mango_css::values::TextDecorationThickness::FromFont => "from-font".to_string(),
         mango_css::values::TextDecorationThickness::Length(l) => {
@@ -291,7 +330,7 @@ pub fn op_mango_get_computed_style(
     let td_shorthand = if td_line == "none"
         && td_thickness == "auto"
         && td_style == "solid"
-        && style.text_decoration_color.is_none()
+        && style.text_decoration_color().is_none()
     {
         "none".to_string()
     } else {
@@ -305,7 +344,7 @@ pub fn op_mango_get_computed_style(
         if td_style != "solid" {
             parts.push(td_style);
         }
-        if style.text_decoration_color.is_some() {
+        if style.text_decoration_color().is_some() {
             parts.push(td_color);
         }
         if parts.is_empty() {
@@ -317,12 +356,21 @@ pub fn op_mango_get_computed_style(
     map.insert("text-decoration".to_string(), td_shorthand);
 
     // Position & Insets
-    let pos_str = match style.position {
-        mango_css::values::Position::Static => "static",
-        mango_css::values::Position::Relative => "relative",
-        mango_css::values::Position::Absolute => "absolute",
-        mango_css::values::Position::Fixed => "fixed",
-        mango_css::values::Position::Sticky => "sticky",
+    // CSS Position 4 § 3: When an element is in the top layer, its position property
+    // computes to absolute (unless its specified value is fixed).
+    let is_top_layer = node_elem
+        .map(|el| el.get_attribute("data-mango-modal") == Some("true"))
+        .unwrap_or(false);
+    let pos_str = if is_top_layer && style.position != mango_css::values::Position::Fixed {
+        "absolute"
+    } else {
+        match style.position {
+            mango_css::values::Position::Static => "static",
+            mango_css::values::Position::Relative => "relative",
+            mango_css::values::Position::Absolute => "absolute",
+            mango_css::values::Position::Fixed => "fixed",
+            mango_css::values::Position::Sticky => "sticky",
+        }
     };
     map.insert("position".to_string(), pos_str.to_string());
     let top_str = format_css_length(&style.top, style.font_size, style.root_font_size, None);
@@ -334,10 +382,20 @@ pub fn op_mango_get_computed_style(
     map.insert("bottom".to_string(), bottom_str.clone());
     map.insert("left".to_string(), left_str.clone());
 
-    map.insert("inset-block-start".to_string(), top_str.clone());
-    map.insert("inset-block-end".to_string(), bottom_str.clone());
-    map.insert("inset-inline-start".to_string(), left_str.clone());
-    map.insert("inset-inline-end".to_string(), right_str.clone());
+    let ibs_len = style.inset_block_start().unwrap_or(style.top);
+    let ibe_len = style.inset_block_end().unwrap_or(style.bottom);
+    let iis_len = style.inset_inline_start().unwrap_or(style.left);
+    let iie_len = style.inset_inline_end().unwrap_or(style.right);
+
+    let ibs_str = format_css_length(&ibs_len, style.font_size, style.root_font_size, None);
+    let ibe_str = format_css_length(&ibe_len, style.font_size, style.root_font_size, None);
+    let iis_str = format_css_length(&iis_len, style.font_size, style.root_font_size, None);
+    let iie_str = format_css_length(&iie_len, style.font_size, style.root_font_size, None);
+
+    map.insert("inset-block-start".to_string(), ibs_str);
+    map.insert("inset-block-end".to_string(), ibe_str);
+    map.insert("inset-inline-start".to_string(), iis_str);
+    map.insert("inset-inline-end".to_string(), iie_str);
     let inset_shorthand = serialize_4_box(&top_str, &right_str, &bottom_str, &left_str);
     map.insert("inset".to_string(), inset_shorthand);
     map.insert("overlay".to_string(), "none".to_string());
@@ -392,16 +450,26 @@ pub fn op_mango_get_computed_style(
     };
     map.insert(
         "width".to_string(),
-        match used_w {
-            Some(w) => format!("{w:.0}px"),
-            None => format_css_length(&style.width, style.font_size, style.root_font_size, cb_w),
+        match &style.width {
+            mango_css::values::Length::Auto | mango_css::values::Length::Stretch => match used_w {
+                Some(w) => format!("{w:.0}px"),
+                None => {
+                    format_css_length(&style.width, style.font_size, style.root_font_size, cb_w)
+                }
+            },
+            l => format_css_length(l, style.font_size, style.root_font_size, cb_w),
         },
     );
     map.insert(
         "height".to_string(),
-        match used_h {
-            Some(h) => format!("{h:.0}px"),
-            None => format_css_length(&style.height, style.font_size, style.root_font_size, None),
+        match &style.height {
+            mango_css::values::Length::Auto | mango_css::values::Length::Stretch => match used_h {
+                Some(h) => format!("{h:.0}px"),
+                None => {
+                    format_css_length(&style.height, style.font_size, style.root_font_size, None)
+                }
+            },
+            l => format_css_length(l, style.font_size, style.root_font_size, None),
         },
     );
     map.insert(
@@ -471,7 +539,7 @@ pub fn op_mango_get_computed_style(
     map.insert("margin-left".to_string(), ml.clone());
     let margin_shorthand = serialize_4_box(&mt, &mr, &mb, &ml);
     map.insert("margin".to_string(), margin_shorthand);
-    map.insert("margin-trim".to_string(), style.margin_trim.clone());
+    map.insert("margin-trim".to_string(), style.margin_trim().to_string());
 
     // Paddings
     let pt = format_padding_length(
@@ -505,23 +573,44 @@ pub fn op_mango_get_computed_style(
     let padding_shorthand = serialize_4_box(&pt, &pr, &pb, &pl);
     map.insert("padding".to_string(), padding_shorthand);
 
+#[inline]
+fn format_border_or_outline_width(w: f32) -> String {
+    if w <= 0.0 {
+        "0px".to_string()
+    } else if w < 1.0 {
+        "1px".to_string()
+    } else {
+        format!("{}px", w.floor() as u32)
+    }
+}
+
+#[inline]
+fn snap_as_line_width(val: f32) -> String {
+    let sign = if val < 0.0 { -1.0 } else { 1.0 };
+    let mag = val.abs();
+    if mag == 0.0 {
+        "0px".to_string()
+    } else if mag < 1.0 {
+        if sign < 0.0 {
+            "-1px".to_string()
+        } else {
+            "1px".to_string()
+        }
+    } else {
+        format!("{}px", (sign * mag.floor()) as i32)
+    }
+}
+
     // Borders
-    map.insert(
-        "border-top-width".to_string(),
-        format!("{:.0}px", style.border_top_width),
-    );
-    map.insert(
-        "border-right-width".to_string(),
-        format!("{:.0}px", style.border_right_width),
-    );
-    map.insert(
-        "border-bottom-width".to_string(),
-        format!("{:.0}px", style.border_bottom_width),
-    );
-    map.insert(
-        "border-left-width".to_string(),
-        format!("{:.0}px", style.border_left_width),
-    );
+    let btw = format_border_or_outline_width(style.border_top_width);
+    let brw = format_border_or_outline_width(style.border_right_width);
+    let bbw = format_border_or_outline_width(style.border_bottom_width);
+    let blw = format_border_or_outline_width(style.border_left_width);
+    map.insert("border-top-width".to_string(), btw.clone());
+    map.insert("border-right-width".to_string(), brw.clone());
+    map.insert("border-bottom-width".to_string(), bbw.clone());
+    map.insert("border-left-width".to_string(), blw.clone());
+    map.insert("border-width".to_string(), serialize_4_box(&btw, &brw, &bbw, &blw));
     map.insert(
         "border-top-color".to_string(),
         format_css_color(&style.border_top_color),
@@ -563,15 +652,6 @@ pub fn op_mango_get_computed_style(
             format_css_color(&style.border_top_color),
         );
     }
-    if style.border_top_width == style.border_right_width
-        && style.border_right_width == style.border_bottom_width
-        && style.border_bottom_width == style.border_left_width
-    {
-        map.insert(
-            "border-width".to_string(),
-            format!("{:.0}px", style.border_top_width),
-        );
-    }
     if style.border_top_style == style.border_right_style
         && style.border_right_style == style.border_bottom_style
         && style.border_bottom_style == style.border_left_style
@@ -582,8 +662,25 @@ pub fn op_mango_get_computed_style(
         );
     }
 
+    map.insert(
+        "outline-style".to_string(),
+        format_border_style(style.outline_style()).to_string(),
+    );
+    map.insert(
+        "outline-width".to_string(),
+        format_border_or_outline_width(style.outline_width()),
+    );
+    map.insert(
+        "outline-color".to_string(),
+        format_css_color(&style.outline_color()),
+    );
+    map.insert(
+        "outline-offset".to_string(),
+        snap_as_line_width(style.outline_offset()),
+    );
+
     // Flexbox
-    let fd_str = match style.flex_direction {
+    let fd_str = match style.flex_direction() {
         mango_css::values::FlexDirection::Row => "row",
         mango_css::values::FlexDirection::RowReverse => "row-reverse",
         mango_css::values::FlexDirection::Column => "column",
@@ -591,7 +688,7 @@ pub fn op_mango_get_computed_style(
     };
     map.insert("flex-direction".to_string(), fd_str.to_string());
 
-    let fw_str = match style.flex_wrap {
+    let fw_str = match style.flex_wrap() {
         mango_css::values::FlexWrap::NoWrap => "nowrap",
         mango_css::values::FlexWrap::Wrap => "wrap",
         mango_css::values::FlexWrap::WrapReverse => "wrap-reverse",
@@ -600,21 +697,21 @@ pub fn op_mango_get_computed_style(
     };
     map.insert("flex-wrap".to_string(), fw_str.to_string());
 
-    let fg_str = if style.flex_grow.fract() == 0.0 {
-        format!("{:.0}", style.flex_grow)
+    let fg_str = if style.flex_grow().fract() == 0.0 {
+        format!("{:.0}", style.flex_grow())
     } else {
-        format!("{}", style.flex_grow)
+        format!("{}", style.flex_grow())
     };
     map.insert("flex-grow".to_string(), fg_str.clone());
 
-    let fs_str = if style.flex_shrink.fract() == 0.0 {
-        format!("{:.0}", style.flex_shrink)
+    let fs_str = if style.flex_shrink().fract() == 0.0 {
+        format!("{:.0}", style.flex_shrink())
     } else {
-        format!("{}", style.flex_shrink)
+        format!("{}", style.flex_shrink())
     };
     map.insert("flex-shrink".to_string(), fs_str.clone());
 
-    let flex_basis_str = match &style.flex_basis {
+    let flex_basis_str = match &style.flex_basis() {
         mango_css::values::Length::Px(px) => {
             let clamped = px.max(0.0);
             let rounded = (clamped * 1000.0).round() / 1000.0;
@@ -634,7 +731,7 @@ pub fn op_mango_get_computed_style(
         mango_css::values::Length::Calc(calc) => {
             if calc.has_percent {
                 format_css_length(
-                    &style.flex_basis,
+                    &style.flex_basis(),
                     style.font_size,
                     style.root_font_size,
                     None,
@@ -655,7 +752,7 @@ pub fn op_mango_get_computed_style(
         }
         mango_css::values::Length::Math(_) => {
             let px = style
-                .flex_basis
+                .flex_basis()
                 .to_px(style.font_size, style.root_font_size, cb_w.unwrap_or(0.0))
                 .max(0.0);
             let rounded = (px * 1000.0).round() / 1000.0;
@@ -666,7 +763,7 @@ pub fn op_mango_get_computed_style(
             }
         }
         _ => format_css_length(
-            &style.flex_basis,
+            &style.flex_basis(),
             style.font_size,
             style.root_font_size,
             None,
@@ -681,13 +778,20 @@ pub fn op_mango_get_computed_style(
     map.insert("flex-flow".to_string(), flex_flow_shorthand);
 
     let flc_str = style
-        .flex_line_count
+        .flex_line_count()
         .map(|c| c.to_string())
         .unwrap_or_else(|| "1".to_string());
     map.insert("flex-line-count".to_string(), flc_str);
-    map.insert("order".to_string(), style.order.to_string());
+    map.insert("order".to_string(), style.order().to_string());
 
     format_flex_alignment_overflow_custom(&style, cb_w, &mut map);
+
+    for (k, v) in style.custom_properties.iter() {
+        map.insert(k.clone(), v.to_css_string());
+    }
+    for (k, v) in &style.local_custom_properties {
+        map.insert(k.clone(), v.to_css_string());
+    }
 
     map
 }

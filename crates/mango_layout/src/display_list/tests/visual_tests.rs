@@ -10,10 +10,10 @@ use super::super::*;
 #[test]
 fn test_outline_display_command() {
     let mut style = ComputedStyle::default();
-    style.outline_width = 2.0;
-    style.outline_style = mango_css::values::BorderStyle::Solid;
-    style.outline_color = Color::RED;
-    style.outline_offset = 3.0;
+    style.rare_layout_mut().outline_width = 2.0;
+    style.rare_layout_mut().outline_style = mango_css::values::BorderStyle::Solid;
+    style.rare_layout_mut().outline_color = Color::RED;
+    style.rare_layout_mut().outline_offset = 3.0;
 
     let mut box_node = LayoutBox::new(BoxType::BlockNode, Some(style.into()));
     box_node.dimensions.content = Rect::new(50.0, 50.0, 200.0, 100.0);
@@ -46,6 +46,45 @@ fn test_outline_display_command() {
         assert_eq!(widths.left, 2.0);
     } else {
         panic!("Expected DrawBorder");
+    }
+}
+
+#[test]
+fn test_focus_visible_dual_ring_outline() {
+    let mut style = ComputedStyle::default();
+    style.rare_layout_mut().outline_width = 2.0;
+    style.rare_layout_mut().outline_style = mango_css::values::BorderStyle::Solid;
+    style.rare_layout_mut().outline_color = Color::rgb(0, 95, 204); // #005fcc Chromium focus ring
+    style.rare_layout_mut().outline_offset = 1.0;
+
+    let mut box_node = LayoutBox::new(BoxType::BlockNode, Some(style.into()));
+    box_node.dimensions.content = Rect::new(50.0, 50.0, 200.0, 100.0);
+
+    let dl = build_display_list(&box_node);
+    let border_cmds: Vec<&DisplayCommand> = dl
+        .iter()
+        .filter(|cmd| matches!(cmd, DisplayCommand::DrawBorder { .. }))
+        .collect();
+    assert_eq!(
+        border_cmds.len(),
+        2,
+        "Should emit 2 DrawBorder commands for the focus-visible dual-ring outline"
+    );
+
+    // 1. Inner white contrast ring (gap)
+    if let DisplayCommand::DrawBorder { color, widths, .. } = border_cmds[0] {
+        assert_eq!(*color, Color::WHITE);
+        assert_eq!(widths.top, 1.0);
+    } else {
+        panic!("Expected DrawBorder for inner ring");
+    }
+
+    // 2. Outer #005fcc focus ring
+    if let DisplayCommand::DrawBorder { color, widths, .. } = border_cmds[1] {
+        assert_eq!(*color, Color::rgb(0, 95, 204));
+        assert_eq!(widths.top, 2.0);
+    } else {
+        panic!("Expected DrawBorder for outer ring");
     }
 }
 
@@ -166,7 +205,7 @@ fn test_video_and_audio_display_commands() {
             duration: 90.0,
             intrinsic_width: 640.0,
             intrinsic_height: 360.0,
-            poster_pixels: Some(vec![0xFF00FF; 100]),
+            poster_pixels: Some(vec![0xFF00FF; 100].into()),
             poster_width: 10,
             poster_height: 10,
         },
@@ -502,14 +541,14 @@ fn test_visual_effects_display_commands() {
     use mango_css::values::{BlendMode, ClipPath, FilterFunction, Length};
 
     let mut style = ComputedStyle::default();
-    style.mix_blend_mode = BlendMode::Multiply;
-    style.clip_path = ClipPath::Circle {
+    style.rare_box_mut().mix_blend_mode = BlendMode::Multiply;
+    style.rare_box_mut().clip_path = ClipPath::Circle {
         radius: Length::Px(25.0),
         center_x: Length::Percent(50.0),
         center_y: Length::Percent(50.0),
     };
-    style.filter = vec![FilterFunction::Blur(4.0)];
-    style.backdrop_filter = vec![FilterFunction::Blur(8.0)];
+    style.rare_box_mut().filter = vec![FilterFunction::Blur(4.0)];
+    style.rare_box_mut().backdrop_filter = vec![FilterFunction::Blur(8.0)];
 
     let mut b = LayoutBox::new(BoxType::BlockNode, Some(style.into()));
     b.dimensions.content = Rect::new(0.0, 0.0, 100.0, 100.0);

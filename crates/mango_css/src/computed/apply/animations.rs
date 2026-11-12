@@ -3,8 +3,9 @@
 use crate::computed::custom_props::is_current_color;
 use crate::computed::style::ComputedStyle;
 use crate::values::{
-    Animation, AnimationDirection, AnimationFillMode, AnimationIterationCount, AnimationPlayState,
-    Float, Isolation, Length, TextAlign, Transition, Value, VerticalAlign,
+    Animation, AnimationComposition, AnimationDirection, AnimationFillMode,
+    AnimationIterationCount, AnimationPlayState, Float, Isolation, Length, TextAlign, Transition,
+    Value, VerticalAlign,
 };
 
 #[inline]
@@ -34,10 +35,9 @@ fn apply_transition_longhand(style: &mut ComputedStyle, prop: &str, val: &Value)
     if values.is_empty() {
         return;
     }
-    if style.transitions.len() < values.len() {
-        style
-            .transitions
-            .resize(values.len(), Transition::default());
+    let rare = style.rare_animation_mut();
+    if rare.transitions.len() < values.len() {
+        rare.transitions.resize(values.len(), Transition::default());
     }
 
     let time_ms = |v: &Value| -> Option<f32> {
@@ -48,13 +48,11 @@ fn apply_transition_longhand(style: &mut ComputedStyle, prop: &str, val: &Value)
         }
     };
 
+    let rare = style.rare_animation_mut();
+    let num_trans = rare.transitions.len();
     for (i, value) in values.iter().enumerate() {
-        let idx = if i < style.transitions.len() {
-            i
-        } else {
-            i % style.transitions.len()
-        };
-        let entry = &mut style.transitions[idx];
+        let idx = if i < num_trans { i } else { i % num_trans };
+        let entry = &mut rare.transitions[idx];
         match prop {
             "transition-property" => {
                 if let Value::Keyword(k) | Value::String(k) = value {
@@ -91,7 +89,7 @@ fn apply_animation_longhand(style: &mut ComputedStyle, prop: &str, val: &Value) 
         && let Value::Keyword(k) = val
         && k.eq_ignore_ascii_case("none")
     {
-        style.animations.clear();
+        style.rare_animation_mut().animations.clear();
         return;
     }
 
@@ -102,17 +100,16 @@ fn apply_animation_longhand(style: &mut ComputedStyle, prop: &str, val: &Value) 
     if values.is_empty() {
         return;
     }
-    if style.animations.len() < values.len() {
-        style.animations.resize(values.len(), Animation::default());
+    let rare = style.rare_animation_mut();
+    if rare.animations.len() < values.len() {
+        rare.animations.resize(values.len(), Animation::default());
     }
 
+    let rare = style.rare_animation_mut();
+    let num_anims = rare.animations.len();
     for (i, value) in values.iter().enumerate() {
-        let idx = if i < style.animations.len() {
-            i
-        } else {
-            i % style.animations.len()
-        };
-        let entry = &mut style.animations[idx];
+        let idx = if i < num_anims { i } else { i % num_anims };
+        let entry = &mut rare.animations[idx];
         match prop {
             "animation-name" => {
                 if let Value::Keyword(k) | Value::String(k) = value {
@@ -174,6 +171,15 @@ fn apply_animation_longhand(style: &mut ComputedStyle, prop: &str, val: &Value) 
                     };
                 }
             }
+            "animation-composition" => {
+                if let Value::Keyword(k) | Value::String(k) = value {
+                    entry.composition = match k.to_ascii_lowercase().as_str() {
+                        "add" => AnimationComposition::Add,
+                        "accumulate" => AnimationComposition::Accumulate,
+                        _ => AnimationComposition::Replace,
+                    };
+                }
+            }
             _ => {}
         }
     }
@@ -183,19 +189,19 @@ fn apply_animation_longhand(style: &mut ComputedStyle, prop: &str, val: &Value) 
 pub(crate) fn apply_animation_property(style: &mut ComputedStyle, prop: &str, val: &Value) -> bool {
     match prop {
         "isolation" => match val {
-            Value::Isolation(iso) => style.isolation = *iso,
+            Value::Isolation(iso) => style.rare_box_mut().isolation = *iso,
             Value::Keyword(k) => {
                 if let Some(iso) = Isolation::parse(k) {
-                    style.isolation = iso;
+                    style.rare_box_mut().isolation = iso;
                 }
             }
             _ => {}
         },
         "container-type" => match val {
-            Value::ContainerType(ct) => style.container_type = *ct,
+            Value::ContainerType(ct) => style.rare_layout_mut().container_type = *ct,
             Value::Keyword(k) | Value::String(k) => {
                 if let Some(ct) = crate::values::ContainerType::parse(k) {
-                    style.container_type = ct;
+                    style.rare_layout_mut().container_type = ct;
                 }
             }
             _ => {}
@@ -203,9 +209,9 @@ pub(crate) fn apply_animation_property(style: &mut ComputedStyle, prop: &str, va
         "container-name" => match val {
             Value::String(s) | Value::Keyword(s) => {
                 if s.eq_ignore_ascii_case("none") {
-                    style.container_name = None;
+                    style.rare_layout_mut().container_name = None;
                 } else {
-                    style.container_name = Some(s.clone());
+                    style.rare_layout_mut().container_name = Some(s.clone());
                 }
             }
             _ => {}
@@ -213,45 +219,55 @@ pub(crate) fn apply_animation_property(style: &mut ComputedStyle, prop: &str, va
 
         // Transform properties
         "transform" => match val {
-            Value::Transform(t) => style.transform = t.clone(),
+            Value::Transform(t) => style.rare_box_mut().transform = t.clone(),
             Value::Keyword(k) if k.eq_ignore_ascii_case("none") => {
-                style.transform = crate::values::Transform::default();
+                style.rare_box_mut().transform = crate::values::Transform::default();
             }
             _ => {}
         },
         "transform-origin-x" => match val {
-            Value::Length(l) => style.transform_origin_x = *l,
-            Value::Float(Float::Left) => style.transform_origin_x = Length::Percent(0.0),
-            Value::Float(Float::Right) => style.transform_origin_x = Length::Percent(100.0),
-            Value::TextAlign(TextAlign::Center) => style.transform_origin_x = Length::Percent(50.0),
+            Value::Length(l) => style.rare_box_mut().transform_origin_x = *l,
+            Value::Float(Float::Left) => {
+                style.rare_box_mut().transform_origin_x = Length::Percent(0.0)
+            }
+            Value::Float(Float::Right) => {
+                style.rare_box_mut().transform_origin_x = Length::Percent(100.0)
+            }
+            Value::TextAlign(TextAlign::Center) => {
+                style.rare_box_mut().transform_origin_x = Length::Percent(50.0)
+            }
             Value::Keyword(k) | Value::String(k) => match k.to_ascii_lowercase().as_str() {
-                "left" => style.transform_origin_x = Length::Percent(0.0),
-                "center" => style.transform_origin_x = Length::Percent(50.0),
-                "right" => style.transform_origin_x = Length::Percent(100.0),
+                "left" => style.rare_box_mut().transform_origin_x = Length::Percent(0.0),
+                "center" => style.rare_box_mut().transform_origin_x = Length::Percent(50.0),
+                "right" => style.rare_box_mut().transform_origin_x = Length::Percent(100.0),
                 _ => {}
             },
             _ => {}
         },
         "transform-origin-y" => match val {
-            Value::Length(l) => style.transform_origin_y = *l,
-            Value::TextAlign(TextAlign::Center) => style.transform_origin_y = Length::Percent(50.0),
+            Value::Length(l) => style.rare_box_mut().transform_origin_y = *l,
+            Value::TextAlign(TextAlign::Center) => {
+                style.rare_box_mut().transform_origin_y = Length::Percent(50.0)
+            }
             Value::VerticalAlign(VerticalAlign::Top) => {
-                style.transform_origin_y = Length::Percent(0.0)
+                style.rare_box_mut().transform_origin_y = Length::Percent(0.0)
             }
             Value::VerticalAlign(VerticalAlign::Bottom) => {
-                style.transform_origin_y = Length::Percent(100.0)
+                style.rare_box_mut().transform_origin_y = Length::Percent(100.0)
             }
             Value::Keyword(k) | Value::String(k) => match k.to_ascii_lowercase().as_str() {
-                "top" => style.transform_origin_y = Length::Percent(0.0),
-                "center" => style.transform_origin_y = Length::Percent(50.0),
-                "bottom" => style.transform_origin_y = Length::Percent(100.0),
+                "top" => style.rare_box_mut().transform_origin_y = Length::Percent(0.0),
+                "center" => style.rare_box_mut().transform_origin_y = Length::Percent(50.0),
+                "bottom" => style.rare_box_mut().transform_origin_y = Length::Percent(100.0),
                 _ => {}
             },
             _ => {}
         },
         "transform-origin-z" => match val {
-            Value::Length(l) => style.transform_origin_z = *l,
-            Value::Number(n) if *n == 0.0 => style.transform_origin_z = Length::Px(0.0),
+            Value::Length(l) => style.rare_box_mut().transform_origin_z = *l,
+            Value::Number(n) if *n == 0.0 => {
+                style.rare_box_mut().transform_origin_z = Length::Px(0.0)
+            }
             _ => {}
         },
         "transform-origin" => {
@@ -306,60 +322,60 @@ pub(crate) fn apply_animation_property(style: &mut ComputedStyle, prop: &str, va
                 1 => {
                     let item = &items[0];
                     if is_y_keyword(item) {
-                        style.transform_origin_x = Length::Percent(50.0);
+                        style.rare_box_mut().transform_origin_x = Length::Percent(50.0);
                         if let Some(y) = parse_y(item) {
-                            style.transform_origin_y = y;
+                            style.rare_box_mut().transform_origin_y = y;
                         }
                     } else {
                         if let Some(x) = parse_x(item) {
-                            style.transform_origin_x = x;
+                            style.rare_box_mut().transform_origin_x = x;
                         }
-                        style.transform_origin_y = Length::Percent(50.0);
+                        style.rare_box_mut().transform_origin_y = Length::Percent(50.0);
                     }
-                    style.transform_origin_z = Length::Px(0.0);
+                    style.rare_box_mut().transform_origin_z = Length::Px(0.0);
                 }
                 2 => {
                     let (item1, item2) = (&items[0], &items[1]);
                     if is_y_keyword(item1) || is_x_keyword(item2) {
                         if let Some(y) = parse_y(item1) {
-                            style.transform_origin_y = y;
+                            style.rare_box_mut().transform_origin_y = y;
                         }
                         if let Some(x) = parse_x(item2) {
-                            style.transform_origin_x = x;
+                            style.rare_box_mut().transform_origin_x = x;
                         }
                     } else {
                         if let Some(x) = parse_x(item1) {
-                            style.transform_origin_x = x;
+                            style.rare_box_mut().transform_origin_x = x;
                         }
                         if let Some(y) = parse_y(item2) {
-                            style.transform_origin_y = y;
+                            style.rare_box_mut().transform_origin_y = y;
                         }
                     }
-                    style.transform_origin_z = Length::Px(0.0);
+                    style.rare_box_mut().transform_origin_z = Length::Px(0.0);
                 }
                 3.. => {
                     let (item1, item2, item3) = (&items[0], &items[1], &items[2]);
                     if is_y_keyword(item1) || is_x_keyword(item2) {
                         if let Some(y) = parse_y(item1) {
-                            style.transform_origin_y = y;
+                            style.rare_box_mut().transform_origin_y = y;
                         }
                         if let Some(x) = parse_x(item2) {
-                            style.transform_origin_x = x;
+                            style.rare_box_mut().transform_origin_x = x;
                         }
                     } else {
                         if let Some(x) = parse_x(item1) {
-                            style.transform_origin_x = x;
+                            style.rare_box_mut().transform_origin_x = x;
                         }
                         if let Some(y) = parse_y(item2) {
-                            style.transform_origin_y = y;
+                            style.rare_box_mut().transform_origin_y = y;
                         }
                     }
                     if let Value::Length(z) = item3 {
-                        style.transform_origin_z = *z;
+                        style.rare_box_mut().transform_origin_z = *z;
                     } else if let Value::Number(n) = item3
                         && *n == 0.0
                     {
-                        style.transform_origin_z = Length::Px(0.0);
+                        style.rare_box_mut().transform_origin_z = Length::Px(0.0);
                     }
                 }
                 _ => {}
@@ -379,17 +395,20 @@ pub(crate) fn apply_animation_property(style: &mut ComputedStyle, prop: &str, va
         | "animation-iteration-count"
         | "animation-direction"
         | "animation-fill-mode"
-        | "animation-play-state" => {
+        | "animation-play-state"
+        | "animation-composition" => {
             apply_animation_longhand(style, prop, val);
         }
         "will-change" => match val {
             Value::Keyword(k) if k.eq_ignore_ascii_case("auto") => {
-                style.will_change = false;
-                style.will_change_properties.clear();
+                let rare = style.rare_animation_mut();
+                rare.will_change = false;
+                rare.will_change_properties.clear();
             }
             Value::Keyword(k) => {
-                style.will_change = true;
-                style.will_change_properties = vec![k.clone()];
+                let rare = style.rare_animation_mut();
+                rare.will_change = true;
+                rare.will_change_properties = vec![k.clone()];
             }
             Value::List(items) => {
                 let mut props = Vec::new();
@@ -400,39 +419,44 @@ pub(crate) fn apply_animation_property(style: &mut ComputedStyle, prop: &str, va
                         props.push(k.clone());
                     }
                 }
-                style.will_change = !props.is_empty();
-                style.will_change_properties = props;
+                let rare = style.rare_animation_mut();
+                rare.will_change = !props.is_empty();
+                rare.will_change_properties = props;
             }
             _ => {
-                style.will_change = true;
+                style.rare_animation_mut().will_change = true;
             }
         },
         "aspect-ratio" => match val {
-            Value::Number(n) if *n > 0.0 => style.aspect_ratio = Some(*n),
-            Value::Keyword(k) if k.eq_ignore_ascii_case("auto") => style.aspect_ratio = None,
+            Value::Number(n) if *n > 0.0 => style.rare_box_mut().aspect_ratio = Some(*n),
+            Value::Keyword(k) if k.eq_ignore_ascii_case("auto") => {
+                style.rare_box_mut().aspect_ratio = None
+            }
             Value::List(items) if items.len() >= 2 => {
                 if let (Value::Number(w), Value::Number(h)) = (&items[0], &items[items.len() - 1])
                     && *h > 0.0
                 {
-                    style.aspect_ratio = Some(*w / *h);
+                    style.rare_box_mut().aspect_ratio = Some(*w / *h);
                 }
             }
             _ => {}
         },
         "object-fit" => match val {
-            Value::ObjectFit(of) => style.object_fit = *of,
+            Value::ObjectFit(of) => style.rare_box_mut().object_fit = *of,
             Value::BackgroundSize(crate::values::BackgroundSize::Cover) => {
-                style.object_fit = crate::values::ObjectFit::Cover;
+                style.rare_box_mut().object_fit = crate::values::ObjectFit::Cover;
             }
             Value::BackgroundSize(crate::values::BackgroundSize::Contain) => {
-                style.object_fit = crate::values::ObjectFit::Contain;
+                style.rare_box_mut().object_fit = crate::values::ObjectFit::Contain;
             }
             Value::Keyword(k) => match k.to_ascii_lowercase().as_str() {
-                "fill" => style.object_fit = crate::values::ObjectFit::Fill,
-                "contain" => style.object_fit = crate::values::ObjectFit::Contain,
-                "cover" => style.object_fit = crate::values::ObjectFit::Cover,
-                "none" => style.object_fit = crate::values::ObjectFit::None,
-                "scale-down" => style.object_fit = crate::values::ObjectFit::ScaleDown,
+                "fill" => style.rare_box_mut().object_fit = crate::values::ObjectFit::Fill,
+                "contain" => style.rare_box_mut().object_fit = crate::values::ObjectFit::Contain,
+                "cover" => style.rare_box_mut().object_fit = crate::values::ObjectFit::Cover,
+                "none" => style.rare_box_mut().object_fit = crate::values::ObjectFit::None,
+                "scale-down" => {
+                    style.rare_box_mut().object_fit = crate::values::ObjectFit::ScaleDown
+                }
                 _ => {}
             },
             _ => {}
@@ -440,33 +464,33 @@ pub(crate) fn apply_animation_property(style: &mut ComputedStyle, prop: &str, va
         "object-position" => match val {
             Value::List(items) if items.len() >= 2 => {
                 if let (Value::Length(x), Value::Length(y)) = (&items[0], &items[1]) {
-                    style.object_position = (*x, *y);
+                    style.rare_box_mut().object_position = (*x, *y);
                 }
             }
             Value::Length(l) => {
-                style.object_position = (*l, *l);
+                style.rare_box_mut().object_position = (*l, *l);
             }
             _ => {}
         },
         "accent-color" => {
             if is_current_color(val) {
-                style.accent_color = Some(style.color);
+                style.rare_box_mut().accent_color = Some(style.color);
             } else if let Value::Color(c) = val {
-                style.accent_color = Some(*c);
+                style.rare_box_mut().accent_color = Some(*c);
             } else if let Value::Keyword(k) | Value::String(k) = val {
                 if k.eq_ignore_ascii_case("auto") {
-                    style.accent_color = None;
+                    style.rare_box_mut().accent_color = None;
                 } else if let Some(c) = Value::parse_color(k) {
-                    style.accent_color = Some(c);
+                    style.rare_box_mut().accent_color = Some(c);
                 }
             }
         }
         "anchor-name" => match val {
             Value::Keyword(k) | Value::String(k) => {
                 if k.eq_ignore_ascii_case("none") {
-                    style.anchor_name = None;
+                    style.rare_layout_mut().anchor_name = None;
                 } else {
-                    style.anchor_name = Some(k.clone());
+                    style.rare_layout_mut().anchor_name = Some(k.clone());
                 }
             }
             _ => {}
@@ -474,9 +498,9 @@ pub(crate) fn apply_animation_property(style: &mut ComputedStyle, prop: &str, va
         "position-anchor" => match val {
             Value::Keyword(k) | Value::String(k) => {
                 if k.eq_ignore_ascii_case("auto") {
-                    style.position_anchor = None;
+                    style.rare_layout_mut().position_anchor = None;
                 } else {
-                    style.position_anchor = Some(k.clone());
+                    style.rare_layout_mut().position_anchor = Some(k.clone());
                 }
             }
             _ => {}
@@ -484,9 +508,9 @@ pub(crate) fn apply_animation_property(style: &mut ComputedStyle, prop: &str, va
         "position-try-fallbacks" | "position-try-options" => match val {
             Value::Keyword(k) | Value::String(k) => {
                 if k.eq_ignore_ascii_case("none") {
-                    style.position_try_fallbacks.clear();
+                    style.rare_layout_mut().position_try_fallbacks.clear();
                 } else {
-                    style.position_try_fallbacks = k
+                    style.rare_layout_mut().position_try_fallbacks = k
                         .split(',')
                         .map(|s| s.trim().to_string())
                         .filter(|s| !s.is_empty())
@@ -494,7 +518,7 @@ pub(crate) fn apply_animation_property(style: &mut ComputedStyle, prop: &str, va
                 }
             }
             Value::List(items) => {
-                style.position_try_fallbacks = items
+                style.rare_layout_mut().position_try_fallbacks = items
                     .iter()
                     .filter_map(|it| match it {
                         Value::Keyword(s) | Value::String(s) => Some(s.clone()),
@@ -507,9 +531,9 @@ pub(crate) fn apply_animation_property(style: &mut ComputedStyle, prop: &str, va
         "scroll-timeline-name" => match val {
             Value::Keyword(k) | Value::String(k) => {
                 if k.eq_ignore_ascii_case("none") {
-                    style.scroll_timeline_name = None;
+                    style.rare_layout_mut().scroll_timeline_name = None;
                 } else {
-                    style.scroll_timeline_name = Some(k.clone());
+                    style.rare_layout_mut().scroll_timeline_name = Some(k.clone());
                 }
             }
             _ => {}
@@ -517,7 +541,7 @@ pub(crate) fn apply_animation_property(style: &mut ComputedStyle, prop: &str, va
         "scroll-timeline-axis" => match val {
             Value::Keyword(k) | Value::String(k) => {
                 if let Some(axis) = crate::values::ScrollTimelineAxis::parse(k) {
-                    style.scroll_timeline_axis = axis;
+                    style.rare_layout_mut().scroll_timeline_axis = axis;
                 }
             }
             _ => {}
@@ -527,12 +551,12 @@ pub(crate) fn apply_animation_property(style: &mut ComputedStyle, prop: &str, va
                 let parts: Vec<&str> = k.split_whitespace().collect();
                 if let Some(&first) = parts.first() {
                     if !first.eq_ignore_ascii_case("none") {
-                        style.scroll_timeline_name = Some(first.to_string());
+                        style.rare_layout_mut().scroll_timeline_name = Some(first.to_string());
                     }
                 }
                 if let Some(&second) = parts.get(1) {
                     if let Some(axis) = crate::values::ScrollTimelineAxis::parse(second) {
-                        style.scroll_timeline_axis = axis;
+                        style.rare_layout_mut().scroll_timeline_axis = axis;
                     }
                 }
             }
@@ -541,9 +565,9 @@ pub(crate) fn apply_animation_property(style: &mut ComputedStyle, prop: &str, va
         "view-timeline-name" => match val {
             Value::Keyword(k) | Value::String(k) => {
                 if k.eq_ignore_ascii_case("none") {
-                    style.view_timeline_name = None;
+                    style.rare_layout_mut().view_timeline_name = None;
                 } else {
-                    style.view_timeline_name = Some(k.clone());
+                    style.rare_layout_mut().view_timeline_name = Some(k.clone());
                 }
             }
             _ => {}
@@ -551,7 +575,7 @@ pub(crate) fn apply_animation_property(style: &mut ComputedStyle, prop: &str, va
         "view-timeline-axis" => match val {
             Value::Keyword(k) | Value::String(k) => {
                 if let Some(axis) = crate::values::ScrollTimelineAxis::parse(k) {
-                    style.view_timeline_axis = axis;
+                    style.rare_layout_mut().view_timeline_axis = axis;
                 }
             }
             _ => {}
@@ -561,12 +585,12 @@ pub(crate) fn apply_animation_property(style: &mut ComputedStyle, prop: &str, va
                 let parts: Vec<&str> = k.split_whitespace().collect();
                 if let Some(&first) = parts.first() {
                     if !first.eq_ignore_ascii_case("none") {
-                        style.view_timeline_name = Some(first.to_string());
+                        style.rare_layout_mut().view_timeline_name = Some(first.to_string());
                     }
                 }
                 if let Some(&second) = parts.get(1) {
                     if let Some(axis) = crate::values::ScrollTimelineAxis::parse(second) {
-                        style.view_timeline_axis = axis;
+                        style.rare_layout_mut().view_timeline_axis = axis;
                     }
                 }
             }
@@ -575,9 +599,9 @@ pub(crate) fn apply_animation_property(style: &mut ComputedStyle, prop: &str, va
         "animation-timeline" => match val {
             Value::Keyword(k) | Value::String(k) => {
                 if k.eq_ignore_ascii_case("none") || k.eq_ignore_ascii_case("auto") {
-                    style.animation_timeline = None;
+                    style.rare_animation_mut().animation_timeline = None;
                 } else {
-                    style.animation_timeline = Some(k.clone());
+                    style.rare_animation_mut().animation_timeline = Some(k.clone());
                 }
             }
             _ => {}
@@ -585,9 +609,9 @@ pub(crate) fn apply_animation_property(style: &mut ComputedStyle, prop: &str, va
         "view-transition-name" => match val {
             Value::Keyword(k) | Value::String(k) => {
                 if k.eq_ignore_ascii_case("none") {
-                    style.view_transition_name = None;
+                    style.rare_layout_mut().view_transition_name = None;
                 } else {
-                    style.view_transition_name = Some(k.clone());
+                    style.rare_layout_mut().view_transition_name = Some(k.clone());
                 }
             }
             _ => {}

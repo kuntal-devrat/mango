@@ -25,14 +25,34 @@
     Object.assign(NodeFilter, _filterConsts);
     NodeFilter.prototype = Object.create(Object.prototype);
     Object.assign(NodeFilter.prototype, _filterConsts);
+    Object.defineProperty(NodeFilter.prototype, Symbol.toStringTag, { value: 'NodeFilter', configurable: true });
 
-    function _filterTestNode(whatToShow, filter, node) {
+    function _isValidTraversalRoot(n) {
+        if (!n || typeof n !== 'object') return false;
+        if (n.nodeType !== undefined || n._nodeId !== undefined) return true;
+        if (typeof globalThis.Node === 'function' && n instanceof globalThis.Node) return true;
+        return false;
+    }
+
+    function _filterTestNode(traverser, whatToShow, filter, node) {
         if (!node) return 2; // FILTER_REJECT
         var mask = 1 << ((node.nodeType || 0) - 1);
         if ((whatToShow & mask) === 0) {
             return 3; // FILTER_SKIP
         }
         if (!filter) return 1; // FILTER_ACCEPT
+        if (traverser && traverser._isTraversing) {
+            var err;
+            if (typeof DOMException !== 'undefined') {
+                err = new DOMException("Operation would cause recursive traversal.", "InvalidStateError");
+            } else {
+                err = new Error("InvalidStateError");
+                err.name = "InvalidStateError";
+            }
+            err.code = 11;
+            throw err;
+        }
+        if (traverser) traverser._isTraversing = true;
         try {
             var res = 1;
             if (typeof filter === 'function') {
@@ -41,8 +61,8 @@
                 res = filter.acceptNode(node);
             }
             return Number(res);
-        } catch(e) {
-            throw e;
+        } finally {
+            if (traverser) traverser._isTraversing = false;
         }
     }
 
@@ -51,6 +71,7 @@
     };
     TreeWalker.prototype = Object.create(Object.prototype);
     TreeWalker.prototype.constructor = TreeWalker;
+    Object.defineProperty(TreeWalker.prototype, Symbol.toStringTag, { value: 'TreeWalker', configurable: true });
 
     Object.defineProperty(TreeWalker.prototype, 'root', {
         get: function() { return this._root; },
@@ -67,7 +88,7 @@
     Object.defineProperty(TreeWalker.prototype, 'currentNode', {
         get: function() { return this._currentNode; },
         set: function(val) {
-            if (!val || typeof val !== 'object') throw new TypeError("Failed to set 'currentNode': parameter 1 is not of type 'Node'");
+            if (!_isValidTraversalRoot(val)) throw new TypeError("Failed to set 'currentNode': parameter 1 is not of type 'Node'");
             this._currentNode = val;
         },
         enumerable: true, configurable: true
@@ -78,7 +99,7 @@
         while (node && node !== this._root) {
             node = node.parentNode;
             if (node) {
-                var f = _filterTestNode(this._whatToShow, this._filter, node);
+                var f = _filterTestNode(this, this._whatToShow, this._filter, node);
                 if (f === 1) { // FILTER_ACCEPT
                     this._currentNode = node;
                     return node;
@@ -105,7 +126,7 @@
         var node = this._currentNode;
         var child = _getFirstChild(node);
         while (child) {
-            var f = _filterTestNode(this._whatToShow, this._filter, child);
+            var f = _filterTestNode(this, this._whatToShow, this._filter, child);
             if (f === 1) {
                 this._currentNode = child;
                 return child;
@@ -137,7 +158,7 @@
         var node = this._currentNode;
         var child = _getLastChild(node);
         while (child) {
-            var f = _filterTestNode(this._whatToShow, this._filter, child);
+            var f = _filterTestNode(this, this._whatToShow, this._filter, child);
             if (f === 1) {
                 this._currentNode = child;
                 return child;
@@ -171,7 +192,7 @@
         while (node) {
             var sib = node.previousSibling;
             while (sib) {
-                var f = _filterTestNode(this._whatToShow, this._filter, sib);
+                var f = _filterTestNode(this, this._whatToShow, this._filter, sib);
                 if (f === 1) {
                     this._currentNode = sib;
                     return sib;
@@ -185,7 +206,7 @@
             }
             node = node.parentNode;
             if (!node || node === this._root) return null;
-            if (_filterTestNode(this._whatToShow, this._filter, node) === 1) return null;
+            if (_filterTestNode(this, this._whatToShow, this._filter, node) === 1) return null;
         }
         return null;
     };
@@ -196,7 +217,7 @@
         while (node) {
             var sib = node.nextSibling;
             while (sib) {
-                var f = _filterTestNode(this._whatToShow, this._filter, sib);
+                var f = _filterTestNode(this, this._whatToShow, this._filter, sib);
                 if (f === 1) {
                     this._currentNode = sib;
                     return sib;
@@ -210,7 +231,7 @@
             }
             node = node.parentNode;
             if (!node || node === this._root) return null;
-            if (_filterTestNode(this._whatToShow, this._filter, node) === 1) return null;
+            if (_filterTestNode(this, this._whatToShow, this._filter, node) === 1) return null;
         }
         return null;
     };
@@ -221,10 +242,10 @@
             var sib = node.previousSibling;
             while (sib) {
                 node = sib;
-                var f = _filterTestNode(this._whatToShow, this._filter, node);
+                var f = _filterTestNode(this, this._whatToShow, this._filter, node);
                 while (f !== 2 && _getLastChild(node)) {
                     node = _getLastChild(node);
-                    f = _filterTestNode(this._whatToShow, this._filter, node);
+                    f = _filterTestNode(this, this._whatToShow, this._filter, node);
                 }
                 if (f === 1) {
                     this._currentNode = node;
@@ -234,7 +255,7 @@
             }
             if (node === this._root || !node.parentNode) return null;
             node = node.parentNode;
-            if (_filterTestNode(this._whatToShow, this._filter, node) === 1) {
+            if (_filterTestNode(this, this._whatToShow, this._filter, node) === 1) {
                 this._currentNode = node;
                 return node;
             }
@@ -248,7 +269,7 @@
         while (true) {
             while (result !== 2 && _getFirstChild(node)) {
                 node = _getFirstChild(node);
-                result = _filterTestNode(this._whatToShow, this._filter, node);
+                result = _filterTestNode(this, this._whatToShow, this._filter, node);
                 if (result === 1) {
                     this._currentNode = node;
                     return node;
@@ -266,7 +287,7 @@
             }
             if (!sib) return null;
             node = sib;
-            result = _filterTestNode(this._whatToShow, this._filter, node);
+            result = _filterTestNode(this, this._whatToShow, this._filter, node);
             if (result === 1) {
                 this._currentNode = node;
                 return node;
@@ -282,6 +303,7 @@
     };
     NodeIterator.prototype = Object.create(Object.prototype);
     NodeIterator.prototype.constructor = NodeIterator;
+    Object.defineProperty(NodeIterator.prototype, Symbol.toStringTag, { value: 'NodeIterator', configurable: true });
 
     Object.defineProperty(NodeIterator.prototype, 'root', {
         get: function() { return this._root; },
@@ -363,7 +385,7 @@
             }
 
             var nodeToFilter = candidate.node;
-            var testResult = _filterTestNode(iterator._whatToShow, iterator._filter, nodeToFilter);
+            var testResult = _filterTestNode(iterator, iterator._whatToShow, iterator._filter, nodeToFilter);
             if (testResult === 1) {
                 result = nodeToFilter;
                 break;
@@ -501,9 +523,16 @@
     }
     globalThis._notifyNodeIteratorsPreRemove = _notifyNodeIteratorsPreRemove;
 
+    function _isValidTraversalRoot(n) {
+        if (!n || typeof n !== 'object') return false;
+        if (n.nodeType !== undefined || n._nodeId !== undefined) return true;
+        if (typeof globalThis.Node === 'function' && n instanceof globalThis.Node) return true;
+        return false;
+    }
+
     document.createTreeWalker = function(root, whatToShow, filter) {
-        if (arguments.length < 1 || !root || typeof root !== 'object') {
-            throw new TypeError("Failed to execute 'createTreeWalker' on 'Document': 1 argument required");
+        if (arguments.length < 1 || !_isValidTraversalRoot(root)) {
+            throw new TypeError("Failed to execute 'createTreeWalker' on 'Document': parameter 1 is not of type 'Node'.");
         }
         var tw = Object.create(TreeWalker.prototype);
         tw._root = root;
@@ -514,8 +543,8 @@
     };
 
     document.createNodeIterator = function(root, whatToShow, filter) {
-        if (arguments.length < 1 || !root || typeof root !== 'object') {
-            throw new TypeError("Failed to execute 'createNodeIterator' on 'Document': 1 argument required");
+        if (arguments.length < 1 || !_isValidTraversalRoot(root)) {
+            throw new TypeError("Failed to execute 'createNodeIterator' on 'Document': parameter 1 is not of type 'Node'.");
         }
         var ni = Object.create(NodeIterator.prototype);
         ni._root = root;

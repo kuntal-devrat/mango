@@ -2,6 +2,14 @@
         if (!node) return 0;
         var p = node.parentNode || node._parentNode;
         if (!p) return 0;
+        if (p._nodeId !== undefined && node._nodeId !== undefined) {
+            var getKids = (typeof _getChildNodeIds === 'function') ? _getChildNodeIds : (typeof globalThis !== 'undefined' ? globalThis._getChildNodeIds : null);
+            if (typeof getKids === 'function') {
+                var ids = getKids(p._nodeId) || [];
+                var idx = ids.indexOf(node._nodeId);
+                return idx !== -1 ? idx : 0;
+            }
+        }
         var siblings = p.childNodes || p._childNodes || [];
         for (var i = 0; i < siblings.length; i++) {
             if (siblings[i] === node || (siblings[i]._nodeId !== undefined && node._nodeId !== undefined && siblings[i]._nodeId === node._nodeId)) {

@@ -6,8 +6,7 @@
 
 [![Version](https://img.shields.io/badge/version-v0.1.36-orange.svg)](Cargo.toml)
 [![CI](https://github.com/kuntal-devrat/mango/actions/workflows/ci.yml/badge.svg)](https://github.com/kuntal-devrat/mango/actions/workflows/ci.yml)
-[![WPT DOM](https://img.shields.io/badge/WPT%20DOM-78.1%25-brightgreen.svg)](#-web-platform-tests-wpt-conformance)
-[![WPT CSS](https://img.shields.io/badge/WPT%20CSS-88.6%25-blue.svg)](#-web-platform-tests-wpt-conformance)
+[![WPT DOM](https://img.shields.io/badge/WPT%20DOM-98.4%25-brightgreen.svg)](#-web-platform-tests-wpt-conformance)
 [![Unit Tests](https://img.shields.io/badge/Unit%20Tests-873%20passed-brightgreen.svg)](Cargo.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.75%2B-red.svg)](https://www.rust-lang.org/)
@@ -115,26 +114,59 @@ flowchart TD
 
 ## 🏆 Web Platform Tests (WPT) Conformance
 
-Mango is continuously verified against upstream W3C and WHATWG specifications using **canonical upstream Web Platform Tests** (`web-platform-tests/wpt`). No synthetic mocks, proxies, or simulated scorecards are used.
+Mango is driven by the **official upstream `wptrunner` harness**, not an in-repo runner. Tests are fetched directly from GitHub and are never vendored into this repository.
 
-| Category / Suite | Assertions / Tests Passed | Pass Rate | Scope |
-|---|:---:|:---:|---|
-| **WHATWG DOM Core** (`upstream/dom/nodes/`) | **1,581 / 1,581** | **100.0%** | 23 core suites (Document, Element, Node, DOMImplementation) |
-| **WHATWG DOM CharacterData** | **157 / 157** | **100.0%** | Hard regression gate on § 4.4 text and comments |
-| **Official WPT DOM Category** (`upstream/dom/`) | **8,037 / 10,294** | **78.07%** | 399 test files across DOM nodes, mutation, events, collections |
-| **Upstream W3C CSS Visual Reftests** (`tests/wpt_css_reftests_runner.rs`) | **708 / 799** | **88.61%** | 799 reftests: cascade (100%), sticky (100%), margin-trim (100%), position (98.8%), flexbox (84.4%) |
-| **Official WPT CSS Category** (`upstream/css/`) | **1,105 / 2,186** | **50.55%** | 663 test files across cascade, flexbox, grid, tables, box model |
-| **Workspace Unit Tests** (`cargo test --workspace --lib`) | **873 / 873** | **100.0%** | Comprehensive unit test suite across all 11 workspace crates |
-
-Run the upstream W3C CSS visual reftests locally:
 ```bash
-cargo test --test wpt_css_reftests_runner -- --nocapture
+# Whole upstream suite (large: ~72k test files; expect hours)
+WPT_PROCESSES=4 ./tools/wpt/run_wpt.sh
+
+# One directory or file, e.g. the WHATWG DOM nodes suite
+./tools/wpt/run_wpt.sh dom/nodes
+./tools/wpt/run_wpt.sh dom/nodes/Node-contains.html
+
+# Machine-readable report
+cd .wpt && ./wpt run mango dom/nodes --binary ../target/release/headless \
+  --headless --no-fail-on-unexpected --log-wptreport ../wpt-report.json
 ```
 
-Run the full official test suite locally:
-```bash
-cargo test --test wpt_official_runner -- --nocapture
-```
+`tools/wpt/run_wpt.sh` clones `web-platform-tests/wpt` into `.wpt/` (gitignored),
+copies the Mango product adapter into that checkout, registers `mango` in
+`wptrunner`'s built-in products, installs the `web-platform.test` hosts entries,
+and builds `headless`. Upstream discovery, `wptserve`, manifests, metadata, skip
+expectations, test types and reporting are unchanged. Mango supplies a WebDriver
+endpoint (`headless --webdriver=PORT`) and direct-navigation executors because it
+does not yet support the multiple windows/iframes the stock executors need.
+
+Measured runs (2026-11-11, 4 processes, `--no-fail-on-unexpected`):
+
+| Suite | Files | Fully passing | Timeouts | Subtests | Subtest pass |
+|---|---:|---:|---:|---:|---:|
+| `dom/nodes` | 413 | 264 (63.9%) | 57 | 12,346 | 12,148 (98.4%) |
+| `css/css-color` | 383 | 258 (67.4%) | 1 | 12,750 | 5,153 (40.4%) |
+
+A file counts as passing only when every subtest passes. `wptrunner` reports
+`OK` when the harness completes even if subtests fail, so `OK` alone is not a
+pass. `dom/nodes` also skipped 5 files. The full upstream suite is **71,700 test files**
+(40,219 testharness, 29,369 reftest, 2,112 crashtest). It was not completed in one
+session: the two suites above took 8 minutes and 1.5 minutes respectively, so the
+full run needs several hours. Use the command above for the complete number.
+
+Known failures to fix (from these runs):
+
+- **XML/SVG/XHTML documents** never signal testharness completion (30+ timeouts),
+  and `moveBefore()` plus CSS transition/animation tests hang.
+- **`about:blank`/`createHTMLDocument()`/`cloneNode()` base URLs** are wrong: the
+  new document reports the initiator URL, and cloned documents lose `<base>`.
+- **Selectors**: HTML attribute-name case-insensitivity (`[*|TiTlE]`) is missing,
+  and `:host` does not match inside shadow DOM.
+- **MutationObserver** callbacks fire in the wrong order and document/parser
+  observers miss mutations; custom-element reactions also run out of order.
+- **Live collections** expose indices/length as own properties and the static
+  `NodeList.length` getter can be tampered with.
+- **CSS Color 4**: relative color, `color-mix()`, `none`, powerless components,
+  and color-space conversion produce mostly failing computed values.
+- **Templates/stylesheets**: `adoptNode()` leaves template content in the old
+  document, and inserted `<link>` stylesheets are not available synchronously.
 
 ---
 
@@ -192,8 +224,8 @@ cargo run --bin headless -- "https://github.com" --probe ".header-logo" 1280 900
 # Run all workspace unit, integration, and spec parity tests
 cargo test --workspace
 
-# Run official Web Platform Tests (WPT) suites
-cargo test --test wpt_official_runner
+# Run the official upstream Web Platform Tests (fetched from GitHub)
+./tools/wpt/run_wpt.sh dom/nodes/Node-contains.html
 ```
 
 ---

@@ -107,7 +107,9 @@ pub(crate) fn collapsed_margin_top_for_box(
     let cb_w = container_dims.content.width();
     let cb_h = container_dims.content.height().max(0.0);
 
-    let my_margin_top = if layout_box.dimensions.margin.top != 0.0 {
+    let my_margin_top = if layout_box.trimmed_margins.top {
+        0.0
+    } else if layout_box.dimensions.margin.top != 0.0 {
         layout_box.dimensions.margin.top
     } else {
         style

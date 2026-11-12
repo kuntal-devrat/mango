@@ -6,6 +6,7 @@ pub enum StepPosition {
     JumpStart,
     JumpNone,
     JumpBoth,
+    Start,
 }
 
 /// CSS `<easing-function>`: how an animation/transition progresses over time.
@@ -37,7 +38,7 @@ impl TimingFunction {
             TimingFunction::Steps(n, pos) => {
                 let steps = (*n).max(1) as f32;
                 match pos {
-                    StepPosition::JumpStart => ((t * steps).ceil() / steps).clamp(0.0, 1.0),
+                    StepPosition::JumpStart | StepPosition::Start => ((t * steps).ceil() / steps).clamp(0.0, 1.0),
                     StepPosition::JumpEnd => ((t * steps).floor() / steps).clamp(0.0, 1.0),
                     StepPosition::JumpNone => {
                         if t <= 0.0 || t >= 1.0 {
@@ -46,7 +47,15 @@ impl TimingFunction {
                             (((t * steps).floor()) / (steps - 1.0).max(1.0)).clamp(0.0, 1.0)
                         }
                     }
-                    StepPosition::JumpBoth => ((t * (steps + 1.0)).floor() / steps).clamp(0.0, 1.0),
+                    StepPosition::JumpBoth => {
+                        if t <= 0.0 {
+                            0.0
+                        } else if t >= 1.0 {
+                            1.0
+                        } else {
+                            (((t * steps).floor() + 1.0) / (steps + 1.0)).clamp(0.0, 1.0)
+                        }
+                    }
                 }
             }
         }
@@ -55,6 +64,59 @@ impl TimingFunction {
     /// Evaluates the timing function at progress `input` in `[0, 1]`.
     pub fn evaluate(&self, input: f32) -> f32 {
         self.sample(input)
+    }
+
+    /// Serializes this timing function into its canonical CSS representation.
+    pub fn to_css_string(&self) -> String {
+        match self {
+            TimingFunction::Linear => "linear".to_string(),
+            TimingFunction::Ease => "ease".to_string(),
+            TimingFunction::EaseIn => "ease-in".to_string(),
+            TimingFunction::EaseOut => "ease-out".to_string(),
+            TimingFunction::EaseInOut => "ease-in-out".to_string(),
+            TimingFunction::CubicBezier(x1, y1, x2, y2) => {
+                if (*x1 - 0.25).abs() < 1e-4
+                    && (*y1 - 0.1).abs() < 1e-4
+                    && (*x2 - 0.25).abs() < 1e-4
+                    && (*y2 - 1.0).abs() < 1e-4
+                {
+                    "ease".to_string()
+                } else if (*x1 - 0.0).abs() < 1e-4
+                    && (*y1 - 0.0).abs() < 1e-4
+                    && (*x2 - 1.0).abs() < 1e-4
+                    && (*y2 - 1.0).abs() < 1e-4
+                {
+                    "linear".to_string()
+                } else if (*x1 - 0.42).abs() < 1e-4
+                    && (*y1 - 0.0).abs() < 1e-4
+                    && (*x2 - 1.0).abs() < 1e-4
+                    && (*y2 - 1.0).abs() < 1e-4
+                {
+                    "ease-in".to_string()
+                } else if (*x1 - 0.0).abs() < 1e-4
+                    && (*y1 - 0.0).abs() < 1e-4
+                    && (*x2 - 0.58).abs() < 1e-4
+                    && (*y2 - 1.0).abs() < 1e-4
+                {
+                    "ease-out".to_string()
+                } else if (*x1 - 0.42).abs() < 1e-4
+                    && (*y1 - 0.0).abs() < 1e-4
+                    && (*x2 - 0.58).abs() < 1e-4
+                    && (*y2 - 1.0).abs() < 1e-4
+                {
+                    "ease-in-out".to_string()
+                } else {
+                    format!("cubic-bezier({x1}, {y1}, {x2}, {y2})")
+                }
+            }
+            TimingFunction::Steps(n, pos) => match pos {
+                StepPosition::JumpEnd => format!("steps({n})"),
+                StepPosition::JumpStart => format!("steps({n}, jump-start)"),
+                StepPosition::Start => format!("steps({n}, start)"),
+                StepPosition::JumpNone => format!("steps({n}, jump-none)"),
+                StepPosition::JumpBoth => format!("steps({n}, jump-both)"),
+            },
+        }
     }
 }
 
@@ -157,6 +219,15 @@ pub enum AnimationPlayState {
     Paused,
 }
 
+/// CSS `animation-composition` values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AnimationComposition {
+    #[default]
+    Replace,
+    Add,
+    Accumulate,
+}
+
 /// A CSS `animation` declaration (one comma-separated entry of the shorthand).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Animation {
@@ -170,6 +241,7 @@ pub struct Animation {
     pub fill_mode: AnimationFillMode,
     pub play_state: AnimationPlayState,
     pub timeline: Option<String>,
+    pub composition: AnimationComposition,
 }
 
 impl Default for Animation {
@@ -184,6 +256,7 @@ impl Default for Animation {
             fill_mode: AnimationFillMode::None,
             play_state: AnimationPlayState::Running,
             timeline: None,
+            composition: AnimationComposition::default(),
         }
     }
 }
@@ -210,22 +283,37 @@ pub fn parse_timing_function(s: &str) -> Option<TimingFunction> {
             .filter_map(|p| p.trim().parse::<f32>().ok())
             .collect();
         if nums.len() == 4 {
-            return Some(TimingFunction::CubicBezier(
-                nums[0], nums[1], nums[2], nums[3],
-            ));
+            let (x1, y1, x2, y2) = (nums[0], nums[1], nums[2], nums[3]);
+            if (0.0..=1.0).contains(&x1) && (0.0..=1.0).contains(&x2) {
+                return Some(TimingFunction::CubicBezier(x1, y1, x2, y2));
+            }
         }
         return None;
     }
     if let Some(inner) = t.strip_prefix("steps(").and_then(|s| s.strip_suffix(')')) {
         let mut parts = inner.split(',');
-        let n = parts.next()?.trim().parse::<f32>().ok()?;
+        let n_raw = parts.next()?.trim();
+        let n: f32 = n_raw.parse().ok()?;
+        if n < 1.0 || n.fract() != 0.0 {
+            return None;
+        }
         let pos = match parts.next().map(|p| p.trim()) {
-            Some("start") | Some("jump-start") => StepPosition::JumpStart,
+            Some("start") => StepPosition::Start,
+            Some("jump-start") => StepPosition::JumpStart,
             Some("jump-none") => StepPosition::JumpNone,
             Some("jump-both") => StepPosition::JumpBoth,
-            _ => StepPosition::JumpEnd,
+            Some("end") | Some("jump-end") => StepPosition::JumpEnd,
+            None => StepPosition::JumpEnd,
+            _ => return None,
         };
-        return Some(TimingFunction::Steps(n.max(1.0) as u32, pos));
+        if parts.next().is_some() {
+            return None;
+        }
+        let n_u32 = n as u32;
+        if pos == StepPosition::JumpNone && n_u32 < 2 {
+            return None;
+        }
+        return Some(TimingFunction::Steps(n_u32, pos));
     }
     None
 }

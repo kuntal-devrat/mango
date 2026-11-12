@@ -43,7 +43,7 @@ pub(crate) fn render_progress_element(
         .filter(|&m| m > 0.0)
         .unwrap_or(1.0);
 
-    let accent = _style.accent_color.unwrap_or(Color::rgb(0, 120, 215));
+    let accent = _style.accent_color().unwrap_or(Color::rgb(0, 120, 215));
     let fill_color = apply_opacity(accent, opacity); // Progress bar fill
 
     if let Some(val_str) = box_node.get_attribute("value") {

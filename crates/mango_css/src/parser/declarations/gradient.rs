@@ -71,6 +71,7 @@ pub fn parse_gradient_fn(tokens: &[Token]) -> Option<(Value, usize)> {
 pub(crate) fn token_to_string(tok: &Token) -> String {
     match tok {
         Token::Ident(s) => s.clone(),
+        Token::AtKeyword(s) => format!("@{s}"),
         Token::String(s) => format!("\"{s}\""),
         Token::Hash(h) => format!("#{h}"),
         Token::Number(n) => n.to_string(),

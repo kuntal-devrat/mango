@@ -24,7 +24,19 @@ pub fn compute_scrollable_extent(root: &LayoutBox) -> f32 {
             .as_ref()
             .is_some_and(|s| s.position == mango_css::values::Position::Fixed);
         if !is_fixed {
-            max_y = max_y.max(node.dimensions.margin_box().bottom());
+            // CSS Overflow 3 §3.3: Elements with visibility: hidden or collapse do not generate scrollable overflow.
+            let is_hidden = node.style.as_ref().is_some_and(|s| {
+                matches!(
+                    s.visibility,
+                    mango_css::values::Visibility::Hidden | mango_css::values::Visibility::Collapse
+                )
+            });
+            if !is_hidden {
+                let bottom = node.dimensions.margin_box().bottom();
+                if bottom.is_finite() && bottom > max_y {
+                    max_y = bottom;
+                }
+            }
             let is_root_or_body = node
                 .tag_name
                 .as_deref()
@@ -37,9 +49,9 @@ pub fn compute_scrollable_extent(root: &LayoutBox) -> f32 {
                             | mango_css::values::Overflow::Scroll
                             | mango_css::values::Overflow::Auto
                     ) || matches!(
-                        s.contain,
+                        s.contain(),
                         mango_css::values::Contain::Paint | mango_css::values::Contain::Strict
-                    )
+                    ) || s.content_visibility() == mango_css::values::ContentVisibility::Hidden
                 });
 
             if !clips_y {

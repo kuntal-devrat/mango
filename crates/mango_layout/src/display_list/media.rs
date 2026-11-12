@@ -36,7 +36,7 @@ pub(crate) fn paint_media(
 
         // Resolve object-fit mode
         let object_fit = style
-            .map(|s| s.object_fit)
+            .map(|s| s.object_fit())
             .unwrap_or(mango_css::values::ObjectFit::Fill);
 
         // Compute the rendered image dimensions based on object-fit
@@ -84,7 +84,7 @@ pub(crate) fn paint_media(
         };
 
         // Resolve object-position offsets (default: 50% 50% = centered)
-        let (pos_x_len, pos_y_len) = style.map(|s| s.object_position).unwrap_or((
+        let (pos_x_len, pos_y_len) = style.map(|s| s.object_position()).unwrap_or((
             mango_css::values::Length::Percent(50.0),
             mango_css::values::Length::Percent(50.0),
         ));
@@ -141,13 +141,32 @@ pub(crate) fn paint_media(
             None
         });
 
-        let final_pixels = if let Some(px) = dynamic_pixels {
+        let final_pixels: std::sync::Arc<[u32]> = if let Some(px) = dynamic_pixels {
             px
         } else if (src_w != target_w || src_h != target_h) && !pixels.is_empty() {
+            let px_len = pixels.len();
+            let (actual_src_w, actual_src_h) = if (src_w as usize) * (src_h as usize) == px_len {
+                (src_w, src_h)
+            } else if px_len > 0 {
+                let ratio = if *intrinsic_height > 0.0 {
+                    (*intrinsic_width / *intrinsic_height).max(0.01)
+                } else {
+                    1.0
+                };
+                let inferred_w = ((px_len as f32 * ratio).sqrt()).round().max(1.0) as u32;
+                let inferred_h = (px_len as u32 / inferred_w).max(1);
+                if (inferred_w as usize) * (inferred_h as usize) == px_len {
+                    (inferred_w, inferred_h)
+                } else {
+                    (src_w, src_h)
+                }
+            } else {
+                (src_w, src_h)
+            };
             let img = mango_render::image_decode::DecodedImage {
-                width: src_w,
-                height: src_h,
-                pixels: pixels.clone(),
+                width: actual_src_w,
+                height: actual_src_h,
+                pixels: std::sync::Arc::clone(&pixels),
             };
             let cache_key = box_node.get_attribute("src").unwrap_or("");
             if !cache_key.is_empty() {
@@ -159,7 +178,7 @@ pub(crate) fn paint_media(
                 img.resize(target_w, target_h).pixels
             }
         } else {
-            pixels.clone()
+            std::sync::Arc::clone(&pixels)
         };
 
         // For cover mode, clip to the element box to hide overflow
@@ -179,7 +198,7 @@ pub(crate) fn paint_media(
             y: img_y,
             width: render_w,
             height: render_h,
-            pixels: final_pixels.into(),
+            pixels: final_pixels,
         });
 
         if needs_clip {

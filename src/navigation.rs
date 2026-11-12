@@ -164,6 +164,35 @@ pub fn resolve_omnibox_input_with_config(
 
 /// Generates a styled, responsive connection error page with safe HTML escaping.
 pub fn error_page_html(target_url: &str, error_message: &str) -> String {
+    let lower_msg = error_message.to_ascii_lowercase();
+    let is_network_unreachable = lower_msg.contains("unreachable") || lower_msg.contains("offline");
+    let is_dns_failure = lower_msg.contains("dns")
+        || lower_msg.contains("name resolution")
+        || lower_msg.contains("lookup address");
+    let title_text = if is_network_unreachable {
+        "Network Unreachable"
+    } else if is_dns_failure {
+        "DNS Resolution Error"
+    } else {
+        "Could Not Connect"
+    };
+    let help_items = if is_network_unreachable {
+        r#"        <p>- Verify that your Wi-Fi, Ethernet, or mobile hotspot connection is active.</p>
+        <p>- Check whether airplane mode is enabled or VPN/proxy settings are misconfigured.</p>
+        <p>- Ensure your router has external internet connectivity and valid default gateway routes.</p>
+        <p>- Return to Mango home by entering "about:welcome" in the address bar.</p>"#
+    } else if is_dns_failure {
+        r#"        <p>- Could not resolve the server's domain address.</p>
+        <p>- Check your internet connection and DNS server configuration.</p>
+        <p>- Verify that the domain name is spelled correctly.</p>
+        <p>- Return to Mango home by entering "about:welcome" in the address bar.</p>"#
+    } else {
+        r#"        <p>- Verify that your internet connection is active.</p>
+        <p>- Check the URL spelling (e.g. https://example.com).</p>
+        <p>- If the website uses an untrusted or expired TLS certificate, Mango's pure-Rust TLS validator safely refuses connection.</p>
+        <p>- Return to Mango home by entering "about:welcome" in the address bar.</p>"#
+    };
+
     format!(
         r#"<!DOCTYPE html>
 <html>
@@ -211,21 +240,20 @@ pub fn error_page_html(target_url: &str, error_message: &str) -> String {
 </head>
 <body>
     <div class="error-box">
-        <h1>Could Not Connect</h1>
+        <h1>{}</h1>
         <p class="url">Target: {}</p>
         <div class="message">{}</div>
     </div>
     <div class="help">
         <h2>Troubleshooting Suggestions</h2>
-        <p>- Verify that your internet connection is active.</p>
-        <p>- Check the URL spelling (e.g. https://example.com).</p>
-        <p>- If the website uses an untrusted or expired TLS certificate, Mango's pure-Rust TLS validator safely refuses connection.</p>
-        <p>- Return to Mango home by entering "about:welcome" in the address bar.</p>
+{}
     </div>
 </body>
 </html>"#,
+        title_text,
         html_escape(target_url),
-        html_escape(error_message)
+        html_escape(error_message),
+        help_items
     )
 }
 
@@ -306,6 +334,18 @@ mod tests {
         assert!(!html.contains("<script>alert(1)</script>"));
         assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
         assert!(html.contains("error &amp; fail"));
+        assert!(html.contains("Could Not Connect"));
+    }
+
+    #[test]
+    fn test_error_page_html_network_unreachable() {
+        let html = error_page_html(
+            "https://example.com",
+            "Network is unreachable (os error 101)",
+        );
+        assert!(html.contains("Network Unreachable"));
+        assert!(html.contains("Wi-Fi, Ethernet, or mobile hotspot"));
+        assert!(html.contains("Network is unreachable"));
     }
 
     #[test]

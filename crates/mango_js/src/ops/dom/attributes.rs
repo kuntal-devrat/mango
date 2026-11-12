@@ -32,23 +32,13 @@ pub fn op_mango_set_attribute(
         None => return,
     };
     let mut d = doc.borrow_mut();
-    if let Some(node) = d.get_mut(node_id_from_js(node_id))
-        && let NodeData::Element(ref mut elem) = node.data
-    {
-        let changed = if let Some(attr) = elem.attributes.iter_mut().find(|(k, _)| k == &name) {
-            if attr.1 == val {
-                false
-            } else {
-                attr.1 = val;
-                true
-            }
-        } else {
-            elem.attributes.push((name.into(), val));
-            true
-        };
-        if changed && let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
-            *dirty.borrow_mut() = true;
-        }
+    let nid = node_id_from_js(node_id);
+    d.set_attribute(nid, &name, &val);
+    if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
+        *dirty.borrow_mut() = true;
+    }
+    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+        *cs.borrow_mut() = None;
     }
 }
 
@@ -59,16 +49,13 @@ pub fn op_mango_remove_attribute(state: &mut OpState, node_id: u32, #[string] na
         None => return,
     };
     let mut d = doc.borrow_mut();
-    if let Some(node) = d.get_mut(node_id_from_js(node_id))
-        && let NodeData::Element(ref mut elem) = node.data
-    {
-        let prev_len = elem.attributes.len();
-        elem.attributes.retain(|(k, _)| k != &name);
-        if elem.attributes.len() != prev_len
-            && let Some(dirty) = state.try_borrow::<DomDirtyFlag>()
-        {
-            *dirty.borrow_mut() = true;
-        }
+    let nid = node_id_from_js(node_id);
+    d.remove_attribute(nid, &name);
+    if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
+        *dirty.borrow_mut() = true;
+    }
+    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+        *cs.borrow_mut() = None;
     }
 }
 

@@ -4,8 +4,9 @@
 //! to render HTML documents dynamically in the content area, as well as integrating
 //! the `mango_js` V8-powered JavaScript engine for interactive DOM manipulation and timers.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::OnceLock;
 
 use mango_core::Color;
 use mango_css::Stylesheet;
@@ -156,6 +157,8 @@ pub struct BrowserChrome {
     pub(crate) drag_start_scroll_y: f32,
     /// CSS transition and keyframes animation runtime state.
     pub(crate) anim_state: mango_css::AnimationState,
+    /// High-resolution time origin for document animations and requestAnimationFrame timestamps.
+    pub(crate) time_origin: std::time::Instant,
     /// Base (pre-animation) computed styles per DOM node, captured at layout time.
     pub(crate) style_snapshot: HashMap<u32, Arc<ComputedStyle>>,
     /// Shared cookie jar.
@@ -168,19 +171,16 @@ pub struct BrowserChrome {
     pub(crate) local_storage_path: std::path::PathBuf,
     /// Image URLs queued for background prefetch.
     pub(crate) pending_image_fetches: Vec<String>,
-    /// Number of per-frame image-drain batches currently executing in the
-    /// bounded image pool.
-    pub(crate) image_drain_in_flight: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// Image URLs currently executing in background workers to avoid duplicate dispatch.
+    pub(crate) in_flight_image_fetches: std::collections::HashSet<String>,
+    /// Image URLs that failed to fetch or decode, preventing runaway 60 FPS re-fetch loops.
+    pub(crate) failed_image_fetches: std::collections::HashSet<String>,
     /// Base URL that `pending_image_fetches` entries resolve against.
     pub(crate) image_fetch_base: Option<Url>,
     /// Built-in Developer Tools & Element Inspector.
     pub devtools: crate::devtools::DevTools,
     /// Browser extension & add-on manager.
     pub extension_manager: crate::extensions::ExtensionManager,
-    /// DOM nodes currently marked as hovered (:hover).
-    pub(crate) hovered_dom_nodes: HashSet<mango_html::dom::NodeId>,
-    /// DOM nodes currently marked as active (:active).
-    pub(crate) active_dom_nodes: HashSet<mango_html::dom::NodeId>,
     /// Active smooth scrolling animation controller.
     pub smooth_scroll: Option<crate::scroll::SmoothScrollAnimation>,
     /// Dedicated actor handle for concurrent background navigation and pipeline preparation.
@@ -222,10 +222,17 @@ pub struct BrowserChrome {
     pub(crate) bookmarks_path: std::path::PathBuf,
     /// Active and completed downloads manager.
     pub downloads: downloads::DownloadManager,
+    /// Zen Browser vertical sidebar mode (expanded or compact/hidden).
+    pub sidebar_expanded: bool,
+    /// Zen Browser active workspace index (0: Default/Personal, 1: Work, 2: Dev).
+    pub active_workspace: usize,
+    /// Zen Browser workspace labels.
+    pub workspaces: Vec<String>,
 }
 
 impl BrowserChrome {
     pub fn new(width: u32, height: u32) -> Self {
+        configure_global_rayon_pool();
         let initial_html = welcome_page_html();
         let default_tab = Tab::with_url_and_title("about:welcome", "Welcome to Mango");
         let initial_title = default_tab.title.clone();
@@ -314,6 +321,7 @@ impl BrowserChrome {
             drag_start_mouse_y: 0.0,
             drag_start_scroll_y: 0.0,
             anim_state: mango_css::AnimationState::new(),
+            time_origin: std::time::Instant::now(),
             style_snapshot: HashMap::new(),
             loader,
             nav_actor,
@@ -322,12 +330,11 @@ impl BrowserChrome {
             local_storage,
             local_storage_path,
             pending_image_fetches: Vec::new(),
-            image_drain_in_flight: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            in_flight_image_fetches: std::collections::HashSet::new(),
+            failed_image_fetches: std::collections::HashSet::new(),
             image_fetch_base: None,
             devtools: crate::devtools::DevTools::new(),
             extension_manager: crate::extensions::ExtensionManager::new(),
-            hovered_dom_nodes: HashSet::new(),
-            active_dom_nodes: HashSet::new(),
             smooth_scroll: None,
             async_navigation: false,
             image_rx: None,
@@ -347,11 +354,33 @@ impl BrowserChrome {
             bookmarks,
             bookmarks_path,
             downloads,
+            sidebar_expanded: false,
+            active_workspace: 0,
+            workspaces: vec![
+                "✦ Main".to_string(),
+                "💼 Work".to_string(),
+                "⚡ Dev".to_string(),
+            ],
         };
 
         mark_ui_thread();
         chrome.load_html_internal(initial_html, "about:welcome".to_string(), false);
         chrome
+    }
+
+    /// Toggles the Zen Browser vertical sidebar between expanded and compact/hidden.
+    pub fn toggle_sidebar(&mut self) {
+        self.sidebar_expanded = !self.sidebar_expanded;
+        self.relayout();
+    }
+
+    /// Switches the active Zen workspace.
+    pub fn set_workspace(&mut self, idx: usize) {
+        if idx < self.workspaces.len() {
+            self.active_workspace = idx;
+            self.status_text = format!("Workspace: {}", self.workspaces[idx]);
+            self.page_dirty = true;
+        }
     }
 
     /// Records a visited URL into persistent history and saves to disk.
@@ -413,6 +442,14 @@ impl BrowserChrome {
             .as_mut()
             .map(|rt| rt.heap_size_bytes())
             .unwrap_or(0)
+    }
+
+    /// Returns V8 used, physical, reserved, external, and malloced heap bytes.
+    pub fn js_runtime_heap_stats(&mut self) -> [usize; 5] {
+        self.js_runtime
+            .as_mut()
+            .map(|runtime| runtime.heap_memory_stats())
+            .unwrap_or([0; 5])
     }
 
     pub fn page_title(&self) -> &str {
@@ -609,8 +646,50 @@ impl BrowserChrome {
                 crate::renderer_actor::RendererResult::FrameReady(_) => {}
             }
         }
+
+        // Drain background tabs' renderer actors so background channels never stall
+        for (idx, tab) in self.tabs.iter_mut().enumerate() {
+            if idx == self.active_tab_idx {
+                continue;
+            }
+            let mut titles = Vec::new();
+            if let Some(ref mut contents) = tab.contents
+                && let Some(ref mut actor) = contents.renderer_actor
+            {
+                while let Ok(msg) = actor.result_rx.try_recv() {
+                    match msg {
+                        crate::renderer_actor::RendererResult::TitleChanged(title) => {
+                            titles.push(title);
+                        }
+                        crate::renderer_actor::RendererResult::ConsoleMessage { level, text } => {
+                            self.devtools.log(level, text);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            for title in titles {
+                tab.set_title(title);
+                updated = true;
+            }
+        }
+
         updated
     }
+}
+
+fn configure_global_rayon_pool() {
+    static CONFIGURED: OnceLock<()> = OnceLock::new();
+    CONFIGURED.get_or_init(|| {
+        // Several layout passes use Rayon’s global pool. Its default is one
+        // worker per detected CPU, which can create dozens of long-lived
+        // threads and allocator heaps on high-core systems. Browser work is
+        // also served by dedicated bounded pools, so cap this shared pool.
+        let _ = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .thread_name(|index| format!("mango-rayon-{index}"))
+            .build_global();
+    });
 }
 
 impl Drop for BrowserChrome {

@@ -1,6 +1,6 @@
 //! DOM nodes, element data, and DOM error types conforming to WHATWG DOM.
 
-use mango_core::{Atom, Id, InternedString};
+use mango_core::{Atom, Id};
 
 /// DOM errors per WHATWG DOM spec (NotFoundError / HierarchyRequestError).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,8 +91,8 @@ pub enum NodeData {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ElementData {
     pub tag_name: Atom,
-    pub tag_atom: Option<InternedString>,
     pub attributes: Vec<(Atom, String)>,
+    pub namespace: Option<Atom>,
     pub shadow_root: Option<NodeId>,
     pub shadow_root_mode: Option<String>,
     pub shadow_root_clonable: bool,
@@ -113,38 +113,11 @@ impl ElementData {
     {
         Self {
             tag_name: tag_name.into(),
-            tag_atom: None,
             attributes: attributes
                 .into_iter()
                 .map(|(k, v)| (k.into(), v.into()))
                 .collect(),
-            shadow_root: None,
-            shadow_root_mode: None,
-            shadow_root_clonable: false,
-            shadow_root_delegates_focus: false,
-            template_contents: None,
-            is_hovered: false,
-            is_active: false,
-        }
-    }
-
-    /// Creates a new `ElementData` with an interned tag atom.
-    pub fn with_atom<K, V>(
-        tag_name: impl Into<Atom>,
-        tag_atom: InternedString,
-        attributes: impl IntoIterator<Item = (K, V)>,
-    ) -> Self
-    where
-        K: Into<Atom>,
-        V: Into<String>,
-    {
-        Self {
-            tag_name: tag_name.into(),
-            tag_atom: Some(tag_atom),
-            attributes: attributes
-                .into_iter()
-                .map(|(k, v)| (k.into(), v.into()))
-                .collect(),
+            namespace: Some(Atom::from("http://www.w3.org/1999/xhtml")),
             shadow_root: None,
             shadow_root_mode: None,
             shadow_root_clonable: false,
@@ -157,20 +130,31 @@ impl ElementData {
 
     /// Returns whether the element is hovered.
     pub fn is_hovered(&self) -> bool {
-        self.is_hovered || self.get_attribute("data-mango-hover") == Some("true")
+        self.is_hovered
     }
 
     /// Returns whether the element is active.
     pub fn is_active(&self) -> bool {
-        self.is_active || self.get_attribute("data-mango-active") == Some("true")
+        self.is_active
     }
 
-    /// Looks up an attribute value by name (case-insensitive for HTML attributes).
+    /// Looks up an attribute value by name (case-insensitive for HTML attributes per WHATWG DOM § 4.2.3).
     pub fn get_attribute(&self, name: &str) -> Option<&str> {
-        self.attributes
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.as_str())
+        let is_html = self
+            .namespace
+            .as_ref()
+            .map_or(true, |ns| ns.as_ref() == "http://www.w3.org/1999/xhtml");
+        if is_html {
+            self.attributes
+                .iter()
+                .find(|(k, _)| k.as_str() == name || k.eq_ignore_ascii_case(name))
+                .map(|(_, v)| v.as_str())
+        } else {
+            self.attributes
+                .iter()
+                .find(|(k, _)| k.as_ref() == name)
+                .map(|(_, v)| v.as_str())
+        }
     }
 
     /// Returns the element's `id` attribute, if present.
@@ -192,21 +176,39 @@ impl ElementData {
 
     /// Sets an attribute value by name (case-insensitive for HTML attributes).
     pub fn set_attribute(&mut self, name: &str, value: &str) {
-        if let Some((_, v)) = self
-            .attributes
-            .iter_mut()
-            .find(|(k, _)| k.eq_ignore_ascii_case(name))
-        {
+        let is_html = self
+            .namespace
+            .as_ref()
+            .map_or(true, |ns| ns.as_ref() == "http://www.w3.org/1999/xhtml");
+        let found = if is_html {
+            self.attributes
+                .iter_mut()
+                .find(|(k, _)| k.as_str() == name || k.eq_ignore_ascii_case(name))
+        } else {
+            self.attributes.iter_mut().find(|(k, _)| k.as_ref() == name)
+        };
+        if let Some((_, v)) = found {
             *v = value.to_string();
         } else {
             self.attributes.push((Atom::from(name), value.to_string()));
         }
     }
 
-    /// Removes an attribute by name (case-insensitive for HTML attributes).
+    /// Removes an attribute by name (case-insensitive for HTML attributes, removes first match per DOM spec).
     pub fn remove_attribute(&mut self, name: &str) {
-        self.attributes
-            .retain(|(k, _)| !k.eq_ignore_ascii_case(name));
+        let is_html = self
+            .namespace
+            .as_ref()
+            .map_or(true, |ns| ns.as_ref() == "http://www.w3.org/1999/xhtml");
+        if let Some(pos) = self.attributes.iter().position(|(k, _)| {
+            if is_html {
+                k.as_str() == name || k.eq_ignore_ascii_case(name)
+            } else {
+                k.as_ref() == name
+            }
+        }) {
+            self.attributes.remove(pos);
+        }
     }
 
     /// Returns `true` if this element is `<details>`.

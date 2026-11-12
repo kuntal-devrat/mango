@@ -22,7 +22,7 @@ pub fn build_flex_lines(
         return Vec::new();
     }
 
-    if !style.flex_wrap.is_wrap() {
+    if !style.flex_wrap().is_wrap() {
         return vec![(0..n).collect()];
     }
 
@@ -35,7 +35,7 @@ pub fn build_flex_lines(
         .collect();
 
     // Standard greedy wrapping when not balanced
-    if !style.flex_wrap.is_balanced() {
+    if !style.flex_wrap().is_balanced() {
         let mut lines: Vec<Vec<usize>> = Vec::new();
         let mut current_line: Vec<usize> = Vec::new();
         let mut current_line_main = 0.0f32;
@@ -105,7 +105,7 @@ pub fn build_flex_lines(
 
     // 2. Establish balancing target line count
     let mut target_k = greedy_line_count;
-    if let Some(min_lines) = style.flex_line_count {
+    if let Some(min_lines) = style.flex_line_count() {
         target_k = target_k.max(min_lines as usize);
     }
     target_k = target_k.min(n).max(1);
@@ -375,7 +375,7 @@ pub fn resolve_flexible_lengths(
 
         // If row container, measure items whose height is Auto to resolve actual cross_size
         if is_row {
-            let eff_line_cross = if _style.flex_wrap.is_balanced()
+            let eff_line_cross = if _style.flex_wrap().is_balanced()
                 && container_height > 0.0
                 && !lines.is_empty()
             {
@@ -410,7 +410,7 @@ pub fn resolve_flexible_lengths(
                     let c_fs = child_style.font_size;
                     layout_flex_item(child, &item_cb, &mut item_float_ctx, c_fs);
                     let aspect_ratio =
-                        child_style.aspect_ratio.filter(|&r| r > 0.0).or_else(|| {
+                        child_style.aspect_ratio().filter(|&r| r > 0.0).or_else(|| {
                             match &child.box_type {
                                 BoxType::ReplacedElement {
                                     intrinsic_width,
@@ -489,7 +489,7 @@ pub fn resolve_flexible_lengths(
                     || matches!(child_style.width, Length::Percent(p) if p >= 99.9);
                 if is_child_w_auto {
                     let aspect_ratio =
-                        child_style.aspect_ratio.filter(|&r| r > 0.0).or_else(|| {
+                        child_style.aspect_ratio().filter(|&r| r > 0.0).or_else(|| {
                             match &child.box_type {
                                 BoxType::ReplacedElement {
                                     intrinsic_width,
@@ -574,13 +574,13 @@ pub fn resolve_flex_main_gap(
     is_container_main_definite: bool,
 ) -> f32 {
     let is_flex_dir_row = matches!(
-        style.flex_direction,
+        style.flex_direction(),
         mango_css::values::FlexDirection::Row | mango_css::values::FlexDirection::RowReverse
     );
     let gap_length = if is_flex_dir_row {
-        &style.column_gap
+        &style.column_gap()
     } else {
-        &style.row_gap
+        &style.row_gap()
     };
 
     if !is_container_main_definite && gap_length.has_percent() {
@@ -610,13 +610,13 @@ pub fn resolve_flex_cross_gap(
     container_height: f32,
 ) -> f32 {
     let is_flex_dir_row = matches!(
-        style.flex_direction,
+        style.flex_direction(),
         mango_css::values::FlexDirection::Row | mango_css::values::FlexDirection::RowReverse
     );
     let gap_length = if is_flex_dir_row {
-        &style.row_gap
+        &style.row_gap()
     } else {
-        &style.column_gap
+        &style.column_gap()
     };
 
     if container_cross_size <= 0.0 && gap_length.has_percent() {
@@ -642,7 +642,7 @@ mod tests {
     #[test]
     fn test_resolve_flex_main_gap_row_percentage() {
         let mut style = ComputedStyle::default();
-        style.column_gap = Length::Percent(10.0);
+        style.rare_flex_mut().column_gap = Length::Percent(10.0);
         let gap = resolve_flex_main_gap(&style, true, 200.0, 100.0, true);
         assert_eq!(gap, 20.0);
     }
@@ -650,8 +650,8 @@ mod tests {
     #[test]
     fn test_resolve_flex_main_gap_column_percentage() {
         let mut style = ComputedStyle::default();
-        style.flex_direction = mango_css::values::FlexDirection::Column;
-        style.row_gap = Length::Percent(15.0);
+        style.rare_flex_mut().flex_direction = mango_css::values::FlexDirection::Column;
+        style.rare_flex_mut().row_gap = Length::Percent(15.0);
         let gap = resolve_flex_main_gap(&style, false, 300.0, 300.0, true);
         assert_eq!(gap, 45.0);
     }
@@ -659,12 +659,12 @@ mod tests {
     #[test]
     fn test_resolve_flex_main_gap_indefinite_resolves_zero() {
         let mut style = ComputedStyle::default();
-        style.column_gap = Length::Percent(10.0);
+        style.rare_flex_mut().column_gap = Length::Percent(10.0);
         let gap = resolve_flex_main_gap(&style, true, 200.0, 100.0, false);
         assert_eq!(gap, 0.0);
 
         // Fixed length still resolves even if indefinite
-        style.column_gap = Length::Px(15.0);
+        style.rare_flex_mut().column_gap = Length::Px(15.0);
         let gap_fixed = resolve_flex_main_gap(&style, true, 200.0, 100.0, false);
         assert_eq!(gap_fixed, 15.0);
     }
@@ -672,7 +672,7 @@ mod tests {
     #[test]
     fn test_resolve_flex_cross_gap_definite_and_indefinite() {
         let mut style = ComputedStyle::default();
-        style.row_gap = Length::Percent(10.0);
+        style.rare_flex_mut().row_gap = Length::Percent(10.0);
         // Definite row cross size (height 200px)
         let gap = resolve_flex_cross_gap(&style, true, 200.0, 200.0);
         assert_eq!(gap, 20.0);

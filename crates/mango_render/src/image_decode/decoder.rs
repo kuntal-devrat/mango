@@ -115,17 +115,16 @@ pub fn decode_image_bytes(bytes: &[u8]) -> Option<DecodedImage> {
         return None;
     }
     let rgba = img.to_rgba8();
-
-    let mut pixels = Vec::with_capacity((width * height) as usize);
-    for pixel in rgba.pixels() {
-        let [r, g, b, a] = pixel.0;
-        pixels.push(((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32));
-    }
+    let raw = rgba.into_raw();
+    let pixels: Vec<u32> = raw
+        .chunks_exact(4)
+        .map(|c| ((c[3] as u32) << 24) | ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | (c[2] as u32))
+        .collect();
 
     Some(DecodedImage {
         width,
         height,
-        pixels,
+        pixels: pixels.into(),
     })
 }
 
@@ -247,17 +246,17 @@ pub fn decode_animated_gif(bytes: &[u8]) -> Option<AnimatedImage> {
 
         let buffer = frame.into_buffer();
         let (width, height) = buffer.dimensions();
-        let mut pixels = Vec::with_capacity((width * height) as usize);
-        for pixel in buffer.pixels() {
-            let [r, g, b, a] = pixel.0;
-            pixels.push(((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32));
-        }
+        let raw = buffer.into_raw();
+        let pixels: Vec<u32> = raw
+            .chunks_exact(4)
+            .map(|c| ((c[3] as u32) << 24) | ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | (c[2] as u32))
+            .collect();
 
         anim_frames.push(AnimationFrame {
             image: DecodedImage {
                 width,
                 height,
-                pixels,
+                pixels: pixels.into(),
             },
             delay_ms,
         });
@@ -350,7 +349,7 @@ pub fn create_placeholder(width: u32, height: u32) -> DecodedImage {
     DecodedImage {
         width: w,
         height: h,
-        pixels,
+        pixels: pixels.into(),
     }
 }
 

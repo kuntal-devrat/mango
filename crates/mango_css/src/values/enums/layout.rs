@@ -96,6 +96,15 @@ pub enum Appearance {
     #[default]
     Auto,
     None,
+    Base,
+    BaseSelect,
+}
+
+impl Appearance {
+    #[inline]
+    pub fn is_none_or_base(&self) -> bool {
+        matches!(self, Appearance::None | Appearance::Base | Appearance::BaseSelect)
+    }
 }
 
 /// CSS `flex-direction` property values.
@@ -160,11 +169,67 @@ pub enum JustifyContent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum JustifyItems {
     #[default]
+    Normal,
     Stretch,
     FlexStart,
     FlexEnd,
+    Start,
+    End,
     Center,
     Baseline,
+    LastBaseline,
+    SelfStart,
+    SelfEnd,
+    Left,
+    Right,
+    SafeCenter,
+    SafeFlexStart,
+    SafeFlexEnd,
+    SafeStart,
+    SafeEnd,
+    SafeSelfStart,
+    SafeSelfEnd,
+    UnsafeCenter,
+    UnsafeFlexStart,
+    UnsafeFlexEnd,
+    UnsafeStart,
+    UnsafeEnd,
+    UnsafeSelfStart,
+    UnsafeSelfEnd,
+}
+
+impl JustifyItems {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            JustifyItems::Normal => "normal",
+            JustifyItems::Stretch => "stretch",
+            JustifyItems::FlexStart => "flex-start",
+            JustifyItems::FlexEnd => "flex-end",
+            JustifyItems::Start => "start",
+            JustifyItems::End => "end",
+            JustifyItems::Center => "center",
+            JustifyItems::Baseline => "baseline",
+            JustifyItems::LastBaseline => "last baseline",
+            JustifyItems::SelfStart => "self-start",
+            JustifyItems::SelfEnd => "self-end",
+            JustifyItems::Left => "left",
+            JustifyItems::Right => "right",
+            JustifyItems::SafeCenter => "safe center",
+            JustifyItems::SafeFlexStart => "safe flex-start",
+            JustifyItems::SafeFlexEnd => "safe flex-end",
+            JustifyItems::SafeStart => "safe start",
+            JustifyItems::SafeEnd => "safe end",
+            JustifyItems::SafeSelfStart => "safe self-start",
+            JustifyItems::SafeSelfEnd => "safe self-end",
+            JustifyItems::UnsafeCenter => "unsafe center",
+            JustifyItems::UnsafeFlexStart => "unsafe flex-start",
+            JustifyItems::UnsafeFlexEnd => "unsafe flex-end",
+            JustifyItems::UnsafeStart => "unsafe start",
+            JustifyItems::UnsafeEnd => "unsafe end",
+            JustifyItems::UnsafeSelfStart => "unsafe self-start",
+            JustifyItems::UnsafeSelfEnd => "unsafe self-end",
+        }
+    }
 }
 
 /// CSS `justify-self` property values.
@@ -172,11 +237,68 @@ pub enum JustifyItems {
 pub enum JustifySelf {
     #[default]
     Auto,
+    Normal,
     Stretch,
     FlexStart,
     FlexEnd,
+    Start,
+    End,
     Center,
     Baseline,
+    LastBaseline,
+    SelfStart,
+    SelfEnd,
+    Left,
+    Right,
+    SafeCenter,
+    SafeFlexStart,
+    SafeFlexEnd,
+    SafeStart,
+    SafeEnd,
+    SafeSelfStart,
+    SafeSelfEnd,
+    UnsafeCenter,
+    UnsafeFlexStart,
+    UnsafeFlexEnd,
+    UnsafeStart,
+    UnsafeEnd,
+    UnsafeSelfStart,
+    UnsafeSelfEnd,
+}
+
+impl JustifySelf {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            JustifySelf::Auto => "auto",
+            JustifySelf::Normal => "normal",
+            JustifySelf::Stretch => "stretch",
+            JustifySelf::FlexStart => "flex-start",
+            JustifySelf::FlexEnd => "flex-end",
+            JustifySelf::Start => "start",
+            JustifySelf::End => "end",
+            JustifySelf::Center => "center",
+            JustifySelf::Baseline => "baseline",
+            JustifySelf::LastBaseline => "last baseline",
+            JustifySelf::SelfStart => "self-start",
+            JustifySelf::SelfEnd => "self-end",
+            JustifySelf::Left => "left",
+            JustifySelf::Right => "right",
+            JustifySelf::SafeCenter => "safe center",
+            JustifySelf::SafeFlexStart => "safe flex-start",
+            JustifySelf::SafeFlexEnd => "safe flex-end",
+            JustifySelf::SafeStart => "safe start",
+            JustifySelf::SafeEnd => "safe end",
+            JustifySelf::SafeSelfStart => "safe self-start",
+            JustifySelf::SafeSelfEnd => "safe self-end",
+            JustifySelf::UnsafeCenter => "unsafe center",
+            JustifySelf::UnsafeFlexStart => "unsafe flex-start",
+            JustifySelf::UnsafeFlexEnd => "unsafe flex-end",
+            JustifySelf::UnsafeStart => "unsafe start",
+            JustifySelf::UnsafeEnd => "unsafe end",
+            JustifySelf::UnsafeSelfStart => "unsafe self-start",
+            JustifySelf::UnsafeSelfEnd => "unsafe self-end",
+        }
+    }
 }
 
 /// CSS `align-items` property values.
@@ -187,14 +309,59 @@ pub enum AlignItems {
     Stretch,
     FlexStart,
     FlexEnd,
+    Start,
+    End,
     Center,
     Baseline,
     LastBaseline,
+    SelfStart,
+    SelfEnd,
     SafeCenter,
     SafeFlexStart,
     SafeFlexEnd,
     SafeStart,
     SafeEnd,
+    SafeSelfStart,
+    SafeSelfEnd,
+    UnsafeCenter,
+    UnsafeFlexStart,
+    UnsafeFlexEnd,
+    UnsafeStart,
+    UnsafeEnd,
+    UnsafeSelfStart,
+    UnsafeSelfEnd,
+}
+
+impl AlignItems {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AlignItems::Normal => "normal",
+            AlignItems::Stretch => "stretch",
+            AlignItems::FlexStart => "flex-start",
+            AlignItems::FlexEnd => "flex-end",
+            AlignItems::Start => "start",
+            AlignItems::End => "end",
+            AlignItems::Center => "center",
+            AlignItems::Baseline => "baseline",
+            AlignItems::LastBaseline => "last baseline",
+            AlignItems::SelfStart => "self-start",
+            AlignItems::SelfEnd => "self-end",
+            AlignItems::SafeCenter => "safe center",
+            AlignItems::SafeFlexStart => "safe flex-start",
+            AlignItems::SafeFlexEnd => "safe flex-end",
+            AlignItems::SafeStart => "safe start",
+            AlignItems::SafeEnd => "safe end",
+            AlignItems::SafeSelfStart => "safe self-start",
+            AlignItems::SafeSelfEnd => "safe self-end",
+            AlignItems::UnsafeCenter => "unsafe center",
+            AlignItems::UnsafeFlexStart => "unsafe flex-start",
+            AlignItems::UnsafeFlexEnd => "unsafe flex-end",
+            AlignItems::UnsafeStart => "unsafe start",
+            AlignItems::UnsafeEnd => "unsafe end",
+            AlignItems::UnsafeSelfStart => "unsafe self-start",
+            AlignItems::UnsafeSelfEnd => "unsafe self-end",
+        }
+    }
 }
 
 /// CSS `align-self` property values.
@@ -202,17 +369,64 @@ pub enum AlignItems {
 pub enum AlignSelf {
     #[default]
     Auto,
+    Normal,
     Stretch,
     FlexStart,
     FlexEnd,
+    Start,
+    End,
     Center,
     Baseline,
     LastBaseline,
+    SelfStart,
+    SelfEnd,
     SafeCenter,
     SafeFlexStart,
     SafeFlexEnd,
     SafeStart,
     SafeEnd,
+    SafeSelfStart,
+    SafeSelfEnd,
+    UnsafeCenter,
+    UnsafeFlexStart,
+    UnsafeFlexEnd,
+    UnsafeStart,
+    UnsafeEnd,
+    UnsafeSelfStart,
+    UnsafeSelfEnd,
+}
+
+impl AlignSelf {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AlignSelf::Auto => "auto",
+            AlignSelf::Normal => "normal",
+            AlignSelf::Stretch => "stretch",
+            AlignSelf::FlexStart => "flex-start",
+            AlignSelf::FlexEnd => "flex-end",
+            AlignSelf::Start => "start",
+            AlignSelf::End => "end",
+            AlignSelf::Center => "center",
+            AlignSelf::Baseline => "baseline",
+            AlignSelf::LastBaseline => "last baseline",
+            AlignSelf::SelfStart => "self-start",
+            AlignSelf::SelfEnd => "self-end",
+            AlignSelf::SafeCenter => "safe center",
+            AlignSelf::SafeFlexStart => "safe flex-start",
+            AlignSelf::SafeFlexEnd => "safe flex-end",
+            AlignSelf::SafeStart => "safe start",
+            AlignSelf::SafeEnd => "safe end",
+            AlignSelf::SafeSelfStart => "safe self-start",
+            AlignSelf::SafeSelfEnd => "safe self-end",
+            AlignSelf::UnsafeCenter => "unsafe center",
+            AlignSelf::UnsafeFlexStart => "unsafe flex-start",
+            AlignSelf::UnsafeFlexEnd => "unsafe flex-end",
+            AlignSelf::UnsafeStart => "unsafe start",
+            AlignSelf::UnsafeEnd => "unsafe end",
+            AlignSelf::UnsafeSelfStart => "unsafe self-start",
+            AlignSelf::UnsafeSelfEnd => "unsafe self-end",
+        }
+    }
 }
 
 /// CSS `align-content` property values.

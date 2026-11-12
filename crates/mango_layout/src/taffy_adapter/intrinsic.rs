@@ -73,7 +73,7 @@ pub(crate) fn compute_child_intrinsic_size(
                 if let Length::Px(max_h) = s.max_height {
                     h = h.min(max_h);
                 }
-                if let Some(ratio) = s.aspect_ratio.filter(|&r| r > 0.0) {
+                if let Some(ratio) = s.aspect_ratio().filter(|&r| r > 0.0) {
                     if w > 0.0 && h <= 0.0 {
                         h = w / ratio;
                     } else if h > 0.0 && w <= 0.0 {
@@ -159,8 +159,50 @@ pub(crate) fn compute_child_intrinsic_size(
         .map(|s| s.box_sizing == mango_css::values::BoxSizing::BorderBox)
         .unwrap_or(false);
 
+    let is_table = child.tag_name.as_deref() == Some("table")
+        || matches!(
+            child_style.map(|s| s.display),
+            Some(mango_css::values::Display::Table)
+        );
+
     // Width measurement: fast-path definite width before heavy recursive subtree measuring
-    let content_w = if let Some(s) = child_style {
+    let content_w = if is_table {
+        let (min_w, max_w) = crate::scratchpad::with_intrinsic_width_cache(|memo| {
+            crate::table_flow::measure_box_intrinsic_widths(
+                child,
+                fs,
+                mango_render::FontWeight::Regular,
+                mango_render::FontFamily::SansSerif,
+                memo,
+            )
+        });
+        let net_min = (min_w - spacing_h).max(0.0);
+        let net_max = (max_w - spacing_h).max(net_min);
+        if let Some(s) = child_style {
+            match s.width {
+                Length::Px(px) => {
+                    let net_px = if is_border_box {
+                        (px - pad_h).max(0.0)
+                    } else {
+                        px.max(0.0)
+                    };
+                    net_px.max(net_min)
+                }
+                Length::Percent(p) if cb_w > 0.0 => {
+                    let px = (p / 100.0) * cb_w;
+                    let net_px = if is_border_box {
+                        (px - pad_h).max(0.0)
+                    } else {
+                        px.max(0.0)
+                    };
+                    net_px.max(net_min)
+                }
+                _ => net_max,
+            }
+        } else {
+            net_max
+        }
+    } else if let Some(s) = child_style {
         match s.width {
             Length::Px(px) => {
                 if is_border_box {
@@ -169,8 +211,8 @@ pub(crate) fn compute_child_intrinsic_size(
                     px.max(0.0)
                 }
             }
-            _ => match s.flex_basis {
-                Length::Px(px) => {
+            _ => match s.flex_basis() {
+                Length::Px(px) if px > 0.0 && child.children.is_empty() => {
                     if is_border_box {
                         (px - pad_h).max(0.0)
                     } else {
@@ -178,7 +220,7 @@ pub(crate) fn compute_child_intrinsic_size(
                     }
                 }
                 _ => {
-                    if child.dimensions.content.size.width > 0.0 {
+                    if child.children.is_empty() && child.dimensions.content.size.width > 0.0 {
                         child.dimensions.content.size.width
                     } else {
                         let (_, max_w) = crate::scratchpad::with_intrinsic_width_cache(|memo| {
@@ -190,7 +232,11 @@ pub(crate) fn compute_child_intrinsic_size(
                                 memo,
                             )
                         });
-                        (max_w - spacing_h).max(0.0)
+                        let mut net_w = (max_w - spacing_h).max(0.0);
+                        if child_style.is_some_and(|s| s.overflow_y == mango_css::values::Overflow::Scroll) {
+                            net_w = (net_w - 6.0).max(0.0);
+                        }
+                        net_w
                     }
                 }
             },
@@ -207,16 +253,28 @@ pub(crate) fn compute_child_intrinsic_size(
                 memo,
             )
         });
-        (max_w - spacing_h).max(0.0)
+        let mut net_w = (max_w - spacing_h).max(0.0);
+        if child_style.is_some_and(|s| s.overflow_y == mango_css::values::Overflow::Scroll) {
+            net_w = (net_w - 6.0).max(0.0);
+        }
+        net_w
     };
 
     let content_h = if let Some(s) = child_style {
         match s.height {
             Length::Px(px) => {
-                if is_border_box {
+                let base_px = if is_border_box {
                     (px - pad_v).max(0.0)
                 } else {
                     px.max(0.0)
+                };
+                if is_table {
+                    let measured = crate::flex_flow::sizing::measure_flex_child_intrinsic_height(
+                        child, content_w, fs, root_fs, cb_h,
+                    );
+                    base_px.max(measured)
+                } else {
+                    base_px
                 }
             }
             _ => {

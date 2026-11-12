@@ -23,26 +23,34 @@ pub(crate) fn creates_stacking_context(box_node: &LayoutBox, is_flex_or_grid_ite
     let is_top_layer = (box_node.tag_name.as_deref() == Some("dialog")
         && box_node.get_attribute("open").is_some())
         || box_node.get_attribute("data-mango-popover-open") == Some("true")
-        || box_node.get_attribute(":popover-open") == Some("true");
+        || box_node.get_attribute(":popover-open") == Some("true")
+        || (box_node.tag_name.as_deref() == Some("select")
+            && (box_node.get_attribute("open").is_some()
+                || box_node.get_attribute("data-mango-open") == Some("true")
+                || box_node.get_attribute(":open") == Some("true")));
     if is_top_layer {
         return true;
     }
     if let Some(s) = &box_node.style {
-        s.position != mango_css::values::Position::Static
-            || (is_flex_or_grid_item && s.z_index.is_some())
+        ((s.position != mango_css::values::Position::Static || is_flex_or_grid_item)
+            && s.z_index.is_some())
+            || s.position == mango_css::values::Position::Fixed
             || s.opacity < 1.0
-            || !s.transform.is_identity()
-            || !s.filter.is_empty()
-            || !s.backdrop_filter.is_empty()
-            || s.isolation == mango_css::values::Isolation::Isolate
-            || s.mix_blend_mode != mango_css::values::BlendMode::Normal
-            || s.clip_path != mango_css::values::ClipPath::None
-            || s.mask_image.is_some()
+            || !s.transform().is_identity()
+            || !s.filter().is_empty()
+            || !s.backdrop_filter().is_empty()
+            || s.isolation() == mango_css::values::Isolation::Isolate
+            || s.mix_blend_mode() != mango_css::values::BlendMode::Normal
+            || *s.clip_path() != mango_css::values::ClipPath::None
+            || s.mask_image().is_some()
             || matches!(
-                s.contain,
-                mango_css::values::Contain::Paint | mango_css::values::Contain::Strict
+                s.contain(),
+                mango_css::values::Contain::Paint
+                    | mango_css::values::Contain::Strict
+                    | mango_css::values::Contain::Content
             )
-            || s.will_change
+            || s.container_type() != mango_css::values::ContainerType::Normal
+            || s.will_change()
     } else {
         false
     }
@@ -52,7 +60,11 @@ pub(crate) fn paint_layer_of(box_node: &LayoutBox, is_flex_or_grid_item: bool) -
     let is_top_layer = (box_node.tag_name.as_deref() == Some("dialog")
         && box_node.get_attribute("open").is_some())
         || box_node.get_attribute("data-mango-popover-open") == Some("true")
-        || box_node.get_attribute(":popover-open") == Some("true");
+        || box_node.get_attribute(":popover-open") == Some("true")
+        || (box_node.tag_name.as_deref() == Some("select")
+            && (box_node.get_attribute("open").is_some()
+                || box_node.get_attribute("data-mango-open") == Some("true")
+                || box_node.get_attribute(":open") == Some("true")));
     if is_top_layer {
         return PaintLayer::TopLayer(1);
     }
@@ -94,4 +106,34 @@ fn has_positioned_descendant(b: &LayoutBox) -> bool {
     // Memoized per box: assigning paint layers previously rescanned each
     // child's subtree, which is quadratic on deep documents.
     b.has_positioned_descendant()
+}
+
+/// Determines whether a layout box should be promoted to its own compositor layer.
+pub fn promotion_reason_for_box(
+    box_node: &LayoutBox,
+) -> Option<mango_render::layer::LayerPromotionReason> {
+    if let Some(tag) = box_node.tag_name.as_deref() {
+        if tag.eq_ignore_ascii_case("video") {
+            return Some(mango_render::layer::LayerPromotionReason::VideoElement);
+        }
+        if tag.eq_ignore_ascii_case("canvas") && box_node.get_attribute("data-webgl").is_some() {
+            return Some(mango_render::layer::LayerPromotionReason::CanvasWebGL);
+        }
+    }
+    if let Some(s) = &box_node.style {
+        if s.position == mango_css::values::Position::Fixed {
+            return Some(mango_render::layer::LayerPromotionReason::FixedPosition);
+        }
+        if s.will_change() {
+            for prop in s.will_change_properties() {
+                if let Some(reason) = mango_render::layer::LayerTree::should_promote(prop) {
+                    return Some(reason);
+                }
+            }
+        }
+        if !s.transform().is_identity() && s.transform().is_3d() {
+            return Some(mango_render::layer::LayerPromotionReason::ThreeDTransform);
+        }
+    }
+    None
 }

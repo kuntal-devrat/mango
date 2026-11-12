@@ -23,6 +23,30 @@ pub(crate) fn parse_border_style_value(val: &Value) -> Option<BorderStyle> {
     }
 }
 
+#[inline]
+fn snap_line_width(w: f32) -> f32 {
+    if w <= 0.0 {
+        0.0
+    } else if w < 1.0 {
+        1.0
+    } else {
+        w.floor()
+    }
+}
+
+#[inline]
+fn snap_outline_offset(val: f32) -> f32 {
+    let sign = if val < 0.0 { -1.0 } else { 1.0 };
+    let mag = val.abs();
+    if mag == 0.0 {
+        0.0
+    } else if mag < 1.0 {
+        sign * 1.0
+    } else {
+        sign * mag.floor()
+    }
+}
+
 /// Applies box-model, dimension, margin, padding, border geometry, and display properties.
 pub(crate) fn apply_box_model_property(style: &mut ComputedStyle, prop: &str, val: &Value) -> bool {
     match prop {
@@ -78,72 +102,92 @@ pub(crate) fn apply_box_model_property(style: &mut ComputedStyle, prop: &str, va
         // Dimensions
         "width" => match val {
             Value::Length(l) => style.width = *l,
+            Value::AlignItems(crate::values::AlignItems::Stretch) => style.width = Length::Stretch,
             Value::Keyword(k) => match k.to_ascii_lowercase().as_str() {
                 "auto" => style.width = Length::Auto,
                 "content" => style.width = Length::Content,
                 "min-content" => style.width = Length::MinContent,
                 "max-content" => style.width = Length::MaxContent,
                 "fit-content" => style.width = Length::FitContent,
+                "stretch" | "-webkit-fill-available" => style.width = Length::Stretch,
                 _ => {}
             },
             _ => {}
         },
         "height" => match val {
             Value::Length(l) => style.height = *l,
+            Value::AlignItems(crate::values::AlignItems::Stretch) => style.height = Length::Stretch,
             Value::Keyword(k) => match k.to_ascii_lowercase().as_str() {
                 "auto" => style.height = Length::Auto,
                 "content" => style.height = Length::Content,
                 "min-content" => style.height = Length::MinContent,
                 "max-content" => style.height = Length::MaxContent,
                 "fit-content" => style.height = Length::FitContent,
+                "stretch" | "-webkit-fill-available" => style.height = Length::Stretch,
                 _ => {}
             },
             _ => {}
         },
         "min-width" => match val {
             Value::Length(l) => style.min_width = *l,
+            Value::AlignItems(crate::values::AlignItems::Stretch) => {
+                style.min_width = Length::Stretch
+            }
             Value::Keyword(k) => match k.to_ascii_lowercase().as_str() {
                 "auto" => style.min_width = Length::Auto,
                 "content" => style.min_width = Length::Content,
                 "min-content" => style.min_width = Length::MinContent,
                 "max-content" => style.min_width = Length::MaxContent,
                 "fit-content" => style.min_width = Length::FitContent,
+                "stretch" | "-webkit-fill-available" => style.min_width = Length::Stretch,
                 _ => {}
             },
             _ => {}
         },
         "max-width" => match val {
             Value::Length(l) => style.max_width = *l,
+            Value::AlignItems(crate::values::AlignItems::Stretch) => {
+                style.max_width = Length::Stretch
+            }
             Value::Keyword(k) => match k.to_ascii_lowercase().as_str() {
                 "auto" => style.max_width = Length::Auto,
                 "content" => style.max_width = Length::Content,
                 "min-content" => style.max_width = Length::MinContent,
                 "max-content" => style.max_width = Length::MaxContent,
                 "fit-content" => style.max_width = Length::FitContent,
+                "stretch" | "-webkit-fill-available" => style.max_width = Length::Stretch,
                 _ => {}
             },
             _ => {}
         },
         "min-height" => match val {
             Value::Length(l) => style.min_height = *l,
+            Value::AlignItems(crate::values::AlignItems::Stretch) => {
+                style.min_height = Length::Stretch
+            }
             Value::Keyword(k) => match k.to_ascii_lowercase().as_str() {
                 "auto" => style.min_height = Length::Auto,
                 "content" => style.min_height = Length::Content,
                 "min-content" => style.min_height = Length::MinContent,
                 "max-content" => style.min_height = Length::MaxContent,
                 "fit-content" => style.min_height = Length::FitContent,
+                "stretch" | "-webkit-fill-available" => style.min_height = Length::Stretch,
                 _ => {}
             },
             _ => {}
         },
         "max-height" => match val {
             Value::Length(l) => style.max_height = *l,
+            Value::AlignItems(crate::values::AlignItems::Stretch) => {
+                style.max_height = Length::Stretch
+            }
             Value::Keyword(k) => match k.to_ascii_lowercase().as_str() {
                 "auto" => style.max_height = Length::Auto,
                 "content" => style.max_height = Length::Content,
                 "min-content" => style.max_height = Length::MinContent,
                 "max-content" => style.max_height = Length::MaxContent,
                 "fit-content" => style.max_height = Length::FitContent,
+                "stretch" | "-webkit-fill-available" => style.max_height = Length::Stretch,
                 _ => {}
             },
             _ => {}
@@ -275,8 +319,10 @@ pub(crate) fn apply_box_model_property(style: &mut ComputedStyle, prop: &str, va
             }
         }
         "aspect-ratio" => match val {
-            Value::Number(n) if *n > 0.0 => style.aspect_ratio = Some(*n),
-            Value::Keyword(k) if k.eq_ignore_ascii_case("auto") => style.aspect_ratio = None,
+            Value::Number(n) if *n > 0.0 => style.rare_box_mut().aspect_ratio = Some(*n),
+            Value::Keyword(k) if k.eq_ignore_ascii_case("auto") => {
+                style.rare_box_mut().aspect_ratio = None
+            }
             _ => {}
         },
 
@@ -439,30 +485,34 @@ pub(crate) fn apply_box_model_property(style: &mut ComputedStyle, prop: &str, va
         // Border widths
         "border-top-width" => {
             if let Value::Length(l) = val {
-                style.border_top_width = l.to_px(style.font_size, 16.0, 100.0);
+                let px = l.to_px(style.font_size, 16.0, 100.0);
+                style.border_top_width = snap_line_width(px);
             } else if let Value::Number(n) = val {
-                style.border_top_width = (*n).max(0.0);
+                style.border_top_width = snap_line_width(*n);
             }
         }
         "border-right-width" => {
             if let Value::Length(l) = val {
-                style.border_right_width = l.to_px(style.font_size, 16.0, 100.0);
+                let px = l.to_px(style.font_size, 16.0, 100.0);
+                style.border_right_width = snap_line_width(px);
             } else if let Value::Number(n) = val {
-                style.border_right_width = (*n).max(0.0);
+                style.border_right_width = snap_line_width(*n);
             }
         }
         "border-bottom-width" => {
             if let Value::Length(l) = val {
-                style.border_bottom_width = l.to_px(style.font_size, 16.0, 100.0);
+                let px = l.to_px(style.font_size, 16.0, 100.0);
+                style.border_bottom_width = snap_line_width(px);
             } else if let Value::Number(n) = val {
-                style.border_bottom_width = (*n).max(0.0);
+                style.border_bottom_width = snap_line_width(*n);
             }
         }
         "border-left-width" => {
             if let Value::Length(l) = val {
-                style.border_left_width = l.to_px(style.font_size, 16.0, 100.0);
+                let px = l.to_px(style.font_size, 16.0, 100.0);
+                style.border_left_width = snap_line_width(px);
             } else if let Value::Number(n) = val {
-                style.border_left_width = (*n).max(0.0);
+                style.border_left_width = snap_line_width(*n);
             }
         }
 
@@ -581,58 +631,22 @@ pub(crate) fn apply_box_model_property(style: &mut ComputedStyle, prop: &str, va
         }
         "inset-block-start" => {
             if let Value::Length(l) = val {
-                match style.writing_mode {
-                    crate::values::WritingMode::HorizontalTb => style.top = *l,
-                    crate::values::WritingMode::VerticalRl
-                    | crate::values::WritingMode::SidewaysRl => style.right = *l,
-                    crate::values::WritingMode::VerticalLr
-                    | crate::values::WritingMode::SidewaysLr => style.left = *l,
-                }
+                style.rare_layout_mut().inset_block_start = Some(*l);
             }
         }
         "inset-block-end" => {
             if let Value::Length(l) = val {
-                match style.writing_mode {
-                    crate::values::WritingMode::HorizontalTb => style.bottom = *l,
-                    crate::values::WritingMode::VerticalRl
-                    | crate::values::WritingMode::SidewaysRl => style.left = *l,
-                    crate::values::WritingMode::VerticalLr
-                    | crate::values::WritingMode::SidewaysLr => style.right = *l,
-                }
+                style.rare_layout_mut().inset_block_end = Some(*l);
             }
         }
         "inset-inline-start" => {
             if let Value::Length(l) = val {
-                if style.writing_mode.is_vertical() {
-                    if style.direction == crate::values::Direction::Rtl {
-                        style.bottom = *l;
-                    } else {
-                        style.top = *l;
-                    }
-                } else {
-                    if style.direction == crate::values::Direction::Rtl {
-                        style.right = *l;
-                    } else {
-                        style.left = *l;
-                    }
-                }
+                style.rare_layout_mut().inset_inline_start = Some(*l);
             }
         }
         "inset-inline-end" => {
             if let Value::Length(l) = val {
-                if style.writing_mode.is_vertical() {
-                    if style.direction == crate::values::Direction::Rtl {
-                        style.top = *l;
-                    } else {
-                        style.bottom = *l;
-                    }
-                } else {
-                    if style.direction == crate::values::Direction::Rtl {
-                        style.left = *l;
-                    } else {
-                        style.right = *l;
-                    }
-                }
+                style.rare_layout_mut().inset_inline_end = Some(*l);
             }
         }
 
@@ -714,30 +728,27 @@ pub(crate) fn apply_box_model_property(style: &mut ComputedStyle, prop: &str, va
         },
         "margin-trim" => match val {
             Value::Keyword(k) | Value::String(k) => {
-                if k == "block-start block-end" || k == "block-end block-start" {
-                    style.margin_trim = "block".to_string();
-                } else {
-                    style.margin_trim = k.clone();
-                }
+                let parts: Vec<&str> = k.split_whitespace().collect();
+                style.rare_layout_mut().margin_trim = normalize_margin_trim_tokens(&parts);
             }
-            Value::Display(Display::Block) => style.margin_trim = "block".to_string(),
+            Value::Display(Display::Block) => {
+                style.rare_layout_mut().margin_trim = "block".to_string();
+            }
+            Value::Display(Display::Inline) => {
+                style.rare_layout_mut().margin_trim = "inline".to_string();
+            }
             Value::List(list) => {
                 let parts: Vec<String> = list
                     .iter()
                     .filter_map(|v| match v {
                         Value::Keyword(k) | Value::String(k) => Some(k.clone()),
                         Value::Display(Display::Block) => Some("block".to_string()),
+                        Value::Display(Display::Inline) => Some("inline".to_string()),
                         _ => None,
                     })
                     .collect();
-                if parts.len() == 2
-                    && ((parts[0] == "block-start" && parts[1] == "block-end")
-                        || (parts[0] == "block-end" && parts[1] == "block-start"))
-                {
-                    style.margin_trim = "block".to_string();
-                } else {
-                    style.margin_trim = parts.join(" ");
-                }
+                let str_parts: Vec<&str> = parts.iter().map(|s| s.as_str()).collect();
+                style.rare_layout_mut().margin_trim = normalize_margin_trim_tokens(&str_parts);
             }
             _ => {}
         },
@@ -761,21 +772,88 @@ pub(crate) fn apply_box_model_property(style: &mut ComputedStyle, prop: &str, va
                 },
                 _ => 0.0,
             };
-            style.outline_width = px.max(0.0);
+            style.rare_layout_mut().outline_width = snap_line_width(px);
         }
         "outline-style" => {
+            if matches!(val, Value::Length(Length::Auto) | Value::BorderStyle(BorderStyle::Auto))
+                || matches!(val, Value::Keyword(k) if k.eq_ignore_ascii_case("auto"))
+            {
+                style.rare_layout_mut().outline_style = BorderStyle::Auto;
+                return true;
+            }
             if let Some(bs) = parse_border_style_value(val) {
-                style.outline_style = bs;
+                style.rare_layout_mut().outline_style = bs;
             }
         }
         "outline-offset" => {
-            if let Value::Length(len) = val {
-                style.outline_offset = len.to_px(style.font_size, 16.0, 0.0);
+            let px = if let Value::Length(len) = val {
+                len.to_px(style.font_size, 16.0, 0.0)
             } else if let Value::Number(n) = val {
-                style.outline_offset = *n;
-            }
+                *n
+            } else {
+                0.0
+            };
+            style.rare_layout_mut().outline_offset = snap_outline_offset(px);
         }
         _ => return false,
     }
     true
+}
+
+fn normalize_margin_trim_tokens(tokens: &[&str]) -> String {
+    let has_b = tokens.contains(&"block");
+    let has_i = tokens.contains(&"inline");
+    let has_bs = tokens.contains(&"block-start");
+    let has_be = tokens.contains(&"block-end");
+    let has_is = tokens.contains(&"inline-start");
+    let has_ie = tokens.contains(&"inline-end");
+
+    let eff_block = has_b || (has_bs && has_be);
+    let eff_inline = has_i || (has_is && has_ie);
+
+    if eff_block && eff_inline {
+        "block inline".to_string()
+    } else if eff_block {
+        let mut parts = vec!["block"];
+        if has_is && !eff_inline {
+            parts.push("inline-start");
+        }
+        if has_ie && !eff_inline {
+            parts.push("inline-end");
+        }
+        parts.join(" ")
+    } else if eff_inline {
+        let mut parts = Vec::new();
+        if has_bs && !eff_block {
+            parts.push("block-start");
+        }
+        if has_be && !eff_block {
+            parts.push("block-end");
+        }
+        parts.push("inline");
+        parts.join(" ")
+    } else {
+        let mut parts = Vec::new();
+        if has_bs {
+            parts.push("block-start");
+        }
+        if has_is {
+            parts.push("inline-start");
+        }
+        if has_be {
+            parts.push("block-end");
+        }
+        if has_ie {
+            parts.push("inline-end");
+        }
+        if parts.is_empty() {
+            if tokens.len() == 1 && tokens[0] == "none" {
+                "none".to_string()
+            } else {
+                tokens.join(" ")
+            }
+        } else {
+            parts.join(" ")
+        }
+    }
 }

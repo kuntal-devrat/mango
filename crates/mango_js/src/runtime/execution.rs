@@ -15,7 +15,7 @@ const LARGE_SCRIPT_THRESHOLD: usize = 20_000;
 /// RAII watchdog that terminates a V8 isolate if an execution exceeds its
 /// budget, then always clears the termination flag and joins the watchdog
 /// thread on all exit paths (success, error, panic, or early return).
-struct ExecutionWatchdog {
+pub(crate) struct ExecutionWatchdog {
     tx: Option<Sender<()>>,
     handle: Option<JoinHandle<()>>,
     timed_out: std::sync::Arc<AtomicBool>,
@@ -23,7 +23,11 @@ struct ExecutionWatchdog {
 }
 
 impl ExecutionWatchdog {
-    fn new(isolate: deno_core::v8::IsolateHandle, timeout: Duration, thread_name: &str) -> Self {
+    pub(crate) fn new(
+        isolate: deno_core::v8::IsolateHandle,
+        timeout: Duration,
+        thread_name: &str,
+    ) -> Self {
         let (tx, rx) = channel();
         let timed_out = std::sync::Arc::new(AtomicBool::new(false));
         let watchdog_timed_out = timed_out.clone();
@@ -49,7 +53,7 @@ impl ExecutionWatchdog {
 
     /// Stops the watchdog, joins its thread, clears any pending V8 termination,
     /// and reports whether the timeout actually fired.
-    fn finish(mut self) -> bool {
+    pub(crate) fn finish(mut self) -> bool {
         if let Some(tx) = self.tx.take() {
             let _ = tx.send(());
         }
@@ -470,6 +474,17 @@ impl JsRuntime {
     /// Processes any expired timers and drains promise microtasks.
     /// Returns `true` if the DOM was mutated.
     pub fn tick(&mut self) -> bool {
+        // 1. Drain any pending microtasks from prior scripts/events before running macrotasks.
+        self.run_jobs();
+
+        // 2. Notify observers (ResizeObserver / IntersectionObserver) of pending changes.
+        let _ = self.execute_script_with_name_and_timeout(
+            "<observers>",
+            "if (typeof _mangoNotifyObservers === 'function') _mangoNotifyObservers();",
+            std::time::Duration::from_millis(1000),
+        );
+        self.run_jobs();
+
         const MAX_CALLBACKS_PER_TICK: usize = 5;
         const CALLBACK_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(2500);
         let scripts = self
@@ -478,6 +493,8 @@ impl JsRuntime {
             .drain_due_limited(MAX_CALLBACKS_PER_TICK);
         for s in scripts {
             let _ = self.execute_script_with_name_and_timeout("<event_loop>", &s, CALLBACK_TIMEOUT);
+            // After each macrotask runs, drain microtasks per HTML event loop specification.
+            self.run_jobs();
         }
 
         let waker = std::task::Waker::noop();
@@ -497,23 +514,68 @@ impl JsRuntime {
                 (*isolate_ptr).exit();
             }
         }
+        self.run_jobs();
 
         let dirty = *self.dom_dirty.borrow();
         if dirty {
             *self.dom_dirty.borrow_mut() = false;
+            *self.cached_stylesheets.borrow_mut() = None;
+        }
+        dirty
+    }
+
+    /// Returns true if any requestAnimationFrame callbacks are queued.
+    pub fn has_pending_animation_frames(&self) -> bool {
+        self.raf_pending.get()
+    }
+
+    /// Invokes pending requestAnimationFrame callbacks with the specified timestamp in milliseconds.
+    /// Immediately runs microtask checkpoint afterwards. Returns true if callbacks ran or DOM mutated.
+    pub fn run_animation_frame_callbacks(&mut self, timestamp: f64) -> bool {
+        // Microtasks from previous code must resolve before requestAnimationFrame.
+        self.run_jobs();
+
+        self.raf_pending.set(false);
+        let code = format!(
+            "if (typeof _mangoRunAnimationFrames === 'function') _mangoRunAnimationFrames({}); else 0;",
+            timestamp
+        );
+        let _ = self.execute_script_with_name_and_timeout(
+            "<raf>",
+            &code,
+            std::time::Duration::from_millis(2500),
+        );
+        // After RAF callbacks run, run microtasks again before painting.
+        self.run_jobs();
+
+        // Deliver any ResizeObserver / IntersectionObserver changes triggered by RAF.
+        let _ = self.execute_script_with_name_and_timeout(
+            "<observers>",
+            "if (typeof _mangoNotifyObservers === 'function') _mangoNotifyObservers();",
+            std::time::Duration::from_millis(1000),
+        );
+        self.run_jobs();
+
+        let dirty = *self.dom_dirty.borrow();
+        if dirty {
+            *self.dom_dirty.borrow_mut() = false;
+            *self.cached_stylesheets.borrow_mut() = None;
         }
         dirty
     }
 
     /// Whether any timer, animation frame, or queued task is still waiting to be expedited.
     pub fn has_pending_event_loop_work(&self) -> bool {
-        self.event_loop
-            .borrow()
-            .has_expeditable_work(std::time::Duration::from_millis(250))
+        self.has_pending_animation_frames()
+            || self
+                .event_loop
+                .borrow()
+                .has_expeditable_work(std::time::Duration::from_millis(250))
     }
 
     /// Runs exactly one animation-frame turn with pending timers expedited.
     pub fn run_animation_frame(&mut self) {
+        self.run_animation_frame_callbacks(0.0);
         self.event_loop.borrow_mut().expedite_timers();
         let _ = self.tick();
         self.run_jobs();
@@ -527,8 +589,9 @@ impl JsRuntime {
     /// which keeps reftest runs fast and repeatable.
     pub fn pump_event_loop(&mut self, max_frames: usize) {
         for _ in 0..max_frames {
+            self.run_animation_frame_callbacks(0.0);
             let pending = self.event_loop.borrow_mut().expedite_timers();
-            if pending == 0 {
+            if pending == 0 && !self.has_pending_animation_frames() {
                 self.run_jobs();
                 break;
             }
@@ -597,16 +660,23 @@ impl JsRuntime {
             .used_heap_size()
     }
 
-    /// Performs an incremental idle GC step during leftover frame budget.
+    /// Returns V8's used, physical, reserved, external, and malloced heap bytes.
+    pub fn heap_memory_stats(&mut self) -> [usize; 5] {
+        let _guard = self.enter_isolate();
+        let stats = self.runtime.v8_isolate().get_heap_statistics();
+        [
+            stats.used_heap_size(),
+            stats.total_physical_size(),
+            stats.total_heap_size(),
+            stats.external_memory(),
+            stats.malloced_memory(),
+        ]
+    }
+
+    /// Marks the isolate idle without injecting memory pressure every frame.
+    /// V8 schedules incremental collection itself; forced reclamation belongs
+    /// on the infrequent sustained-idle path.
     pub fn perform_idle_gc_step(&mut self) {
-        {
-            let _guard = self.enter_isolate();
-            let isolate = self.runtime.v8_isolate();
-            isolate.memory_pressure_notification(deno_core::v8::MemoryPressureLevel::Moderate);
-            deno_core::v8::scope!(scope, self.runtime.v8_isolate());
-            scope.perform_microtask_checkpoint();
-        }
-        self.run_jobs();
         self.set_idle(true);
     }
 
@@ -649,44 +719,5 @@ impl JsRuntime {
         }
         self.run_jobs();
         self.set_idle(true);
-    }
-
-    pub(crate) fn eval_bool_script(&mut self, script: &str) -> Result<bool, String> {
-        let _guard = self.enter_isolate();
-        let isolate_handle = self.runtime.v8_isolate().thread_safe_handle();
-        let watchdog = ExecutionWatchdog::new(
-            isolate_handle,
-            std::time::Duration::from_secs(5),
-            "mango-event-watchdog",
-        );
-        let prev_hook = std::panic::take_hook();
-        std::panic::set_hook(Box::new(|_| {}));
-        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let result = self
-                .runtime
-                .execute_script("<dispatch>", script.to_string());
-            if result.is_ok() {
-                deno_core::v8::scope!(scope, self.runtime.v8_isolate());
-                scope.perform_microtask_checkpoint();
-            }
-            result
-        }));
-        std::panic::set_hook(prev_hook);
-        if watchdog.finish() {
-            return Err("JavaScript event handler timed out".to_string());
-        }
-
-        match res {
-            Ok(Ok(global_val)) => {
-                let context_global = self.runtime.main_context();
-                deno_core::v8::scope!(scope, self.runtime.v8_isolate());
-                let context_local = deno_core::v8::Local::new(scope, context_global);
-                let scope = &mut deno_core::v8::ContextScope::new(scope, context_local);
-                let local = deno_core::v8::Local::new(scope, global_val);
-                Ok(local.boolean_value(scope))
-            }
-            Ok(Err(e)) => Err(format!("Dispatch error: {e}")),
-            Err(_) => Err("Dispatch panic".to_string()),
-        }
     }
 }

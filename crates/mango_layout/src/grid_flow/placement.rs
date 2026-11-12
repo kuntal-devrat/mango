@@ -210,7 +210,7 @@ pub fn place_grid_items(
     explicit_row_count: usize,
 ) -> (Vec<PlacedItem>, usize) {
     let mut num_cols = initial_num_cols;
-    let auto_flow = style.grid_auto_flow;
+    let auto_flow = style.grid_auto_flow();
     let is_col_flow = auto_flow.is_column();
     let is_dense = auto_flow.is_dense();
 
@@ -224,20 +224,20 @@ pub fn place_grid_items(
         let child_style = child.style.clone().unwrap_or_default();
 
         let (col_explicit, col_auto_span) = resolve_placement(
-            &child_style.grid_column_start,
-            &child_style.grid_column_end,
+            &child_style.grid_column_start(),
+            &child_style.grid_column_end(),
             num_cols,
-            &style.grid_column_lines,
-            &style.grid_template_areas,
+            &style.grid_column_lines(),
+            &style.grid_template_areas(),
             true,
         );
 
         let (row_explicit, row_auto_span) = resolve_placement(
-            &child_style.grid_row_start,
-            &child_style.grid_row_end,
+            &child_style.grid_row_start(),
+            &child_style.grid_row_end(),
             explicit_row_count,
-            &style.grid_row_lines,
-            &style.grid_template_areas,
+            &style.grid_row_lines(),
+            &style.grid_template_areas(),
             false,
         );
 

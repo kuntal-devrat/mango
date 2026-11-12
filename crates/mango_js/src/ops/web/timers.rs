@@ -39,6 +39,13 @@ pub fn op_mango_cancel_timer(state: &mut OpState, id: u32) {
     }
 }
 
+#[op2(fast)]
+pub fn op_mango_notify_raf_queued(state: &mut OpState) {
+    if let Some(flag) = state.try_borrow::<crate::web_apis::SharedRafPending>() {
+        flag.set(true);
+    }
+}
+
 // ── Alert & Navigation ───────────────────────────────────────────────────────
 
 #[op2(fast)]

@@ -14,4 +14,5 @@ webpki-roots = "1.0"
 getrandom.workspace = true
 encoding_rs.workspace = true
 url.workspace = true
+bytes.workspace = true
 

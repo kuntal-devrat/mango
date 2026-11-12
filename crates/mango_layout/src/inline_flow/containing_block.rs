@@ -12,31 +12,25 @@ pub(crate) fn compute_inline_containing_block_rect(
     writing_mode: WritingMode,
 ) -> Rect {
     match writing_mode {
-        WritingMode::VerticalLr | WritingMode::SidewaysLr => {
-            let left = first_box.x();
-            let right = last_box.right();
-            let (top, bottom) = if (writing_mode == WritingMode::VerticalLr
-                && direction == Direction::Rtl)
-                || (writing_mode == WritingMode::SidewaysLr && direction == Direction::Ltr)
-            {
+        WritingMode::VerticalLr
+        | WritingMode::SidewaysLr
+        | WritingMode::VerticalRl
+        | WritingMode::SidewaysRl => {
+            let left = first_box.x().min(last_box.x());
+            let right = first_box.right().max(last_box.right());
+            let (top, bottom) = if direction == Direction::Rtl {
                 (last_box.y(), first_box.bottom())
             } else {
                 (first_box.y(), last_box.bottom())
             };
-            Rect::new(left, top, (right - left).max(0.0), (bottom - top).max(0.0))
-        }
-        WritingMode::VerticalRl | WritingMode::SidewaysRl => {
-            let right = first_box.right();
-            let left = last_box.x();
-            let (top, bottom) = if (writing_mode == WritingMode::VerticalRl
-                && direction == Direction::Rtl)
-                || (writing_mode == WritingMode::SidewaysRl && direction == Direction::Ltr)
-            {
-                (last_box.y(), first_box.bottom())
-            } else {
-                (first_box.y(), last_box.bottom())
-            };
-            Rect::new(left, top, (right - left).max(0.0), (bottom - top).max(0.0))
+            let y_start = top.min(bottom);
+            let y_end = top.max(bottom);
+            Rect::new(
+                left,
+                y_start,
+                (right - left).max(0.0),
+                (y_end - y_start).max(0.0),
+            )
         }
         WritingMode::HorizontalTb => {
             let top = first_box.y();
@@ -56,14 +50,26 @@ pub(crate) fn compute_inline_containing_block_rect(
 
 pub(crate) fn resolve_inline_containing_blocks(
     container: &LayoutBox,
+    source_children: &[LayoutBox],
     positioned_boxes: &mut Vec<LayoutBox>,
-    _writing_mode: WritingMode,
+    writing_mode: WritingMode,
     float_ctx: &mut FloatContext,
 ) {
+    let _container_dir = container
+        .style
+        .as_ref()
+        .map(|s| s.direction)
+        .unwrap_or(Direction::Ltr);
+    let container_wm = container
+        .style
+        .as_ref()
+        .map(|s| s.writing_mode)
+        .unwrap_or(writing_mode);
     fn collect_oof_and_inlines(
         box_node: &LayoutBox,
         current_positioned_inline: Option<(NodeId, Direction, WritingMode)>,
         oof_by_inline: &mut HashMap<NodeId, (Vec<LayoutBox>, Direction, WritingMode)>,
+        descendants_by_inline: &mut HashMap<NodeId, std::collections::HashSet<NodeId>>,
         unassociated_oof: &mut Vec<LayoutBox>,
     ) {
         let child_pos = box_node
@@ -106,39 +112,69 @@ pub(crate) fn resolve_inline_containing_blocks(
                 .as_ref()
                 .map(|s| s.writing_mode)
                 .unwrap_or(WritingMode::HorizontalTb);
+            descendants_by_inline.entry(nid).or_default().insert(nid);
             Some((nid, dir, wm))
         } else {
+            if let Some((pid, _, _)) = current_positioned_inline
+                && let Some(nid) = box_node.node_id
+            {
+                descendants_by_inline.entry(pid).or_default().insert(nid);
+            }
             current_positioned_inline
         };
 
         for child in &box_node.children {
-            collect_oof_and_inlines(child, next_pid, oof_by_inline, unassociated_oof);
+            collect_oof_and_inlines(
+                child,
+                next_pid,
+                oof_by_inline,
+                descendants_by_inline,
+                unassociated_oof,
+            );
         }
     }
 
     let mut oof_by_inline: HashMap<NodeId, (Vec<LayoutBox>, Direction, WritingMode)> =
         HashMap::new();
+    let mut descendants_by_inline: HashMap<NodeId, std::collections::HashSet<NodeId>> =
+        HashMap::new();
     let mut unassociated_oof = Vec::new();
 
-    if let Some(source_children) = container.raw_children.as_deref() {
-        for sc in source_children {
-            collect_oof_and_inlines(sc, None, &mut oof_by_inline, &mut unassociated_oof);
-        }
+    for sc in source_children {
+        collect_oof_and_inlines(
+            sc,
+            None,
+            &mut oof_by_inline,
+            &mut descendants_by_inline,
+            &mut unassociated_oof,
+        );
     }
 
-    for (inline_id, (oof_list, dir, wm)) in oof_by_inline {
+    for (inline_id, (oof_list, inline_dir, inline_wm)) in oof_by_inline {
+        let eff_dir = inline_dir;
+        let wm = if inline_wm.is_vertical() {
+            inline_wm
+        } else {
+            container_wm
+        };
+        let descendant_ids = descendants_by_inline.get(&inline_id);
         let mut matching: Vec<&LayoutBox> = positioned_boxes
             .iter()
             .filter(|b| {
-                b.node_id == Some(inline_id)
-                    && b.tag_name.as_deref() != Some("br")
-                    && b.dimensions.content.width() > 0.0
+                b.node_id.map_or(false, |id| {
+                    id == inline_id || descendant_ids.is_some_and(|set| set.contains(&id))
+                }) && b.tag_name.as_deref() != Some("br")
+                    && (b.dimensions.content.width() > 0.0 || b.dimensions.content.height() > 0.0)
             })
             .collect();
         if matching.is_empty() {
             matching = positioned_boxes
                 .iter()
-                .filter(|b| b.node_id == Some(inline_id))
+                .filter(|b| {
+                    b.node_id.map_or(false, |id| {
+                        id == inline_id || descendant_ids.is_some_and(|set| set.contains(&id))
+                    })
+                })
                 .collect();
         }
         let cb_rect = if !matching.is_empty() {
@@ -147,24 +183,25 @@ pub(crate) fn resolve_inline_containing_blocks(
                 | WritingMode::VerticalLr
                 | WritingMode::SidewaysRl
                 | WritingMode::SidewaysLr => {
-                    let first_x = matching
-                        .first()
-                        .map(|b| b.dimensions.content.x())
-                        .unwrap_or(0.0);
-                    let last_x = matching
-                        .last()
-                        .map(|b| b.dimensions.content.x())
-                        .unwrap_or(0.0);
-                    let first_boxes: Vec<&LayoutBox> = matching
-                        .iter()
-                        .filter(|b| (b.dimensions.content.x() - first_x).abs() < 1.0)
-                        .copied()
-                        .collect();
-                    let last_boxes: Vec<&LayoutBox> = matching
-                        .iter()
-                        .filter(|b| (b.dimensions.content.x() - last_x).abs() < 1.0)
-                        .copied()
-                        .collect();
+                    let mut first_boxes: Vec<&LayoutBox> = Vec::new();
+                    let first_x = matching[0].dimensions.content.x();
+                    for b in &matching {
+                        if (b.dimensions.content.x() - first_x).abs() < 1.0 {
+                            first_boxes.push(b);
+                        } else {
+                            break;
+                        }
+                    }
+
+                    let mut last_boxes: Vec<&LayoutBox> = Vec::new();
+                    let last_x = matching.last().unwrap().dimensions.content.x();
+                    for b in matching.iter().rev() {
+                        if (b.dimensions.content.x() - last_x).abs() < 1.0 {
+                            last_boxes.push(b);
+                        } else {
+                            break;
+                        }
+                    }
 
                     let f_top = first_boxes
                         .iter()
@@ -212,39 +249,28 @@ pub(crate) fn resolve_inline_containing_blocks(
                         (l_bottom - l_top).max(0.0),
                     );
 
-                    let container_dir = container
-                        .style
-                        .as_ref()
-                        .map(|s| s.direction)
-                        .unwrap_or(Direction::Ltr);
-                    let effective_dir = if container_dir == Direction::Rtl || dir == Direction::Rtl
-                    {
-                        Direction::Rtl
-                    } else {
-                        Direction::Ltr
-                    };
-
-                    compute_inline_containing_block_rect(first_box, last_box, effective_dir, wm)
+                    compute_inline_containing_block_rect(first_box, last_box, eff_dir, wm)
                 }
                 WritingMode::HorizontalTb => {
-                    let first_y = matching
-                        .first()
-                        .map(|b| b.dimensions.content.y())
-                        .unwrap_or(0.0);
-                    let last_y = matching
-                        .last()
-                        .map(|b| b.dimensions.content.y())
-                        .unwrap_or(0.0);
-                    let first_boxes: Vec<&LayoutBox> = matching
-                        .iter()
-                        .filter(|b| (b.dimensions.content.y() - first_y).abs() < 1.0)
-                        .copied()
-                        .collect();
-                    let last_boxes: Vec<&LayoutBox> = matching
-                        .iter()
-                        .filter(|b| (b.dimensions.content.y() - last_y).abs() < 1.0)
-                        .copied()
-                        .collect();
+                    let mut first_boxes: Vec<&LayoutBox> = Vec::new();
+                    let first_y = matching[0].dimensions.content.y();
+                    for b in &matching {
+                        if (b.dimensions.content.y() - first_y).abs() < 1.0 {
+                            first_boxes.push(b);
+                        } else {
+                            break;
+                        }
+                    }
+
+                    let mut last_boxes: Vec<&LayoutBox> = Vec::new();
+                    let last_y = matching.last().unwrap().dimensions.content.y();
+                    for b in matching.iter().rev() {
+                        if (b.dimensions.content.y() - last_y).abs() < 1.0 {
+                            last_boxes.push(b);
+                        } else {
+                            break;
+                        }
+                    }
 
                     let f_top = first_boxes
                         .iter()
@@ -292,19 +318,7 @@ pub(crate) fn resolve_inline_containing_blocks(
                         (l_bottom - l_top).max(0.0),
                     );
 
-                    let container_dir = container
-                        .style
-                        .as_ref()
-                        .map(|s| s.direction)
-                        .unwrap_or(Direction::Ltr);
-                    let effective_dir = if container_dir == Direction::Rtl || dir == Direction::Rtl
-                    {
-                        Direction::Rtl
-                    } else {
-                        Direction::Ltr
-                    };
-
-                    compute_inline_containing_block_rect(first_box, last_box, effective_dir, wm)
+                    compute_inline_containing_block_rect(first_box, last_box, eff_dir, wm)
                 }
             }
         } else {
@@ -317,11 +331,13 @@ pub(crate) fn resolve_inline_containing_blocks(
         };
 
         let mut custom_cb = crate::dimensions::Dimensions::new(cb_rect);
-        custom_cb.direction = dir;
+        custom_cb.direction = eff_dir;
         custom_cb.writing_mode = wm;
         for mut oof in oof_list {
             oof.custom_containing_block = Some(custom_cb);
             oof.containing_inline_id = Some(inline_id);
+            oof.containing_block_writing_mode = Some(wm);
+            oof.containing_block_direction = Some(eff_dir);
             if let Some(b) = positioned_boxes.iter().find(|b| b.node_id == oof.node_id) {
                 oof.dimensions.content.origin = b.dimensions.content.origin;
                 oof.static_position = b.static_position;
@@ -341,18 +357,51 @@ pub(crate) fn resolve_inline_containing_blocks(
         }
     }
 
+    let container_is_positioned = container
+        .style
+        .as_ref()
+        .map(|s| {
+            s.position != Position::Static
+                || !s.transform().is_identity()
+                || !s.filter().is_empty()
+                || !s.backdrop_filter().is_empty()
+                || matches!(
+                    s.contain(),
+                    mango_css::values::Contain::Paint
+                        | mango_css::values::Contain::Strict
+                        | mango_css::values::Contain::Layout
+                        | mango_css::values::Contain::Content
+                )
+                || s.will_change()
+        })
+        .unwrap_or(false);
+
     for mut oof in unassociated_oof {
         if let Some(b) = positioned_boxes.iter().find(|b| b.node_id == oof.node_id) {
             oof.dimensions.content.origin = b.dimensions.content.origin;
             oof.static_position = b.static_position;
             oof.is_static_bottom_anchored = b.is_static_bottom_anchored;
         }
-        let container_cb = container.dimensions;
-        crate::block_flow::positioned::layout_positioned_element(
-            &mut oof,
-            &container_cb,
-            float_ctx,
-        );
+        if container_is_positioned {
+            let container_cb = container.dimensions;
+            let c_wm = container
+                .style
+                .as_ref()
+                .map(|s| s.writing_mode)
+                .unwrap_or(WritingMode::HorizontalTb);
+            let c_dir = container
+                .style
+                .as_ref()
+                .map(|s| s.direction)
+                .unwrap_or(Direction::Ltr);
+            oof.containing_block_writing_mode = Some(c_wm);
+            oof.containing_block_direction = Some(c_dir);
+            crate::block_flow::positioned::layout_positioned_element(
+                &mut oof,
+                &container_cb,
+                float_ctx,
+            );
+        }
         if let Some(pos_box) = positioned_boxes
             .iter_mut()
             .find(|b| b.node_id == oof.node_id)

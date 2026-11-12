@@ -10,7 +10,7 @@
 //!
 //! Each stage is a standalone, testable function that can be composed or called independently.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -67,10 +67,11 @@ fn http_fetch_semaphore() -> &'static tokio::sync::Semaphore {
     SEM.get_or_init(|| tokio::sync::Semaphore::new(PIPELINE_MAX_CONCURRENT_FETCH))
 }
 
-fn pipeline_inflight() -> &'static tokio::sync::Mutex<HashSet<String>> {
-    static INFLIGHT: std::sync::OnceLock<tokio::sync::Mutex<HashSet<String>>> =
-        std::sync::OnceLock::new();
-    INFLIGHT.get_or_init(|| tokio::sync::Mutex::new(HashSet::new()))
+fn pipeline_inflight() -> &'static tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Notify>>> {
+    static INFLIGHT: std::sync::OnceLock<
+        tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Notify>>>,
+    > = std::sync::OnceLock::new();
+    INFLIGHT.get_or_init(|| tokio::sync::Mutex::new(HashMap::new()))
 }
 
 /// Metadata describing a validated TLS handshake connection.
@@ -99,7 +100,15 @@ pub async fn resolve_dns_stage(
     dns_cache
         .resolve_async_timeout(host, port, PIPELINE_DNS_TIMEOUT)
         .await
-        .map_err(NetworkError::DnsResolutionFailed)
+        .map_err(|err| {
+            if err.to_ascii_lowercase().contains("network is unreachable")
+                || err.to_ascii_lowercase().contains("network unreachable")
+            {
+                NetworkError::NetworkUnreachable(err)
+            } else {
+                NetworkError::DnsResolutionFailed(err)
+            }
+        })
 }
 
 /// Stage 2: TLS Verification.
@@ -451,32 +460,40 @@ impl ResourcePipeline {
         }
 
         // 0b. Singleflight: wait for an in-flight load of the same URL.
-        let is_duplicate = {
-            let mut set = pipeline_inflight().lock().await;
-            if set.contains(&url_str) {
-                true
+        let notify = {
+            let mut map = pipeline_inflight().lock().await;
+            if let Some(existing) = map.get(&url_str) {
+                Some(existing.clone())
             } else {
-                set.insert(url_str.clone());
-                false
+                map.insert(url_str.clone(), Arc::new(tokio::sync::Notify::new()));
+                None
             }
         };
-        if is_duplicate {
+
+        if let Some(notify) = notify {
             let deadline = tokio::time::Instant::now() + PIPELINE_HTTP_TIMEOUT;
-            loop {
+            while tokio::time::Instant::now() < deadline {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                let notified = tokio::time::timeout(remaining, notify.notified()).await;
                 if let Some(cached) = self.resource_cache.get(&url_str) {
                     return decode_stage(&cached.body, Some(&cached.content_type), url).await;
                 }
-                if tokio::time::Instant::now() >= deadline {
-                    return Err(NetworkError::Timeout);
+                if notified.is_err() {
+                    break;
                 }
-                tokio::time::sleep(Duration::from_millis(10)).await;
             }
+            if let Some(cached) = self.resource_cache.get(&url_str) {
+                return decode_stage(&cached.body, Some(&cached.content_type), url).await;
+            }
+            return Err(NetworkError::Timeout);
         }
 
         let result = self.load_inner(url, &url_str).await;
         {
-            let mut set = pipeline_inflight().lock().await;
-            set.remove(&url_str);
+            let mut map = pipeline_inflight().lock().await;
+            if let Some(notif) = map.remove(&url_str) {
+                notif.notify_waiters();
+            }
         }
         result
     }
@@ -666,7 +683,7 @@ mod tests {
 
         let res = cache.get("http://example.com/test");
         assert!(res.is_some());
-        assert_eq!(res.unwrap().body, b"test data");
+        assert_eq!(&res.unwrap().body[..], b"test data");
     }
 
     #[test]

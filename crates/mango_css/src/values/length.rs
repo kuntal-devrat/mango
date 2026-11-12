@@ -47,6 +47,8 @@ pub enum Length {
     MaxContent,
     /// Keyword: fit-content.
     FitContent,
+    /// Keyword: stretch (fills available space in containing block, e.g. CSS Box Sizing 4).
+    Stretch,
     /// CSS Anchor Positioning `anchor()` expression (e.g. `anchor(bottom)` or `anchor(--anchor top)`).
     Anchor {
         name_id: Option<u32>,
@@ -135,6 +137,7 @@ impl std::hash::Hash for Length {
             Length::MinContent => 17u8.hash(state),
             Length::MaxContent => 18u8.hash(state),
             Length::FitContent => 19u8.hash(state),
+            Length::Stretch => 22u8.hash(state),
             Length::Anchor {
                 name_id,
                 side,
@@ -241,6 +244,11 @@ impl Length {
         }
         if trimmed.eq_ignore_ascii_case("fit-content") {
             return Some(Length::FitContent);
+        }
+        if trimmed.eq_ignore_ascii_case("stretch")
+            || trimmed.eq_ignore_ascii_case("-webkit-fill-available")
+        {
+            return Some(Length::Stretch);
         }
         if let Some(num) = trimmed.strip_suffix("px") {
             num.trim().parse::<f32>().ok().map(Length::Px)
@@ -438,6 +446,13 @@ impl Length {
                 viewport_height,
             ),
             Length::Anchor { offset, .. } => offset,
+            Length::Stretch => {
+                if container_size > 0.0 {
+                    container_size
+                } else {
+                    0.0
+                }
+            }
             Length::Auto
             | Length::Content
             | Length::MinContent

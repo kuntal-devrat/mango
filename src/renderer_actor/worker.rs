@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 
 use mango_core::Size;
@@ -22,7 +22,7 @@ use crate::browser::types::ScriptToRun;
 pub fn run_renderer_loop(
     _process_id: u32,
     cmd_rx: Receiver<RendererCommand>,
-    result_tx: Sender<RendererResult>,
+    result_tx: SyncSender<RendererResult>,
     ipc_ep: IpcEndpoint,
     is_busy: Arc<AtomicBool>,
 ) {
@@ -38,41 +38,65 @@ pub fn run_renderer_loop(
     const FRAME_BUDGET: Duration = Duration::from_millis(16);
     // W3C HTML5 minimum timer clamp for nested intervals
     const MIN_TIMER_TIMEOUT: Duration = Duration::from_millis(4);
-    // Deep idle sleep timeout
-    const IDLE_TIMEOUT: Duration = Duration::from_millis(50);
 
     let mut last_frame_time = Instant::now();
+    let mut last_anim_tick = Instant::now();
+    let mut time_origin = Instant::now();
     let mut pending_frame_needed = false;
+    let mut is_visible = true;
 
     loop {
         let now = Instant::now();
-        let timeout = if pending_frame_needed {
+        let has_active_anims = incremental_state.anim_state.is_animating();
+        let cmd = if is_visible
+            && (pending_frame_needed
+                || has_active_anims
+                || js_rt
+                    .as_ref()
+                    .is_some_and(|rt| rt.has_pending_animation_frames()))
+        {
             let elapsed = now.duration_since(last_frame_time);
-            if elapsed >= FRAME_BUDGET {
+            let timeout = if elapsed >= FRAME_BUDGET {
                 Duration::from_millis(1)
             } else {
                 (FRAME_BUDGET - elapsed).clamp(MIN_TIMER_TIMEOUT, FRAME_BUDGET)
-            }
+            };
+            cmd_rx.recv_timeout(timeout)
         } else if !pending_scripts.is_empty() {
-            MIN_TIMER_TIMEOUT
+            cmd_rx.recv_timeout(Duration::from_millis(1))
         } else if let Some(dl) = js_rt.as_ref().and_then(|rt| rt.next_timer_deadline()) {
-            if dl <= now {
+            let min_timeout = if is_visible {
                 MIN_TIMER_TIMEOUT
             } else {
+                Duration::from_millis(1000)
+            };
+            if dl <= now {
+                cmd_rx.recv_timeout(Duration::from_millis(1))
+            } else {
                 let remaining = dl - now;
-                remaining.clamp(MIN_TIMER_TIMEOUT, IDLE_TIMEOUT)
+                cmd_rx.recv_timeout(remaining.max(min_timeout))
             }
         } else {
-            IDLE_TIMEOUT
+            // Chromium/Gecko architecture: when no timers, no pending frames, and no scripts
+            // are queued, sleep indefinitely waiting on the OS channel. Zero wakeups on idle!
+            cmd_rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
         };
 
-        match cmd_rx.recv_timeout(timeout) {
+        match cmd {
             Ok(RendererCommand::Shutdown) => {
+                if let Some(mut old_rt) = js_rt.take() {
+                    mango_render::remove_canvases_for_document(old_rt.document_ref().id());
+                    old_rt.gc();
+                }
                 let _ = ipc_ep.send(&IpcMessage::Terminate);
                 break;
             }
 
             Ok(RendererCommand::Load(payload)) => {
+                if let Some(mut old_rt) = js_rt.take() {
+                    mango_render::remove_canvases_for_document(old_rt.document_ref().id());
+                    old_rt.gc();
+                }
                 is_busy.store(true, Ordering::Release);
                 current_generation = payload.generation;
                 current_url = payload.url.clone();
@@ -159,6 +183,8 @@ pub fn run_renderer_loop(
                     &result_tx,
                 );
                 last_frame_time = Instant::now();
+                last_anim_tick = Instant::now();
+                time_origin = Instant::now();
                 pending_frame_needed = false;
 
                 let _ = ipc_ep.send(&IpcMessage::DidCommitProvisionalLoad {
@@ -181,6 +207,7 @@ pub fn run_renderer_loop(
                             message: format!("Script execution error: {e}"),
                         });
                     }
+                    rt.run_jobs();
                     drain_renderer_js_effects(rt, current_base_url.as_ref(), &result_tx, &ipc_ep);
                     if rt.is_dom_dirty() {
                         last_frame_time = Instant::now();
@@ -201,9 +228,8 @@ pub fn run_renderer_loop(
 
             Ok(RendererCommand::ScrollOffset { scroll_y }) => {
                 if let Some(ref mut rt) = js_rt {
-                    let _ = rt.execute_script(&format!(
-                        "if (typeof window !== 'undefined') {{ window.scrollY = {scroll_y}; window.pageYOffset = {scroll_y}; }}"
-                    ));
+                    let _ = rt.dispatch_window_scroll(0.0, scroll_y);
+                    rt.run_jobs();
                 }
             }
 
@@ -211,9 +237,8 @@ pub fn run_renderer_loop(
                 viewport_size = Size::new(width, height);
                 if let Some(ref mut rt) = js_rt {
                     is_busy.store(true, Ordering::Release);
-                    let _ = rt.execute_script(&format!(
-                        "if (typeof window !== 'undefined') {{ window.innerWidth = {width}; window.innerHeight = {height}; if (typeof window.dispatchEvent === 'function') window.dispatchEvent(new Event('resize')); }}"
-                    ));
+                    let _ = rt.dispatch_window_resize(width, height);
+                    rt.run_jobs();
                     last_frame_time = Instant::now();
                     pending_frame_needed = false;
                     emit_frame(
@@ -243,13 +268,17 @@ pub fn run_renderer_loop(
                         mango_platform::input::MouseButton::Right => 2,
                         mango_platform::input::MouseButton::Other(_) => 0,
                     };
-                    let ev_type = match state {
-                        mango_platform::input::KeyState::Pressed => "mousedown",
-                        mango_platform::input::KeyState::Released => "mouseup",
-                    };
-                    let _ = rt.execute_script(&format!(
-                        "if (typeof document !== 'undefined') {{ var el = document.elementFromPoint({x}, {y}); if (el) {{ el.dispatchEvent(new MouseEvent('{ev_type}', {{ clientX: {x}, clientY: {y}, button: {btn_num}, bubbles: true, cancelable: true }})); if ('{ev_type}' === 'mouseup') {{ el.dispatchEvent(new MouseEvent('click', {{ clientX: {x}, clientY: {y}, button: {btn_num}, bubbles: true, cancelable: true }})); if (typeof el.click === 'function') el.click(); }} }} }}"
-                    ));
+                    let modifiers = mango_js::runtime::EventModifiers::NONE;
+                    match state {
+                        mango_platform::input::KeyState::Pressed => {
+                            let _ = rt.dispatch_mouse_down(None, x, y, btn_num, 1, modifiers);
+                        }
+                        mango_platform::input::KeyState::Released => {
+                            let _ = rt.dispatch_mouse_up(None, x, y, btn_num, 0, modifiers);
+                            let _ = rt.dispatch_click(None, x, y, btn_num, 0, modifiers);
+                        }
+                    }
+                    rt.run_jobs();
                     drain_renderer_js_effects(rt, current_base_url.as_ref(), &result_tx, &ipc_ep);
                     if rt.is_dom_dirty() {
                         last_frame_time = Instant::now();
@@ -268,14 +297,25 @@ pub fn run_renderer_loop(
                 }
             }
 
+            Ok(RendererCommand::SetVisibility { visible }) => {
+                if !is_visible && visible {
+                    pending_frame_needed = true;
+                    last_frame_time = Instant::now() - FRAME_BUDGET;
+                }
+                is_visible = visible;
+            }
+
             Ok(RendererCommand::InputKey { event }) => {
                 if let Some(ref mut rt) = js_rt {
                     is_busy.store(true, Ordering::Release);
-                    let key_json = serde_json::to_string(&event.key.to_w3c_key())
-                        .unwrap_or_else(|_| "\"Unidentified\"".to_string());
-                    let _ = rt.execute_script(&format!(
-                        "if (typeof document !== 'undefined') {{ var ev = new KeyboardEvent('keydown', {{ key: {key_json}, bubbles: true, cancelable: true }}); document.dispatchEvent(ev); }}"
-                    ));
+                    let key_str = event.key.to_w3c_key();
+                    let _ = rt.dispatch_key_down(
+                        &key_str,
+                        &key_str,
+                        0,
+                        mango_js::runtime::EventModifiers::NONE,
+                    );
+                    rt.run_jobs();
                     drain_renderer_js_effects(rt, current_base_url.as_ref(), &result_tx, &ipc_ep);
                     is_busy.store(false, Ordering::Release);
                 }
@@ -299,33 +339,44 @@ pub fn run_renderer_loop(
                             let _ = rt.dispatch_dom_content_loaded();
                             let _ = rt.dispatch_load();
                         }
+                        rt.run_jobs();
                         mutated = true;
                     }
 
-                    // 2. Tick event loop (microtasks & timers)
+                    // 2. Tick event loop (timers)
                     if rt.has_pending_timers() {
                         mutated |= rt.tick();
                     }
 
-                    // 3. Drain pending JS side-effects (navigation, window.open, console)
+                    // 3. Process frame-synchronized animation frames (requestAnimationFrame) and CSS animations/transitions
+                    // Only active and visible tabs run 60 FPS rAF and animations.
+                    let now = Instant::now();
+                    let frame_due = now.duration_since(last_frame_time) >= FRAME_BUDGET;
+                    let dt_ms = now.duration_since(last_anim_tick).as_secs_f32() * 1000.0;
+                    last_anim_tick = now;
+
+                    if is_visible {
+                        if incremental_state.anim_state.is_animating() {
+                            incremental_state.anim_state.advance(dt_ms);
+                            pending_frame_needed = true;
+                        }
+
+                        if rt.has_pending_animation_frames() && frame_due {
+                            let ts = now.duration_since(time_origin).as_secs_f64() * 1000.0;
+                            mutated |= rt.run_animation_frame_callbacks(ts);
+                        }
+                    }
+
+                    // 4. Drain pending JS side-effects (navigation, window.open, console)
                     drain_renderer_js_effects(rt, current_base_url.as_ref(), &result_tx, &ipc_ep);
 
-                    // 4. Mark frame needed if DOM mutated or dirty
-                    if mutated || rt.is_dom_dirty() {
+                    // 5. Mark frame needed if DOM mutated or dirty
+                    if is_visible && (mutated || rt.is_dom_dirty()) {
                         pending_frame_needed = true;
                     }
 
-                    // 5. Frame-rate gated rendering: coalesce DOM mutations to 60 FPS
-                    let now = Instant::now();
-                    let throttle_budget = if pending_scripts.is_empty() {
-                        FRAME_BUDGET
-                    } else {
-                        // Defer heavy full document relayout during sequential script backlog draining
-                        Duration::from_millis(250)
-                    };
-                    if pending_frame_needed
-                        && now.duration_since(last_frame_time) >= throttle_budget
-                    {
+                    // 6. Frame-rate gated rendering: coalesce DOM mutations to 60 FPS (visible only)
+                    if is_visible && pending_frame_needed && frame_due {
                         last_frame_time = now;
                         pending_frame_needed = false;
                         emit_frame(
@@ -339,8 +390,12 @@ pub fn run_renderer_loop(
                         );
                     }
 
-                    // 6. Idle phase: when no active work is pending, run idle GC
-                    if pending_scripts.is_empty() && !rt.has_pending_timers() {
+                    // 7. Idle phase: when no active work is pending, run idle GC
+                    if pending_scripts.is_empty()
+                        && !rt.has_pending_timers()
+                        && !rt.has_pending_animation_frames()
+                        && !incremental_state.anim_state.is_animating()
+                    {
                         rt.maybe_idle_gc();
                     }
 

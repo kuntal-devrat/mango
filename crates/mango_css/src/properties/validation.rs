@@ -18,7 +18,7 @@ pub fn is_css_wide_keyword(val: &Value) -> bool {
 fn is_valid_margin_val(v: &Value) -> bool {
     match v {
         Value::Length(len) => match len {
-            Length::Px(_) | Length::Percent(_) | Length::Auto => true,
+            Length::Px(_) | Length::Percent(_) | Length::Auto | Length::Anchor { .. } => true,
             Length::Calc(_)
             | Length::Em(_)
             | Length::Ex(_)
@@ -119,7 +119,11 @@ pub fn is_valid_property_value(property_name: &str, value: &Value) -> bool {
             Value::Length(len) => match len {
                 Length::Px(px) => *px >= 0.0,
                 Length::Percent(pct) => *pct >= 0.0,
-                Length::Auto | Length::MinContent | Length::MaxContent | Length::FitContent => true,
+                Length::Auto
+                | Length::MinContent
+                | Length::MaxContent
+                | Length::FitContent
+                | Length::Stretch => true,
                 Length::Calc(_)
                 | Length::Em(_)
                 | Length::Ex(_)
@@ -131,16 +135,36 @@ pub fn is_valid_property_value(property_name: &str, value: &Value) -> bool {
                 Length::Math(expr) => !expr.is_dimensionless_number(),
                 _ => false,
             },
+            Value::AlignItems(crate::values::AlignItems::Stretch) => true,
+            Value::Keyword(k)
+                if matches!(
+                    k.to_ascii_lowercase().as_str(),
+                    "stretch" | "-webkit-fill-available"
+                ) =>
+            {
+                true
+            }
             Value::Number(n) if *n == 0.0 => true,
             _ => false,
         },
 
         "max-width" | "max-height" => match value {
             Value::Keyword(k) if k.eq_ignore_ascii_case("none") => true,
+            Value::Keyword(k)
+                if matches!(
+                    k.to_ascii_lowercase().as_str(),
+                    "stretch" | "-webkit-fill-available"
+                ) =>
+            {
+                true
+            }
+            Value::AlignItems(crate::values::AlignItems::Stretch) => true,
             Value::Length(len) => match len {
                 Length::Px(px) => *px >= 0.0,
                 Length::Percent(pct) => *pct >= 0.0,
-                Length::MinContent | Length::MaxContent | Length::FitContent => true,
+                Length::MinContent | Length::MaxContent | Length::FitContent | Length::Stretch => {
+                    true
+                }
                 Length::Calc(_)
                 | Length::Em(_)
                 | Length::Ex(_)
@@ -203,13 +227,19 @@ pub fn is_valid_property_value(property_name: &str, value: &Value) -> bool {
                     true
                 } else {
                     let mut has_b = false;
+                    let mut has_i = false;
                     let mut has_bs = false;
                     let mut has_be = false;
+                    let mut has_is = false;
+                    let mut has_ie = false;
                     for &item in items {
                         match item {
                             "block" if !has_b && !has_bs && !has_be => has_b = true,
+                            "inline" if !has_i && !has_is && !has_ie => has_i = true,
                             "block-start" if !has_b && !has_bs => has_bs = true,
                             "block-end" if !has_b && !has_be => has_be = true,
+                            "inline-start" if !has_i && !has_is => has_is = true,
+                            "inline-end" if !has_i && !has_ie => has_ie = true,
                             _ => return false,
                         }
                     }
@@ -222,13 +252,14 @@ pub fn is_valid_property_value(property_name: &str, value: &Value) -> bool {
                     let items: Vec<&str> = lower.split_whitespace().collect();
                     validate_items(&items)
                 }
-                Value::Display(Display::Block) => true,
+                Value::Display(Display::Block | Display::Inline) => true,
                 Value::List(list) => {
                     let parts: Vec<String> = list
                         .iter()
                         .filter_map(|v| match v {
                             Value::Keyword(k) | Value::String(k) => Some(k.to_ascii_lowercase()),
                             Value::Display(Display::Block) => Some("block".to_string()),
+                            Value::Display(Display::Inline) => Some("inline".to_string()),
                             _ => None,
                         })
                         .collect();

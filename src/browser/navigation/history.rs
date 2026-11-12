@@ -10,8 +10,11 @@ use mango_render::display_list::DisplayList;
 
 use super::super::BrowserChrome;
 use super::super::types::ScriptToRun;
-use super::super::welcome::{preprocess_wikipedia_appearance_html, resolve_navigation_input};
-use super::pipeline::{collect_scripts, load_imported_stylesheets_parallel};
+use super::super::welcome::resolve_navigation_input;
+use super::pipeline::{
+    collect_scripts, collect_stylesheet_links, load_imported_stylesheets_parallel,
+    load_stylesheets_parallel_cancellable,
+};
 use super::resources::{extract_title, load_web_fonts_async};
 use super::scripts::script_timeout;
 use crate::chrome_ui::*;
@@ -39,13 +42,12 @@ impl BrowserChrome {
     /// Internal method to load HTML with known encoding and content-type metadata.
     pub(crate) fn load_html_with_metadata(
         &mut self,
-        mut html: String,
+        html: String,
         url: String,
         push_history: bool,
         encoding: Option<&str>,
         content_type: Option<&str>,
     ) {
-        preprocess_wikipedia_appearance_html(&mut html, &url);
         let mut doc = parse_html(&html);
         if let Some(enc) = encoding {
             doc.character_set = enc.to_string();
@@ -81,11 +83,20 @@ impl BrowserChrome {
     /// full CSS selector matching, or layout tree construction.
     pub(crate) fn apply_async_navigation_state(
         &mut self,
-        doc: &Document,
-        html: &str,
+        doc: Document,
+        html: String,
         url: &str,
         push_history: bool,
     ) {
+        let should_trim_released_page = self.current_html.capacity() >= 256 * 1024
+            || self
+                .cached_document
+                .as_ref()
+                .is_some_and(|document| document.live_node_count() >= 1_500)
+            || self
+                .js_runtime
+                .as_mut()
+                .is_some_and(|runtime| runtime.heap_size_bytes() >= 32 * 1024 * 1024);
         self.resource_scheduler.cancel_generation(
             crate::browser::resource_scheduler::RejectReason::SupersededNavigation,
         );
@@ -97,7 +108,7 @@ impl BrowserChrome {
         self.style_index_cache = None;
         self.style_index_version = u64::MAX;
         self.style_index_viewport = (0, 0);
-        self.current_html = html.to_string();
+        self.current_html = html;
         self.address_text = url.to_string();
         self.cursor_pos = self.address_text.len();
         self.context_menu = None;
@@ -110,7 +121,7 @@ impl BrowserChrome {
         self.focused_initial_value = None;
         self.control_cursor_pos = 0;
 
-        if let Some(title) = extract_title(doc) {
+        if let Some(title) = extract_title(&doc) {
             self.page_title = title;
         } else {
             self.page_title = url.to_string();
@@ -149,17 +160,19 @@ impl BrowserChrome {
         self.page_display_list = DisplayList::new();
         self.display_list_cache.lock().unwrap().clear();
         self.layer_tree.clear_page_tiles();
-        mango_render::prune_image_caches();
+        mango_render::trim_transient_caches_after_navigation();
         if let Some(mut old_rt) = self.js_runtime.take() {
             old_rt.clear_timers();
+            old_rt.gc();
+        }
+        if should_trim_released_page {
+            crate::trim_memory();
         }
 
-        self.cached_document = Some(doc.clone());
+        self.cached_document = Some(doc);
         self.base_url = Url::parse(url).ok();
         self.anim_state = mango_css::AnimationState::new();
         self.style_snapshot.clear();
-        self.hovered_dom_nodes.clear();
-        self.active_dom_nodes.clear();
         self.pending_scripts.clear();
 
         if let Ok(parsed) = Url::parse(url)
@@ -182,6 +195,15 @@ impl BrowserChrome {
         skip_embedded_sheets_and_fonts: bool,
         preloaded_scripts: Option<Vec<ScriptToRun>>,
     ) {
+        let should_trim_released_page = self.current_html.capacity() >= 256 * 1024
+            || self
+                .cached_document
+                .as_ref()
+                .is_some_and(|document| document.live_node_count() >= 1_500)
+            || self
+                .js_runtime
+                .as_mut()
+                .is_some_and(|runtime| runtime.heap_size_bytes() >= 32 * 1024 * 1024);
         self.resource_scheduler.cancel_generation(
             crate::browser::resource_scheduler::RejectReason::SupersededNavigation,
         );
@@ -248,13 +270,16 @@ impl BrowserChrome {
         self.page_display_list = DisplayList::new();
         self.display_list_cache.lock().unwrap().clear();
         self.layer_tree.clear_page_tiles();
-        mango_render::prune_image_caches();
+        mango_render::trim_transient_caches_after_navigation();
         if let Some(mut old_rt) = self.js_runtime.take() {
             // Cancel callbacks before dropping the runtime. Otherwise queued
             // timer/task source strings can keep a large page alive until the
             // runtime's deferred cleanup runs.
             old_rt.clear_timers();
             old_rt.gc();
+        }
+        if should_trim_released_page {
+            crate::trim_memory();
         }
 
         // ── Initialize JavaScript Runtime ──
@@ -330,6 +355,32 @@ impl BrowserChrome {
                 && let Some(base) = self.base_url.as_ref()
             {
                 let mut visited = std::collections::HashSet::new();
+                let doc_snap = self.js_runtime.as_ref().unwrap().document_ref();
+                let mut stylesheet_links = Vec::new();
+                let t_css = std::time::Instant::now();
+                collect_stylesheet_links(&doc_snap, doc_snap.root(), base, &mut stylesheet_links);
+                log::debug!(
+                    "[LOAD_HTML] Found {} stylesheet links in {:?}",
+                    stylesheet_links.len(),
+                    t_css.elapsed()
+                );
+                if !stylesheet_links.is_empty() {
+                    let t_fetch = std::time::Instant::now();
+                    load_stylesheets_parallel_cancellable(
+                        &self.loader,
+                        base,
+                        &stylesheet_links,
+                        &mut visited,
+                        &mut self.cached_stylesheets,
+                        &|| false,
+                    );
+                    log::debug!(
+                        "[LOAD_HTML] Fetched {} stylesheets in {:?}",
+                        self.cached_stylesheets.len(),
+                        t_fetch.elapsed()
+                    );
+                }
+
                 let mut pending_imports = Vec::new();
                 for sheet in &embedded_sheets {
                     for rule in &sheet.rules {
@@ -371,8 +422,6 @@ impl BrowserChrome {
         // for style resolution.
         self.anim_state = mango_css::AnimationState::new();
         self.style_snapshot.clear();
-        self.hovered_dom_nodes.clear();
-        self.active_dom_nodes.clear();
         self.anim_state
             .animations
             .set_keyframes(mango_css::collect_keyframes(
@@ -381,15 +430,26 @@ impl BrowserChrome {
 
         // CSS background images are loaded lazily from visible layout boxes;
         // do not decode every theme texture before the first paint.
-        log::info!(
-            "[HISTORY LOAD] About to run initial relayout, V8 heap={}MB",
+        let t_relayout = std::time::Instant::now();
+        log::debug!(
+            "[HISTORY LOAD] About to run initial relayout, V8 heap={}MB, sheets={}",
             self.js_runtime
                 .as_mut()
                 .map(|rt| rt.heap_size_bytes() / (1024 * 1024))
-                .unwrap_or(0)
+                .unwrap_or(0),
+            embedded_sheets.len() + self.cached_stylesheets.len()
         );
         self.relayout();
-        log::info!("[HISTORY LOAD] Initial relayout completed");
+        // Baseline the web-font epoch for this document. Fonts are registered in a
+        // process-global manager, so a face that finished loading for the *previous*
+        // document (or was lazily resolved during this first layout) otherwise makes
+        // `tick_js` believe new fonts arrived and triggers a second full relayout of
+        // the page we just laid out.
+        self.last_font_epoch = mango_render::web_font_epoch();
+        log::debug!(
+            "[HISTORY LOAD] Initial relayout completed in {:?}",
+            t_relayout.elapsed()
+        );
         self.reprioritize_visible_images();
 
         // Extract and execute scripts in document order

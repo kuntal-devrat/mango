@@ -151,13 +151,11 @@ impl GpuTexture {
                 .iter_mut()
                 .zip(pixels.iter())
             {
-                let a = ((px >> 24) & 0xFF) as u8;
-                let alpha = if a != 0 {
-                    a
-                } else if px & 0x00FFFFFF != 0 {
+                let raw_alpha = ((px >> 24) & 0xFF) as u8;
+                let alpha = if raw_alpha == 0 && (px & 0x00FFFFFF != 0) {
                     255
                 } else {
-                    0
+                    raw_alpha
                 };
 
                 chunk[0] = ((px >> 16) & 0xFF) as u8;
@@ -271,6 +269,20 @@ impl GpuCompositor {
             .find(|f| !f.is_srgb())
             .unwrap_or(caps.formats[0]);
 
+        let alpha_mode = if caps
+            .alpha_modes
+            .contains(&wgpu::CompositeAlphaMode::PreMultiplied)
+        {
+            wgpu::CompositeAlphaMode::PreMultiplied
+        } else if caps
+            .alpha_modes
+            .contains(&wgpu::CompositeAlphaMode::PostMultiplied)
+        {
+            wgpu::CompositeAlphaMode::PostMultiplied
+        } else {
+            caps.alpha_modes[0]
+        };
+
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: texture_format,
@@ -279,7 +291,7 @@ impl GpuCompositor {
             height,
             present_mode: wgpu::PresentMode::Fifo,
             desired_maximum_frame_latency: 2,
-            alpha_mode: caps.alpha_modes[0],
+            alpha_mode,
             view_formats: vec![],
         };
         surface.configure(&device, &config);
@@ -451,7 +463,7 @@ impl GpuCompositor {
             r: bg_color.r as f64 / 255.0,
             g: bg_color.g as f64 / 255.0,
             b: bg_color.b as f64 / 255.0,
-            a: 1.0,
+            a: bg_color.a as f64 / 255.0,
         };
 
         let w_f32 = self.width as f32;
@@ -602,8 +614,13 @@ impl GpuCompositor {
                     }
                 };
 
-                let lx = layer.bounds.x().round();
-                let ly = layer.bounds.y().round();
+                let (tx, ty) = if let Some(m) = layer.transform {
+                    (m[4], m[5])
+                } else {
+                    (0.0, 0.0)
+                };
+                let lx = (layer.bounds.x() + tx).round();
+                let ly = (layer.bounds.y() + ty).round();
                 let lw_f = layer.bounds.width().round();
                 let lh_f = layer.bounds.height().round();
 
@@ -623,8 +640,17 @@ impl GpuCompositor {
                     let ndc_x1 = (clamp_x1 / w_f32) * 2.0 - 1.0;
                     let ndc_y1 = 1.0 - (clamp_y1 / h_f32) * 2.0;
 
-                    let verts =
-                        make_quad_vertices(ndc_x0, ndc_y0, ndc_x1, ndc_y1, u0, v0, u1, v1, 1.0);
+                    let verts = make_quad_vertices(
+                        ndc_x0,
+                        ndc_y0,
+                        ndc_x1,
+                        ndc_y1,
+                        u0,
+                        v0,
+                        u1,
+                        v1,
+                        layer.opacity,
+                    );
                     quads.push(QuadDraw {
                         bind_group: gpu_tex.bind_group.clone(),
                         vertices: verts,
@@ -910,7 +936,7 @@ impl GpuCompositor {
             r: bg_color.r as f64 / 255.0,
             g: bg_color.g as f64 / 255.0,
             b: bg_color.b as f64 / 255.0,
-            a: 1.0,
+            a: bg_color.a as f64 / 255.0,
         };
 
         let view = frame

@@ -75,7 +75,7 @@ pub(crate) fn find_container_size_for_node(
             for cand in &index.container_def_rules {
                 for complex_sel in &cand.style_rule.selectors.selectors {
                     if complex_sel.matches(ancestor_id, doc) {
-                        for decl in &cand.style_rule.declarations {
+                        for decl in cand.expanded_declarations.iter() {
                             let mut check_decl = |dname: &str, dval: &Value| {
                                 if dname == "container-type" && container_type.is_none() {
                                     container_type = Some(dval.clone());
@@ -104,13 +104,7 @@ pub(crate) fn find_container_size_for_node(
                                     explicit_height = Some(*px);
                                 }
                             };
-                            if decl.is_shorthand() {
-                                for exp in decl.expand_shorthand_ref() {
-                                    check_decl(&exp.name.to_ascii_lowercase(), &exp.value);
-                                }
-                            } else {
-                                check_decl(&decl.name.to_ascii_lowercase(), &decl.value);
-                            }
+                            check_decl(&decl.name.to_ascii_lowercase(), &decl.value);
                         }
                         break;
                     }

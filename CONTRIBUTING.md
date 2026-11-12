@@ -68,8 +68,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 # 3. Run all workspace unit and integration tests
 cargo test --workspace
 
-# 4. Run official Web Platform Tests
-cargo test --test wpt_official_runner
+# 4. Run the official upstream Web Platform Tests (fetched from GitHub)
+./tools/wpt/run_wpt.sh dom/nodes/Node-contains.html
+
+#    Full suite (large: ~72k test files)
+WPT_PROCESSES=4 ./tools/wpt/run_wpt.sh
 ```
 
 ---

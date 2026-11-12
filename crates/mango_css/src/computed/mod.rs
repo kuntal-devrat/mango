@@ -6,6 +6,7 @@
 pub mod apply;
 pub mod compute;
 pub mod custom_props;
+pub mod rare;
 pub mod style;
 
 #[cfg(test)]
@@ -17,4 +18,5 @@ pub use compute::{
     compute_style, compute_style_with_index, compute_style_with_shadow_and_part_index,
     compute_style_with_shadow_and_part_indexes, compute_style_with_shadow_index,
 };
-pub use style::ComputedStyle;
+pub use rare::*;
+pub use style::{ComputedStyle, CustomProperties};

@@ -14,3 +14,10 @@ string_cache.workspace = true
 cssparser = "0.38"
 precomputed-hash = "0.1"
 kurbo.workspace = true
+smallvec.workspace = true
+smol_str.workspace = true
+bitflags.workspace = true
+lightningcss.workspace = true
+self_cell = "1.0"
+im.workspace = true
+

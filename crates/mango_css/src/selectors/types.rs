@@ -466,32 +466,40 @@ impl ComplexSelector {
 
         if let Some(ref data) = self.servo_data {
             let elem = crate::selectors::servo::MangoElement { node_id, doc };
-            let mut caches = selectors::matching::SelectorCaches::default();
-            let mut context = selectors::matching::MatchingContext::new(
-                selectors::matching::MatchingMode::Normal,
-                bloom_filter,
-                &mut caches,
-                selectors::matching::QuirksMode::NoQuirks,
-                selectors::matching::NeedsSelectorFlags::No,
-                selectors::matching::MatchingForInvalidation::No,
-            );
-            if let Some(scope_id) = current_scope_root() {
-                if let Some(node) = doc.get(scope_id) {
-                    context.scope_element = Some(selectors::OpaqueElement::new(node));
+            let matched = crate::selectors::servo::with_selector_caches(|caches| {
+                let mut context = selectors::matching::MatchingContext::new(
+                    selectors::matching::MatchingMode::Normal,
+                    bloom_filter,
+                    caches,
+                    selectors::matching::QuirksMode::NoQuirks,
+                    selectors::matching::NeedsSelectorFlags::No,
+                    selectors::matching::MatchingForInvalidation::No,
+                );
+                if let Some(scope_id) = current_scope_root() {
+                    if let Some(node) = doc.get(scope_id) {
+                        context.scope_element = Some(selectors::OpaqueElement::new(node));
+                    }
                 }
-            }
-            if let Some(host_id) = current_host_element() {
-                if let Some(node) = doc.get(host_id) {
-                    context.current_host = Some(selectors::OpaqueElement::new(node));
+                if let Some(host_id) = current_host_element() {
+                    if let Some(node) = doc.get(host_id) {
+                        context.current_host = Some(selectors::OpaqueElement::new(node));
+                    }
                 }
+                selectors::matching::matches_selector(
+                    &data.selector,
+                    0,
+                    Some(&data.ancestor_hashes),
+                    &elem,
+                    &mut context,
+                )
+            });
+            if matched {
+                return true;
             }
-            return selectors::matching::matches_selector(
-                &data.selector,
-                0,
-                Some(&data.ancestor_hashes),
-                &elem,
-                &mut context,
-            );
+            if current_scope_root() == Some(doc.root()) {
+                return self.matches_relative(node_id, None, doc);
+            }
+            return false;
         }
         self.matches_relative(node_id, None, doc)
     }
@@ -631,17 +639,30 @@ impl ComplexSelector {
             &self.tail[tail_idx - 1].1
         };
 
+        let is_scope_anchor = |compound: &CompoundSelector| -> bool {
+            compound.simple_selectors == [SimpleSelector::Universal]
+                || compound.simple_selectors == [SimpleSelector::Nesting]
+                || compound.simple_selectors.iter().any(|s| matches!(s, SimpleSelector::PseudoClass(pc) if pc == "scope"))
+        };
+
         match combinator {
             Combinator::Child => {
+                let origin = expected_origin.or_else(current_scope_root);
                 let Some(parent) = parent_element(current_node, doc) else {
+                    if tail_idx == 0 && origin == Some(doc.root()) {
+                        if doc.get(current_node).and_then(|n| n.parent) == Some(doc.root()) {
+                            if is_scope_anchor(prev_compound) {
+                                return true;
+                            }
+                        }
+                    }
                     return false;
                 };
-                if tail_idx == 0 && expected_origin.is_some() {
-                    if Some(parent) != expected_origin {
+                if tail_idx == 0 && origin.is_some() {
+                    if Some(parent) != origin {
                         return false;
                     }
-                    let is_anchor = prev_compound.simple_selectors == [SimpleSelector::Universal]
-                        || prev_compound.simple_selectors == [SimpleSelector::Nesting];
+                    let is_anchor = is_scope_anchor(prev_compound);
                     if !is_anchor && !prev_compound.matches_non_subject(parent, doc) {
                         return false;
                     }
@@ -660,17 +681,17 @@ impl ComplexSelector {
 
             Combinator::Descendant => {
                 let mut curr = current_node;
+                let origin = expected_origin.or_else(current_scope_root);
                 while let Some(parent) = parent_element(curr, doc) {
-                    if tail_idx == 0 && expected_origin.is_some() {
-                        let is_anchor = prev_compound.simple_selectors
-                            == [SimpleSelector::Universal]
-                            || prev_compound.simple_selectors == [SimpleSelector::Nesting];
-                        if Some(parent) == expected_origin
+                    if tail_idx == 0 && origin.is_some() {
+                        let is_anchor = is_scope_anchor(prev_compound);
+                        if Some(parent) == origin
                             && (is_anchor || prev_compound.matches_non_subject(parent, doc))
                         {
                             return true;
                         }
-                    } else if prev_compound.matches_non_subject(parent, doc) {
+                    }
+                    if prev_compound.matches_non_subject(parent, doc) {
                         if tail_idx == 0 {
                             return true;
                         }
@@ -680,6 +701,14 @@ impl ComplexSelector {
                         }
                     }
                     curr = parent;
+                }
+                if tail_idx == 0 && origin == Some(doc.root()) {
+                    if doc.get(curr).and_then(|n| n.parent) == Some(doc.root()) {
+                        let is_anchor = is_scope_anchor(prev_compound);
+                        if is_anchor {
+                            return true;
+                        }
+                    }
                 }
                 false
             }

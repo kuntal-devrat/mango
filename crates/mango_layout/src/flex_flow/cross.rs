@@ -37,19 +37,30 @@ pub fn resolve_item_cross_size(
             | Length::Content
     ) || (matches!(child_style.height, Length::Percent(_))
         && (container_height <= 0.0 || container_style.height == Length::Auto));
-    let item_align = match child_style.align_self {
-        AlignSelf::Auto => container_style.align_items,
-        AlignSelf::Stretch => AlignItems::Stretch,
-        AlignSelf::FlexStart => AlignItems::FlexStart,
-        AlignSelf::FlexEnd => AlignItems::FlexEnd,
+    let item_align = match child_style.align_self() {
+        AlignSelf::Auto => container_style.align_items(),
+        AlignSelf::Normal | AlignSelf::Stretch => AlignItems::Stretch,
+        AlignSelf::FlexStart | AlignSelf::Start => AlignItems::FlexStart,
+        AlignSelf::FlexEnd | AlignSelf::End => AlignItems::FlexEnd,
         AlignSelf::Center => AlignItems::Center,
         AlignSelf::Baseline => AlignItems::Baseline,
+        AlignSelf::LastBaseline => AlignItems::LastBaseline,
+        AlignSelf::SelfStart => AlignItems::SelfStart,
+        AlignSelf::SelfEnd => AlignItems::SelfEnd,
         AlignSelf::SafeCenter => AlignItems::SafeCenter,
         AlignSelf::SafeFlexStart => AlignItems::SafeFlexStart,
         AlignSelf::SafeFlexEnd => AlignItems::SafeFlexEnd,
         AlignSelf::SafeStart => AlignItems::SafeStart,
         AlignSelf::SafeEnd => AlignItems::SafeEnd,
-        AlignSelf::LastBaseline => AlignItems::LastBaseline,
+        AlignSelf::SafeSelfStart => AlignItems::SafeSelfStart,
+        AlignSelf::SafeSelfEnd => AlignItems::SafeSelfEnd,
+        AlignSelf::UnsafeCenter => AlignItems::UnsafeCenter,
+        AlignSelf::UnsafeFlexStart => AlignItems::UnsafeFlexStart,
+        AlignSelf::UnsafeFlexEnd => AlignItems::UnsafeFlexEnd,
+        AlignSelf::UnsafeStart => AlignItems::UnsafeStart,
+        AlignSelf::UnsafeEnd => AlignItems::UnsafeEnd,
+        AlignSelf::UnsafeSelfStart => AlignItems::UnsafeSelfStart,
+        AlignSelf::UnsafeSelfEnd => AlignItems::UnsafeSelfEnd,
     };
 
     let has_cross_auto_margin = if is_row {
@@ -58,7 +69,7 @@ pub fn resolve_item_cross_size(
         child_style.margin_left == Length::Auto || child_style.margin_right == Length::Auto
     };
 
-    let is_wrap = container_style.flex_wrap != mango_css::values::FlexWrap::NoWrap;
+    let is_wrap = container_style.flex_wrap() != mango_css::values::FlexWrap::NoWrap;
     let has_explicit_main_prop = if is_row {
         child_style.width != Length::Auto
             && !matches!(
@@ -121,7 +132,7 @@ pub fn resolve_item_cross_size(
                 stretched = stretched.max(min_content);
             }
             stretched
-        } else if let Some(ratio) = child_style.aspect_ratio
+        } else if let Some(ratio) = child_style.aspect_ratio()
             && ratio > 0.0
             && has_explicit_main_prop
             && explicit_main > 0.0
@@ -159,7 +170,7 @@ pub fn resolve_item_cross_size(
                         && *intrinsic_width > 0.0
                         && *intrinsic_height > 0.0
                     {
-                        let ratio = if let Some(r) = child_style.aspect_ratio
+                        let ratio = if let Some(r) = child_style.aspect_ratio()
                             && r > 0.0
                         {
                             r
@@ -188,8 +199,8 @@ pub fn resolve_item_cross_size(
                         (content_width - pad_main - border_main - margin_main.max(0.0)).max(0.0)
                     };
                     child.dimensions.content.size.width = item_w;
-                    let eff_cb_h = if container_style.flex_wrap.is_balanced() {
-                        if let Some(min_lines) = container_style.flex_line_count {
+                    let eff_cb_h = if container_style.flex_wrap().is_balanced() {
+                        if let Some(min_lines) = container_style.flex_line_count() {
                             if min_lines > 1 {
                                 let cross_gap = super::lines::resolve_flex_cross_gap(
                                     container_style,
@@ -257,7 +268,7 @@ pub fn resolve_item_cross_size(
         // An auto cross size on a single-line column flex item is stretched to the flex
         // line's cross size, including replaced elements.
         (content_width - pad_cross - border_cross - margin_cross.max(0.0)).max(0.0)
-    } else if let Some(ratio) = child_style.aspect_ratio
+    } else if let Some(ratio) = child_style.aspect_ratio()
         && ratio > 0.0
         && explicit_main > 0.0
     {
@@ -293,7 +304,7 @@ pub fn resolve_item_cross_size(
                 && *intrinsic_width > 0.0
                 && *intrinsic_height > 0.0
             {
-                let ratio = if let Some(r) = child_style.aspect_ratio
+                let ratio = if let Some(r) = child_style.aspect_ratio()
                     && r > 0.0
                 {
                     r
@@ -318,8 +329,8 @@ pub fn resolve_item_cross_size(
         {
             (content_width - pad_cross - border_cross - margin_cross.max(0.0)).max(0.0)
         } else {
-            let available_cross_for_shrink = if container_style.flex_wrap.is_balanced() {
-                if let Some(min_lines) = container_style.flex_line_count {
+            let available_cross_for_shrink = if container_style.flex_wrap().is_balanced() {
+                if let Some(min_lines) = container_style.flex_line_count() {
                     if min_lines > 1 {
                         let cross_gap = super::lines::resolve_flex_cross_gap(
                             container_style,
@@ -431,6 +442,23 @@ pub fn resolve_item_cross_size(
                 min_w
             };
             cross_size = cross_size.max(min_content_w);
+        }
+        let is_table = child.tag_name.as_deref() == Some("table")
+            || matches!(
+                child_style.display,
+                mango_css::values::Display::Table
+            );
+        if is_table {
+            let mut memo = HashMap::new();
+            let (child_min, _) = crate::table_flow::measure_box_content_intrinsic_widths(
+                child,
+                c_fs,
+                mango_render::FontWeight::Regular,
+                mango_render::FontFamily::SansSerif,
+                &mut memo,
+            );
+            let table_min = (child_min - pad_cross - border_cross - margin_cross.max(0.0)).max(0.0);
+            cross_size = cross_size.max(table_min);
         }
     }
 

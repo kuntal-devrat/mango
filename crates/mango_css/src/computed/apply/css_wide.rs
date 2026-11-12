@@ -121,31 +121,44 @@ pub fn copy_all_inherited_properties(target: &mut ComputedStyle, source: &Comput
     target.line_height = source.line_height;
     target.text_align = source.text_align;
     target.text_transform = source.text_transform;
-    target.letter_spacing = source.letter_spacing;
-    target.word_spacing = source.word_spacing;
-    target.text_indent = source.text_indent;
     target.direction = source.direction;
     target.visibility = source.visibility;
     target.white_space = source.white_space;
     target.list_style_type = source.list_style_type;
     target.list_style_position = source.list_style_position;
     target.cursor = source.cursor;
-    target.border_collapse = source.border_collapse;
-    target.border_spacing = source.border_spacing;
-    target.caption_side = source.caption_side;
     target.writing_mode = source.writing_mode;
-    target.scrollbar_width = source.scrollbar_width;
-    target.scrollbar_color = source.scrollbar_color;
-    target.word_break = source.word_break;
-    target.overflow_wrap = source.overflow_wrap;
-    target.hyphens = source.hyphens;
-    target.text_emphasis_style = source.text_emphasis_style.clone();
-    target.text_emphasis_color = source.text_emphasis_color;
-    target.font_feature_settings = source.font_feature_settings.clone();
-    target.font_variation_settings = source.font_variation_settings.clone();
-    target.accent_color = source.accent_color;
-    target.quotes = source.quotes.clone();
-    target.text_wrap = source.text_wrap;
+
+    if let Some(src_text) = &source.rare_text {
+        let rare = target.rare_text_mut();
+        rare.letter_spacing = src_text.letter_spacing;
+        rare.word_spacing = src_text.word_spacing;
+        rare.text_indent = src_text.text_indent;
+        rare.word_break = src_text.word_break;
+        rare.overflow_wrap = src_text.overflow_wrap;
+        rare.hyphens = src_text.hyphens;
+        rare.text_emphasis_style = src_text.text_emphasis_style.clone();
+        rare.text_emphasis_color = src_text.text_emphasis_color;
+        rare.font_feature_settings = src_text.font_feature_settings.clone();
+        rare.font_variation_settings = src_text.font_variation_settings.clone();
+        rare.quotes = src_text.quotes.clone();
+        rare.text_wrap = src_text.text_wrap;
+    }
+
+    if let Some(src_layout) = &source.rare_layout {
+        let rare = target.rare_layout_mut();
+        rare.border_collapse = src_layout.border_collapse;
+        rare.border_spacing = src_layout.border_spacing;
+        rare.caption_side = src_layout.caption_side;
+        rare.scrollbar_width = src_layout.scrollbar_width;
+        rare.scrollbar_color = src_layout.scrollbar_color;
+    }
+
+    if let Some(src_box) = &source.rare_box {
+        if src_box.accent_color.is_some() {
+            target.rare_box_mut().accent_color = src_box.accent_color;
+        }
+    }
 }
 
 fn copy_single_property(style: &mut ComputedStyle, source: &ComputedStyle, prop: &str) -> bool {
@@ -161,31 +174,35 @@ fn copy_single_property(style: &mut ComputedStyle, source: &ComputedStyle, prop:
             style.text_decoration = source.text_decoration
         }
         "text-decoration-style" => {
-            style.text_decoration_style = source.text_decoration_style;
+            style.rare_text_mut().text_decoration_style = source.text_decoration_style();
         }
         "text-decoration-color" => {
-            style.text_decoration_color = source.text_decoration_color;
+            style.rare_text_mut().text_decoration_color = source.text_decoration_color();
         }
         "text-decoration-thickness" => {
-            style.text_decoration_thickness = source.text_decoration_thickness.clone()
+            style.rare_text_mut().text_decoration_thickness =
+                source.text_decoration_thickness().clone()
         }
         "text-underline-offset" => {
-            style.text_underline_offset = source.text_underline_offset;
+            style.rare_text_mut().text_underline_offset = source.text_underline_offset();
         }
         "text-transform" => style.text_transform = source.text_transform,
-        "letter-spacing" => style.letter_spacing = source.letter_spacing,
-        "word-spacing" => style.word_spacing = source.word_spacing,
-        "text-indent" => style.text_indent = source.text_indent,
+        "letter-spacing" => style.rare_text_mut().letter_spacing = source.letter_spacing(),
+        "word-spacing" => style.rare_text_mut().word_spacing = source.word_spacing(),
+        "text-indent" => style.rare_text_mut().text_indent = source.text_indent(),
         "text-overflow" => style.text_overflow = source.text_overflow,
         "text-shadow" => {
-            style.text_shadow = source.text_shadow;
-            style.text_shadows = source.text_shadows.clone();
+            let rare = style.rare_text_mut();
+            rare.text_shadow = source.text_shadow().copied();
+            rare.text_shadows = source.text_shadows().to_vec();
         }
-        "text-wrap" => style.text_wrap = source.text_wrap,
+        "text-wrap" => style.rare_text_mut().text_wrap = source.text_wrap(),
         "white-space" => style.white_space = source.white_space,
-        "word-break" => style.word_break = source.word_break,
-        "overflow-wrap" | "word-wrap" => style.overflow_wrap = source.overflow_wrap,
-        "hyphens" => style.hyphens = source.hyphens,
+        "word-break" => style.rare_text_mut().word_break = source.word_break(),
+        "overflow-wrap" | "word-wrap" => {
+            style.rare_text_mut().overflow_wrap = source.overflow_wrap()
+        }
+        "hyphens" => style.rare_text_mut().hyphens = source.hyphens(),
         "direction" => style.direction = source.direction,
         "unicode-bidi" => style.unicode_bidi = source.unicode_bidi,
         "writing-mode" => style.writing_mode = source.writing_mode,
@@ -215,7 +232,7 @@ fn copy_single_property(style: &mut ComputedStyle, source: &ComputedStyle, prop:
         "margin-right" | "margin-inline-end" => style.margin_right = source.margin_right,
         "margin-bottom" | "margin-block-end" => style.margin_bottom = source.margin_bottom,
         "margin-left" | "margin-inline-start" => style.margin_left = source.margin_left,
-        "margin-trim" => style.margin_trim = source.margin_trim.clone(),
+        "margin-trim" => style.rare_layout_mut().margin_trim = source.margin_trim().to_string(),
         "padding-top" | "padding-block-start" => style.padding_top = source.padding_top,
         "padding-right" | "padding-inline-end" => style.padding_right = source.padding_right,
         "padding-bottom" | "padding-block-end" => style.padding_bottom = source.padding_bottom,
@@ -266,7 +283,7 @@ fn copy_single_property(style: &mut ComputedStyle, source: &ComputedStyle, prop:
         "background-image" => {
             style.background_image = source.background_image.clone();
             style.background_layers = source.background_layers.clone();
-            style.background_gradient = source.background_gradient.clone();
+            style.rare_box_mut().background_gradient = source.background_gradient().cloned();
         }
         "background-repeat" => style.background_repeat = source.background_repeat,
         "background-size" => style.background_size = source.background_size,
@@ -274,65 +291,77 @@ fn copy_single_property(style: &mut ComputedStyle, source: &ComputedStyle, prop:
         "background-attachment" => style.background_attachment = source.background_attachment,
         "background-clip" => style.background_clip = source.background_clip,
         "box-shadow" => {
-            style.box_shadow = source.box_shadow;
-            style.box_shadows = source.box_shadows.clone();
+            let rare = style.rare_box_mut();
+            rare.box_shadow = source.box_shadow().copied();
+            rare.box_shadows = source.box_shadows().to_vec();
         }
-        "outline-width" => style.outline_width = source.outline_width,
-        "outline-style" => style.outline_style = source.outline_style,
-        "outline-color" => style.outline_color = source.outline_color,
-        "outline-offset" => style.outline_offset = source.outline_offset,
-        "flex-direction" => style.flex_direction = source.flex_direction,
-        "flex-wrap" => style.flex_wrap = source.flex_wrap,
-        "flex-line-count" => style.flex_line_count = source.flex_line_count,
-        "flex-grow" => style.flex_grow = source.flex_grow,
-        "flex-shrink" => style.flex_shrink = source.flex_shrink,
-        "flex-basis" => style.flex_basis = source.flex_basis,
-        "order" => style.order = source.order,
-        "align-items" => style.align_items = source.align_items,
-        "align-self" => style.align_self = source.align_self,
-        "align-content" => style.align_content = source.align_content,
-        "justify-content" => style.justify_content = source.justify_content,
-        "justify-items" => style.justify_items = source.justify_items,
-        "justify-self" => style.justify_self = source.justify_self,
+        "outline-width" => style.rare_layout_mut().outline_width = source.outline_width(),
+        "outline-style" => style.rare_layout_mut().outline_style = source.outline_style(),
+        "outline-color" => style.rare_layout_mut().outline_color = source.outline_color(),
+        "outline-offset" => style.rare_layout_mut().outline_offset = source.outline_offset(),
+        "flex-direction" => style.rare_flex_mut().flex_direction = source.flex_direction(),
+        "flex-wrap" => style.rare_flex_mut().flex_wrap = source.flex_wrap(),
+        "flex-line-count" => style.rare_flex_mut().flex_line_count = source.flex_line_count(),
+        "flex-grow" => style.rare_flex_mut().flex_grow = source.flex_grow(),
+        "flex-shrink" => style.rare_flex_mut().flex_shrink = source.flex_shrink(),
+        "flex-basis" => style.rare_flex_mut().flex_basis = source.flex_basis(),
+        "order" => style.rare_flex_mut().order = source.order(),
+        "align-items" => style.rare_flex_mut().align_items = source.align_items(),
+        "align-self" => style.rare_flex_mut().align_self = source.align_self(),
+        "align-content" => style.rare_flex_mut().align_content = source.align_content(),
+        "justify-content" => style.rare_flex_mut().justify_content = source.justify_content(),
+        "justify-items" => style.rare_flex_mut().justify_items = source.justify_items(),
+        "justify-self" => style.rare_flex_mut().justify_self = source.justify_self(),
         "gap" => {
-            style.row_gap = source.row_gap;
-            style.column_gap = source.column_gap;
+            let rare = style.rare_flex_mut();
+            rare.row_gap = source.row_gap();
+            rare.column_gap = source.column_gap();
         }
-        "row-gap" => style.row_gap = source.row_gap,
-        "column-gap" => style.column_gap = source.column_gap,
+        "row-gap" => style.rare_flex_mut().row_gap = source.row_gap(),
+        "column-gap" => style.rare_flex_mut().column_gap = source.column_gap(),
         "grid-template-columns" => {
-            style.grid_template_columns = source.grid_template_columns.clone()
+            style.rare_grid_mut().grid_template_columns = source.grid_template_columns().to_vec()
         }
-        "grid-template-rows" => style.grid_template_rows = source.grid_template_rows.clone(),
-        "grid-auto-flow" => style.grid_auto_flow = source.grid_auto_flow,
-        "grid-column-start" => style.grid_column_start = source.grid_column_start.clone(),
-        "grid-column-end" => style.grid_column_end = source.grid_column_end.clone(),
-        "grid-row-start" => style.grid_row_start = source.grid_row_start.clone(),
-        "grid-row-end" => style.grid_row_end = source.grid_row_end.clone(),
-        "aspect-ratio" => style.aspect_ratio = source.aspect_ratio,
-        "object-fit" => style.object_fit = source.object_fit,
-        "object-position" => style.object_position = source.object_position,
+        "grid-template-rows" => {
+            style.rare_grid_mut().grid_template_rows = source.grid_template_rows().to_vec()
+        }
+        "grid-auto-flow" => style.rare_grid_mut().grid_auto_flow = source.grid_auto_flow(),
+        "grid-column-start" => {
+            style.rare_grid_mut().grid_column_start = source.grid_column_start().clone()
+        }
+        "grid-column-end" => {
+            style.rare_grid_mut().grid_column_end = source.grid_column_end().clone()
+        }
+        "grid-row-start" => style.rare_grid_mut().grid_row_start = source.grid_row_start().clone(),
+        "grid-row-end" => style.rare_grid_mut().grid_row_end = source.grid_row_end().clone(),
+        "aspect-ratio" => style.rare_box_mut().aspect_ratio = source.aspect_ratio(),
+        "object-fit" => style.rare_box_mut().object_fit = source.object_fit(),
+        "object-position" => style.rare_box_mut().object_position = source.object_position(),
         "will-change" => {
-            style.will_change = source.will_change;
-            style.will_change_properties = source.will_change_properties.clone();
+            let rare = style.rare_animation_mut();
+            rare.will_change = source.will_change();
+            rare.will_change_properties = source.will_change_properties().to_vec();
         }
-        "scrollbar-width" => style.scrollbar_width = source.scrollbar_width,
-        "scrollbar-color" => style.scrollbar_color = source.scrollbar_color,
-        "transform" => style.transform = source.transform.clone(),
-        "filter" => style.filter = source.filter.clone(),
-        "backdrop-filter" => style.backdrop_filter = source.backdrop_filter.clone(),
+        "scrollbar-width" => style.rare_layout_mut().scrollbar_width = source.scrollbar_width(),
+        "scrollbar-color" => style.rare_layout_mut().scrollbar_color = source.scrollbar_color(),
+        "transform" => style.rare_box_mut().transform = source.transform().clone(),
+        "filter" => style.rare_box_mut().filter = source.filter().to_vec(),
+        "backdrop-filter" => {
+            style.rare_box_mut().backdrop_filter = source.backdrop_filter().to_vec()
+        }
         "content" => {
-            style.content = source.content.clone();
-            style.content_items = source.content_items.clone();
+            let rare = style.rare_text_mut();
+            rare.content = source.content().map(str::to_string);
+            rare.content_items = source.content_items().map(|c| c.to_vec());
         }
-        "quotes" => style.quotes = source.quotes.clone(),
-        "accent-color" => style.accent_color = source.accent_color,
+        "quotes" => style.rare_text_mut().quotes = source.quotes().map(|q| q.to_vec()),
+        "accent-color" => style.rare_box_mut().accent_color = source.accent_color(),
         "appearance" => style.appearance = source.appearance,
-        "border-collapse" => style.border_collapse = source.border_collapse,
-        "border-spacing" => style.border_spacing = source.border_spacing,
-        "table-layout" => style.table_layout = source.table_layout,
-        "caption-side" => style.caption_side = source.caption_side,
-        "resize" => style.resize = source.resize,
+        "border-collapse" => style.rare_layout_mut().border_collapse = source.border_collapse(),
+        "border-spacing" => style.rare_layout_mut().border_spacing = source.border_spacing(),
+        "table-layout" => style.rare_layout_mut().table_layout = source.table_layout(),
+        "caption-side" => style.rare_layout_mut().caption_side = source.caption_side(),
+        "resize" => style.rare_layout_mut().resize = source.resize(),
         _ => return false,
     }
     true

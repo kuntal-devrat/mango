@@ -78,7 +78,9 @@ pub fn calculate_vertical_shrink_to_fit_width(box_node: &LayoutBox, max_width: f
                 let style = node.style.as_ref();
                 let (font_size, is_bold, family_name, letter_spacing) = if let Some(s) = style {
                     let bold = crate::inline_flow::is_bold_weight(s.font_weight, s.font_size);
-                    let ls = s.letter_spacing.to_px(s.font_size, s.root_font_size, 400.0);
+                    let ls = s
+                        .letter_spacing()
+                        .to_px(s.font_size, s.root_font_size, 400.0);
                     (s.font_size, bold, s.font_family.clone(), ls)
                 } else {
                     (16.0, false, "sans-serif".to_string(), 0.0)

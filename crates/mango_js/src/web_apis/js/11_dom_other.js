@@ -1,20 +1,23 @@
-    globalThis.Document.prototype.createElement = function(t) { return this._isXml ? (typeof _createElementXML === 'function' ? _createElementXML(this, t) : null) : ((typeof document !== 'undefined' && document.createElement) ? document.createElement(t) : null); };
+    globalThis.Document.prototype.createElement = function(t) { var isXmlDoc = this._isXml || (this.contentType && this.contentType !== 'text/html' && this.contentType !== 'application/xhtml+xml'); return isXmlDoc ? (typeof _createElementXML === 'function' ? _createElementXML(this, t) : null) : ((typeof document !== 'undefined' && document.createElement) ? document.createElement(t) : null); };
     globalThis.Document.prototype.createElementNS = function(ns, t) { return (typeof _createElementNS === 'function') ? _createElementNS(this, ns, t) : ((typeof document !== 'undefined' && document.createElementNS) ? document.createElementNS(ns, t) : this.createElement(t)); };
     globalThis.Document.prototype.createTextNode     = function(t) { return (typeof document !== 'undefined') ? document.createTextNode(t) : null; };
     globalThis.Document.prototype.createComment      = function(t) { return (typeof document !== 'undefined' && document.createComment) ? document.createComment(t) : null; };
     globalThis.Document.prototype.createProcessingInstruction = function(target, data) { return (typeof document !== 'undefined' && document.createProcessingInstruction) ? document.createProcessingInstruction(target, data) : null; };
     globalThis.Document.prototype.createDocumentFragment = function() { return (typeof document !== 'undefined' && document.createDocumentFragment) ? document.createDocumentFragment() : null; };
     globalThis.Document.prototype.querySelector      = function(s) {
+        if (arguments.length === 0) throw new TypeError("Failed to execute 'querySelector': 1 argument required, but only 0 present.");
         if (this === document && typeof document !== 'undefined') return document.querySelector(s);
         return (typeof _defaultQuerySelector === 'function') ? _defaultQuerySelector(this, s) : null;
     };
     globalThis.Document.prototype.querySelectorAll   = function(s) {
+        if (arguments.length === 0) throw new TypeError("Failed to execute 'querySelectorAll': 1 argument required, but only 0 present.");
         if (this === document && typeof document !== 'undefined') return document.querySelectorAll(s);
         return (typeof _defaultQuerySelectorAll === 'function') ? _defaultQuerySelectorAll(this, s) : _createNodeList(function() { return []; });
     };
     globalThis.Document.prototype.getElementById     = function(i) {
         if (arguments.length === 0) return null;
         var s = String(i);
+        if (s === "") return null;
         if (this === document) {
             if (typeof globalThis._origGetById === 'function') {
                 var nid = globalThis._origGetById(s);
@@ -106,7 +109,11 @@
         walk(this.documentElement || this);
         return (typeof _createHTMLCollection === 'function') ? _createHTMLCollection(function() { return res; }) : res;
     };
-    globalThis.Document.prototype.createEvent        = function(t) { return (typeof document !== 'undefined' && document.createEvent) ? document.createEvent(t) : new globalThis.Event(t); };
+    globalThis.Document.prototype.createEvent        = function(t) {
+        if (typeof document !== 'undefined' && document.createEvent) return document.createEvent(t);
+        var DomEx = (typeof globalThis !== 'undefined' && globalThis.DOMException) || (typeof DOMException !== 'undefined' ? DOMException : Error);
+        throw new DomEx("The provided event type ('" + t + "') is not supported.", "NotSupportedError");
+    };
     globalThis.Document.prototype.importNode         = function(n, d) { return n && n.cloneNode ? n.cloneNode(d) : n; };
     globalThis.Document.prototype.adoptNode          = function(n) { return (typeof _adoptNodeInternal === 'function') ? _adoptNodeInternal(this, n) : n; };
     globalThis.Document.prototype.elementFromPoint   = function(x, y) { return (typeof document !== 'undefined' && document.elementFromPoint) ? document.elementFromPoint(x, y) : null; };
@@ -273,17 +280,19 @@
                 document.body._scrollTop = newY;
             }
         }
-        if (changed && !suppressEvent) {
+        if (changed) {
             if (typeof globalThis._scrollTo === 'function') {
                 try { globalThis._scrollTo(newX, newY, false); } catch(e) {}
             }
-            if (typeof globalThis._dispatchInternalEvent === 'function') {
-                try { globalThis._dispatchInternalEvent(-1, 'scroll', { bubbles: false, cancelable: false, eventType: 'ui' }); } catch(e) {}
-            } else if (typeof globalThis.dispatchEvent === 'function') {
-                try {
-                    var ev = (typeof globalThis.Event === 'function') ? new globalThis.Event('scroll') : { type: 'scroll' };
-                    globalThis.dispatchEvent(ev);
-                } catch(e) {}
+            if (!suppressEvent) {
+                if (typeof globalThis._dispatchInternalEvent === 'function') {
+                    try { globalThis._dispatchInternalEvent(-1, 'scroll', { bubbles: false, cancelable: false, eventType: 'ui' }); } catch(e) {}
+                } else if (typeof globalThis.dispatchEvent === 'function') {
+                    try {
+                        var ev = (typeof globalThis.Event === 'function') ? new globalThis.Event('scroll') : { type: 'scroll' };
+                        globalThis.dispatchEvent(ev);
+                    } catch(e) {}
+                }
             }
         }
     }

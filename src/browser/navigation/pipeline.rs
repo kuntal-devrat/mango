@@ -5,8 +5,14 @@ use mango_html::dom::{Document, NodeData, NodeId};
 use mango_net::{FetchedDocument, ResourceLoader, Url};
 
 use super::super::types::{PreparedDocument, SUBRESOURCE_FETCH_TIMEOUT, ScriptToRun};
-use super::super::welcome::preprocess_wikipedia_appearance_html;
-use super::resources::{collect_image_sources, load_web_fonts_async};
+use super::resources::{collect_image_sources, load_web_fonts};
+
+fn pipeline_trace_enabled() -> bool {
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TRACE
+        .get_or_init(|| std::env::var_os("MANGO_PIPELINE_TRACE").is_some_and(|value| value == "1"))
+}
+
 /// Prepares a fetched document on a background worker thread: parsing HTML, prefetching
 /// external stylesheets, web fonts, and scripts, so the main UI thread never blocks on I/O.
 pub fn prepare_document_pipeline(
@@ -45,32 +51,76 @@ pub fn prepare_document_pipeline_from_doc(
 /// their worker without wasting network/time on a dead page.
 pub fn prepare_document_pipeline_cancellable(
     loader: &ResourceLoader,
-    mut doc_result: FetchedDocument,
+    doc_result: FetchedDocument,
     should_cancel: &dyn Fn() -> bool,
 ) -> PreparedDocument {
+    let trace = pipeline_trace_enabled();
+    let pipeline_started = std::time::Instant::now();
+    let input_html_bytes = doc_result.html.len();
     let final_url = doc_result.url.clone();
-    preprocess_wikipedia_appearance_html(&mut doc_result.html, &final_url.as_str());
+
+    // Mango parses every navigation with the HTML parser, but XML/XHTML/SVG
+    // documents commonly wrap inline scripts in CDATA sections. The HTML script
+    // data state would feed `<![CDATA[` to JavaScript verbatim (a syntax error),
+    // so unwrap those sections before parsing. The markup itself is otherwise
+    // left untouched.
+    let is_xml = is_xml_mime(&doc_result.content_type)
+        || doc_result.url.path.ends_with(".xml")
+        || doc_result.url.path.ends_with(".xhtml")
+        || doc_result.url.path.ends_with(".xht")
+        || doc_result.url.path.ends_with(".svg")
+        || doc_result.html.trim_start().starts_with("<?xml")
+        || doc_result.html.trim_start().starts_with("<svg");
+
+    let html = if is_xml {
+        normalize_xml_scripts(&doc_result.html)
+    } else {
+        doc_result.html.clone()
+    };
 
     // Speculative Preload Scanner & Incremental Parser
     let mut inc_parser = mango_html::IncrementalParser::new();
-    let early_hints = inc_parser.feed_str(&doc_result.html);
+    let parse_started = std::time::Instant::now();
+    let early_hints = inc_parser.feed_str(&html);
+    let scan_elapsed = parse_started.elapsed();
 
+    let parse_started = std::time::Instant::now();
     let mut doc = inc_parser.finish();
+    let parse_elapsed = parse_started.elapsed();
     doc.character_set = doc_result.encoding.name().to_string();
     doc.content_type = doc_result.content_type.clone();
+    if trace {
+        eprintln!(
+            "[NAV PIPELINE TRACE] stage=html_input bytes={} hint_scan={:?} parse={:?} nodes={} hints={} progressive=false",
+            input_html_bytes,
+            scan_elapsed,
+            parse_elapsed,
+            doc.live_node_count(),
+            early_hints.len()
+        );
+    }
 
-    prepare_document_pipeline_internal(
+    let prepared = prepare_document_pipeline_internal(
         loader,
         doc,
         final_url,
-        doc_result.html,
+        html,
         doc_result.status,
         doc_result.content_type,
         doc_result.encoding,
         early_hints,
         should_cancel,
         false,
-    )
+    );
+    if trace {
+        eprintln!(
+            "[NAV PIPELINE TRACE] stage=complete progressive=false total={:?} bytes={} nodes={}",
+            pipeline_started.elapsed(),
+            input_html_bytes,
+            prepared.doc.live_node_count()
+        );
+    }
+    prepared
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -86,8 +136,20 @@ fn prepare_document_pipeline_internal(
     should_cancel: &dyn Fn() -> bool,
     is_progressive: bool,
 ) -> PreparedDocument {
+    let trace = pipeline_trace_enabled();
+    let pipeline_started = std::time::Instant::now();
+    let stage_started = std::time::Instant::now();
     let preload_scan = loader.scan_and_preload(&html, &final_url, None);
+    if trace {
+        eprintln!(
+            "[NAV PIPELINE TRACE] stage=preload_scan elapsed={:?} bytes={} hints={}",
+            stage_started.elapsed(),
+            html.len(),
+            preload_scan.preloads.len()
+        );
+    }
 
+    let stage_started = std::time::Instant::now();
     let mut stylesheet_links = Vec::new();
     collect_stylesheet_links(&doc, doc.root(), &final_url, &mut stylesheet_links);
     for hint in early_hints {
@@ -108,7 +170,7 @@ fn prepare_document_pipeline_internal(
     // preparation below will fetch and parse every stylesheet exactly once.
     // This is deferral, not stylesheet filtering; the final document still
     // receives the complete author stylesheet set.
-    if !should_cancel() {
+    if !is_progressive && !should_cancel() {
         load_stylesheets_parallel_cancellable(
             loader,
             &final_url,
@@ -118,7 +180,16 @@ fn prepare_document_pipeline_internal(
             should_cancel,
         );
     }
+    if trace {
+        eprintln!(
+            "[NAV PIPELINE TRACE] stage=stylesheets elapsed={:?} links={} loaded={}",
+            stage_started.elapsed(),
+            stylesheet_links.len(),
+            cached_stylesheets.len()
+        );
+    }
 
+    let stage_started = std::time::Instant::now();
     let inline_sheets = mango_layout::extract_style_elements(&doc);
     let mut import_links = Vec::new();
     for sheet in &inline_sheets {
@@ -128,7 +199,7 @@ fn prepare_document_pipeline_internal(
             }
         }
     }
-    if !import_links.is_empty() && !should_cancel() {
+    if !is_progressive && !import_links.is_empty() && !should_cancel() {
         load_stylesheets_parallel_cancellable(
             loader,
             &final_url,
@@ -138,44 +209,40 @@ fn prepare_document_pipeline_internal(
             should_cancel,
         );
     }
+    if trace {
+        eprintln!(
+            "[NAV PIPELINE TRACE] stage=inline_styles_imports elapsed={:?} inline={} imports={}",
+            stage_started.elapsed(),
+            inline_sheets.len(),
+            import_links.len()
+        );
+    }
 
     if !is_progressive && !should_cancel() {
-        load_web_fonts_async(
-            loader.clone(),
-            Some(final_url.clone()),
-            cached_stylesheets.clone(),
-        );
-        load_web_fonts_async(
-            loader.clone(),
-            Some(final_url.clone()),
-            inline_sheets.clone(),
-        );
+        let mut all_sheets = Vec::with_capacity(cached_stylesheets.len() + inline_sheets.len());
+        all_sheets.extend_from_slice(&cached_stylesheets);
+        all_sheets.extend_from_slice(&inline_sheets);
+        load_web_fonts(&loader, Some(&final_url), &all_sheets);
     }
 
     let mut raw_scripts = Vec::new();
+    let stage_started = std::time::Instant::now();
     collect_scripts(&doc, doc.root(), &mut raw_scripts);
-
-    // Discover and prefetch <link rel="modulepreload"> dependencies in background
-    let mut modulepreload_links = Vec::new();
-    collect_modulepreload_links(&doc, doc.root(), &final_url, &mut modulepreload_links);
-    for item in &preload_scan.preloads {
-        if item.kind == mango_net::PreloadKind::Script && !modulepreload_links.contains(&item.url) {
-            modulepreload_links.push(item.url.clone());
-        }
-    }
-    if !is_progressive && !should_cancel() {
-        for url in modulepreload_links {
-            if loader.cache().get(&url).is_none() {
-                let loader = loader.clone();
-                let base = final_url.clone();
-                crate::browser::types::spawn_fetch_task(move || {
-                    let _ = loader.fetch_script_with_nonce(&base, &url, None);
-                });
-            }
-        }
+    if trace {
+        eprintln!(
+            "[NAV PIPELINE TRACE] stage=script_discovery elapsed={:?} scripts={}",
+            stage_started.elapsed(),
+            raw_scripts.len()
+        );
     }
 
-    const SCRIPT_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+    // Identify active document-level CSP nonce from discovered scripts or preload hints
+    let doc_nonce: Option<String> = raw_scripts.iter().find_map(|s| match s {
+        ScriptToRun::External { nonce: Some(n), .. } if !n.is_empty() => Some(n.clone()),
+        _ => None,
+    });
+
+    const SCRIPT_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(5000);
     let mut to_fetch: Vec<(usize, String, Option<String>)> = Vec::new();
     if !is_progressive {
         for (idx, s) in raw_scripts.iter().enumerate() {
@@ -183,7 +250,8 @@ fn prepare_document_pipeline_internal(
                 // Discovery is complete and independent of execution policy.
                 // The bounded fetch pool limits concurrency; this queue must
                 // not silently drop scripts from large applications.
-                to_fetch.push((idx, src.clone(), nonce.clone()));
+                let effective_nonce = nonce.clone().or_else(|| doc_nonce.clone());
+                to_fetch.push((idx, src.clone(), effective_nonce));
             }
         }
     }
@@ -195,6 +263,7 @@ fn prepare_document_pipeline_internal(
         Result<String, mango_net::NetworkError>,
     > = std::collections::HashMap::new();
     if !to_fetch.is_empty() && !should_cancel() {
+        let stage_started = std::time::Instant::now();
         let (tx, rx) = std::sync::mpsc::channel();
         let total = to_fetch.len();
         for (idx, src, nonce) in &to_fetch {
@@ -213,19 +282,58 @@ fn prepare_document_pipeline_internal(
             });
         }
         drop(tx);
-        for _ in 0..total {
+        let deadline = std::time::Instant::now() + SCRIPT_FETCH_TIMEOUT;
+        while fetched_scripts.len() < total {
             if should_cancel() {
                 break;
             }
-            match rx.recv_timeout(SCRIPT_FETCH_TIMEOUT + std::time::Duration::from_millis(500)) {
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let remaining = deadline - now;
+            match rx.recv_timeout(remaining.min(std::time::Duration::from_millis(500))) {
                 Ok((idx, res)) => {
                     log::info!("Fetched script {idx} (ok: {})", res.is_ok());
                     fetched_scripts.insert(idx, res);
                 }
-                Err(err) => {
-                    log::warn!("rx.recv_timeout failed: {err}");
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    continue;
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     break;
                 }
+            }
+        }
+        if trace {
+            eprintln!(
+                "[NAV PIPELINE TRACE] stage=script_fetch elapsed={:?} requested={} received={}",
+                stage_started.elapsed(),
+                total,
+                fetched_scripts.len()
+            );
+        }
+    }
+
+    // Discover and prefetch <link rel="modulepreload"> dependencies in background
+    let mut modulepreload_links = Vec::new();
+    collect_modulepreload_links(&doc, doc.root(), &final_url, &mut modulepreload_links);
+    for item in &preload_scan.preloads {
+        if item.kind == mango_net::PreloadKind::Script
+            && !modulepreload_links.iter().any(|(u, _)| u == &item.url)
+        {
+            modulepreload_links.push((item.url.clone(), doc_nonce.clone()));
+        }
+    }
+    if !is_progressive && !should_cancel() {
+        for (url, nonce) in modulepreload_links {
+            if loader.cache().get(&url).is_none() {
+                let loader = loader.clone();
+                let base = final_url.clone();
+                let effective_nonce = nonce.or_else(|| doc_nonce.clone());
+                crate::browser::types::spawn_fetch_task(move || {
+                    let _ = loader.fetch_script_with_nonce(&base, &url, effective_nonce.as_deref());
+                });
             }
         }
     }
@@ -233,7 +341,7 @@ fn prepare_document_pipeline_internal(
     // Prefetch transitive ES module imports concurrently across the worker pool
     if !should_cancel() {
         let mut visited_urls = std::collections::HashSet::new();
-        let mut current_batch: Vec<(Url, String)> = Vec::new();
+        let mut current_batch: Vec<(Url, String, Option<String>)> = Vec::new();
 
         let mut import_maps = Vec::new();
         crate::renderer_actor::incremental::collect_import_maps(&doc, doc.root(), &mut import_maps);
@@ -248,7 +356,7 @@ fn prepare_document_pipeline_internal(
                         if visited_urls.insert(resolved.as_str().to_string())
                             && loader.cache().get(&resolved.as_str()).is_none()
                         {
-                            current_batch.push((final_url.clone(), target_url_str.to_string()));
+                            current_batch.push((final_url.clone(), target_url_str.to_string(), doc_nonce.clone()));
                         }
                     }
                 }
@@ -266,12 +374,13 @@ fn prepare_document_pipeline_internal(
                         .src()
                         .and_then(|src| final_url.resolve(src).ok())
                         .unwrap_or_else(|| final_url.clone());
+                    let script_nonce = s.nonce().map(|n| n.to_string()).or_else(|| doc_nonce.clone());
                     for import_path in imports {
                         if let Ok(resolved) = module_base.resolve(&import_path) {
                             if visited_urls.insert(resolved.as_str().to_string())
                                 && loader.cache().get(&resolved.as_str()).is_none()
                             {
-                                current_batch.push((module_base.clone(), import_path));
+                                current_batch.push((module_base.clone(), import_path, script_nonce.clone()));
                             }
                         }
                     }
@@ -289,7 +398,7 @@ fn prepare_document_pipeline_internal(
                             if visited_urls.insert(resolved.as_str().to_string())
                                 && loader.cache().get(&resolved.as_str()).is_none()
                             {
-                                current_batch.push((final_url.clone(), import_path));
+                                current_batch.push((final_url.clone(), import_path, doc_nonce.clone()));
                             }
                         }
                     }
@@ -303,36 +412,51 @@ fn prepare_document_pipeline_internal(
             }
             let (tx, rx) = std::sync::mpsc::channel();
             let total = current_batch.len();
-            for (module_base, import_path) in current_batch.drain(..) {
+            for (module_base, import_path, nonce) in current_batch.drain(..) {
                 let tx = tx.clone();
                 let loader = loader.clone();
                 crate::browser::types::spawn_fetch_task(move || {
-                    let res = loader.fetch_script_with_nonce(&module_base, &import_path, None);
-                    let _ = tx.send((module_base, import_path, res));
+                    let res = loader.fetch_script_with_nonce(&module_base, &import_path, nonce.as_deref());
+                    let _ = tx.send((module_base, import_path, nonce, res));
                 });
             }
             drop(tx);
 
-            for _ in 0..total {
+            let deadline = std::time::Instant::now() + SCRIPT_FETCH_TIMEOUT;
+            let mut received = 0;
+            while received < total {
                 if should_cancel() {
                     break;
                 }
-                match rx.recv_timeout(SCRIPT_FETCH_TIMEOUT) {
-                    Ok((base, path, Ok(script_code))) => {
+                let now = std::time::Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                let remaining = deadline - now;
+                match rx.recv_timeout(remaining.min(std::time::Duration::from_millis(500))) {
+                    Ok((base, path, eff_nonce, Ok(script_code))) => {
+                        received += 1;
                         if let Ok(base_resolved) = base.resolve(&path) {
                             for sub_import in scan_es_module_imports(&script_code) {
                                 if let Ok(sub_resolved) = base_resolved.resolve(&sub_import) {
                                     if visited_urls.insert(sub_resolved.as_str().to_string())
                                         && loader.cache().get(&sub_resolved.as_str()).is_none()
                                     {
-                                        current_batch.push((base_resolved.clone(), sub_import));
+                                        current_batch.push((base_resolved.clone(), sub_import, eff_nonce.clone()));
                                     }
                                 }
                             }
                         }
                     }
-                    Ok(_) => {}
-                    Err(_) => break,
+                    Ok((_, _, _, Err(_))) => {
+                        received += 1;
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        continue;
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        break;
+                    }
                 }
             }
         }
@@ -404,6 +528,7 @@ fn prepare_document_pipeline_internal(
     }
 
     let mut doc_images = Vec::new();
+    let stage_started = std::time::Instant::now();
     collect_image_sources(&doc, doc.root(), &mut doc_images);
     for item in &preload_scan.preloads {
         if item.kind == mango_net::PreloadKind::Image && !doc_images.contains(&item.url) {
@@ -421,6 +546,15 @@ fn prepare_document_pipeline_internal(
     for src in &image_sources {
         keep.push(seen.insert(src.as_str()));
     }
+    if trace {
+        eprintln!(
+            "[NAV PIPELINE TRACE] stage=image_discovery elapsed={:?} images={} total={:?} progressive={}",
+            stage_started.elapsed(),
+            keep.len(),
+            pipeline_started.elapsed(),
+            is_progressive
+        );
+    }
     drop(seen);
     let mut iter = keep.into_iter();
     image_sources.retain(|_| iter.next().unwrap_or(false));
@@ -436,6 +570,47 @@ fn prepare_document_pipeline_internal(
         preloaded_scripts,
         image_sources,
     }
+}
+
+fn is_xml_mime(content_type: &str) -> bool {
+    let mime = content_type.split(';').next().unwrap_or("").trim();
+    mime == "application/xml"
+        || mime == "text/xml"
+        || mime == "application/xhtml+xml"
+        || mime == "image/svg+xml"
+}
+
+fn normalize_xml_scripts(raw: &str) -> String {
+    let mut text = raw.replace("<![CDATA[", "").replace("]]>", "");
+    for prefix in &["html:", "h:", "svg:"] {
+        text = text.replace(&format!("<{prefix}script"), "<script");
+        text = text.replace(&format!("</{prefix}script"), "</script>");
+    }
+    // Expand self-closing <script ... /> -> <script ...></script>
+    let mut out = String::with_capacity(text.len() + 128);
+    let mut remainder = text.as_str();
+    while let Some(start) = remainder.find("<script") {
+        out.push_str(&remainder[..start]);
+        let after_start = &remainder[start..];
+        if let Some(tag_end) = after_start.find('>') {
+            let tag = &after_start[..=tag_end];
+            let tag_trimmed = tag.trim_end_matches('>');
+            if tag_trimmed.ends_with('/') {
+                let open_tag = format!("{}>", tag_trimmed.trim_end_matches('/').trim_end());
+                out.push_str(&open_tag);
+                out.push_str("</script>");
+            } else {
+                out.push_str(tag);
+            }
+            remainder = &after_start[tag_end + 1..];
+        } else {
+            out.push_str(after_start);
+            remainder = "";
+            break;
+        }
+    }
+    out.push_str(remainder);
+    out
 }
 
 fn is_js_script_type(type_attr: Option<&str>) -> bool {
@@ -497,7 +672,7 @@ pub(crate) fn collect_scripts(doc: &Document, root_id: NodeId, scripts: &mut Vec
     }
 }
 
-fn collect_stylesheet_links(
+pub fn collect_stylesheet_links(
     doc: &Document,
     root_id: NodeId,
     base_url: &Url,
@@ -539,7 +714,7 @@ fn collect_modulepreload_links(
     doc: &Document,
     root_id: NodeId,
     base_url: &Url,
-    links: &mut Vec<String>,
+    links: &mut Vec<(String, Option<String>)>,
 ) {
     let mut stack = vec![root_id];
     while let Some(node_id) = stack.pop() {
@@ -561,8 +736,9 @@ fn collect_modulepreload_links(
                         .resolve(trimmed)
                         .map(|u| u.to_string())
                         .unwrap_or_else(|_| trimmed.to_string());
-                    if !links.contains(&resolved) {
-                        links.push(resolved);
+                    let nonce = elem.get_attribute("nonce").map(|s| s.to_string());
+                    if !links.iter().any(|(u, _)| u == &resolved) {
+                        links.push((resolved, nonce));
                     }
                 }
             }
@@ -620,7 +796,7 @@ fn resolve_val_urls(val: &mut mango_css::values::Value, base_url: &Url) {
 /// Bounded stylesheet fan-out: at most [`MAX_CONCURRENT_FETCHES`] fetches in
 /// flight, per-fetch timeout, sequence-numbered results preserving document
 /// order, and early epoch abandonment via `should_cancel`.
-fn load_stylesheets_parallel_cancellable(
+pub fn load_stylesheets_parallel_cancellable(
     loader: &ResourceLoader,
     base_url: &Url,
     links: &[String],

@@ -19,7 +19,12 @@ pub(crate) fn split_overflow_text(
     let font_size = style.font_size;
     let weight = font_weight_for(style);
     let family = font_family_for(style);
-    let letter_spacing_px = style.letter_spacing.to_px(font_size, 16.0, container_width);
+    let letter_spacing_px = style
+        .letter_spacing()
+        .to_px(font_size, 16.0, container_width);
+
+    let link_target_smol = link_target.map(smol_str::SmolStr::new);
+    let link_frame_smol = link_frame.map(smol_str::SmolStr::new);
 
     let mut chunks = Vec::new();
     let mut current = String::new();
@@ -37,14 +42,14 @@ pub(crate) fn split_overflow_text(
         if !current.is_empty() && (cur_w + w > available_width) {
             chunks.push(InlineAtom {
                 kind: InlineAtomKind::Text {
-                    text: std::mem::take(&mut current),
+                    text: std::mem::take(&mut current).into(),
                     is_space: false,
                 },
                 style: style.clone(),
                 width: cur_w,
                 height,
-                link_target: link_target.map(|s| s.to_string()),
-                link_frame: link_frame.map(|s| s.to_string()),
+                link_target: link_target_smol.clone(),
+                link_frame: link_frame_smol.clone(),
                 owner_inline_id,
             });
             cur_w = 0.0;
@@ -56,14 +61,14 @@ pub(crate) fn split_overflow_text(
     if !current.is_empty() {
         chunks.push(InlineAtom {
             kind: InlineAtomKind::Text {
-                text: current,
+                text: current.into(),
                 is_space: false,
             },
             style: style.clone(),
             width: cur_w,
             height,
-            link_target: link_target.map(|s| s.to_string()),
-            link_frame: link_frame.map(|s| s.to_string()),
+            link_target: link_target_smol,
+            link_frame: link_frame_smol,
             owner_inline_id,
         });
     }
@@ -80,7 +85,9 @@ pub(crate) fn try_auto_hyphenate(
     let font_size = style.font_size;
     let weight = font_weight_for(style);
     let family = font_family_for(style);
-    let letter_spacing = style.letter_spacing.to_px(font_size, 16.0, container_width);
+    let letter_spacing = style
+        .letter_spacing()
+        .to_px(font_size, 16.0, container_width);
 
     let chars: Vec<char> = text.chars().collect();
     if chars.len() < 6 {

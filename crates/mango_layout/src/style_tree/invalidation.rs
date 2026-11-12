@@ -9,6 +9,7 @@ use mango_html::dom::{Document, NodeData, NodeId};
 
 use super::extract::extract_style_elements;
 use super::node::StyledNode;
+use crate::box_tree::CompactAttributes;
 
 /// Incremental style invalidator tracking dirty DOM nodes.
 ///
@@ -88,6 +89,28 @@ impl StyleInvalidator {
         self.clear();
         recalculated
     }
+
+    /// Updates dirty styles using an already-built page-level [`RuleIndex`].
+    ///
+    /// The incremental renderer keeps a `PageStyleIndex` alive for the whole
+    /// document lifetime, so rebuilding the same index for every DOM mutation
+    /// (including a full embedded-`<style>` re-parse) is unnecessary work.
+    pub fn invalidate_and_update_with_index(
+        &mut self,
+        root: &mut StyledNode,
+        doc: &Document,
+        author_index: &RuleIndex<'_>,
+    ) -> usize {
+        if self.dirty_nodes.is_empty() {
+            return 0;
+        }
+
+        let recalculated =
+            update_styled_subtree(root, doc, &self.dirty_nodes, author_index, None, false);
+
+        self.clear();
+        recalculated
+    }
 }
 
 pub fn has_inherited_property_changed(old: &ComputedStyle, new: &ComputedStyle) -> bool {
@@ -99,21 +122,21 @@ pub fn has_inherited_property_changed(old: &ComputedStyle, new: &ComputedStyle) 
         || old.line_height != new.line_height
         || old.text_align != new.text_align
         || old.text_transform != new.text_transform
-        || old.letter_spacing != new.letter_spacing
-        || old.word_spacing != new.word_spacing
-        || old.text_indent != new.text_indent
+        || old.letter_spacing() != new.letter_spacing()
+        || old.word_spacing() != new.word_spacing()
+        || old.text_indent() != new.text_indent()
         || old.white_space != new.white_space
         || old.visibility != new.visibility
         || old.direction != new.direction
         || old.writing_mode != new.writing_mode
         || old.cursor != new.cursor
-        || old.word_break != new.word_break
-        || old.overflow_wrap != new.overflow_wrap
-        || old.hyphens != new.hyphens
+        || old.word_break() != new.word_break()
+        || old.overflow_wrap() != new.overflow_wrap()
+        || old.hyphens() != new.hyphens()
         || old.list_style_type != new.list_style_type
         || old.list_style_position != new.list_style_position
-        || old.border_collapse != new.border_collapse
-        || old.border_spacing != new.border_spacing
+        || old.border_collapse() != new.border_collapse()
+        || old.border_spacing() != new.border_spacing()
 }
 
 pub fn update_styled_subtree(
@@ -143,7 +166,7 @@ pub fn update_styled_subtree(
                     author_index,
                     parent_style,
                 ));
-                node.attributes = elem.attributes.clone();
+                node.attributes = CompactAttributes::from_slice(&elem.attributes);
 
                 // Check if any inherited property changed
                 if has_inherited_property_changed(&old_style, &node.style) {
@@ -157,7 +180,7 @@ pub fn update_styled_subtree(
                     style.display = Display::Inline;
                     style.background_image = None;
                     style.background_color = mango_core::Color::TRANSPARENT;
-                    style.box_shadow = None;
+                    style.rare_box = None;
                     style.border_top_width = 0.0;
                     style.border_right_width = 0.0;
                     style.border_bottom_width = 0.0;

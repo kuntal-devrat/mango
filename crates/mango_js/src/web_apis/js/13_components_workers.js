@@ -251,19 +251,6 @@
 
     function _upgradeTree(node, targetName, targetCtor, visited) {
         if (!node) return;
-        if (targetName && typeof document !== 'undefined' && document.querySelectorAll && (node === document || node === document.documentElement || node === document.body)) {
-            var sel = targetName + ', [is="' + targetName + '"]';
-            var candidates = document.querySelectorAll(sel);
-            var ctor = targetCtor || (globalThis.customElements && globalThis.customElements.get(targetName));
-            if (ctor && candidates) {
-                for (var i = 0; i < candidates.length; i++) {
-                    if (globalThis._upgradeCustomElement) {
-                        globalThis._upgradeCustomElement(candidates[i], ctor);
-                    }
-                }
-            }
-            return;
-        }
         if (!visited) visited = new Set();
         if (visited.has(node)) return;
         visited.add(node);
@@ -493,8 +480,22 @@
 
     // ── 31. queueMicrotask ────────────────────────────────────────────────────
     globalThis.queueMicrotask = function(fn) {
-        Promise.resolve().then(function() { try { fn(); } catch(e) {} });
+        if (typeof fn !== 'function') {
+            throw new TypeError("Failed to execute 'queueMicrotask': The callback provided as parameter 1 is not a function.");
+        }
+        Promise.resolve().then(function() {
+            try {
+                fn();
+            } catch(e) {
+                if (typeof globalThis.reportError === 'function') {
+                    globalThis.reportError(e);
+                } else if (typeof console !== 'undefined' && console.error) {
+                    console.error(e);
+                }
+            }
+        });
     };
+    if (globalThis.window) globalThis.window.queueMicrotask = globalThis.queueMicrotask;
 
     // ── 32. Web Worker & Service Worker ──────────────────────────
     var _nextWorkerId = 1;

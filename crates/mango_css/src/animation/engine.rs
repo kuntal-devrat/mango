@@ -64,6 +64,42 @@ impl AnimationEngine {
         self.active.iter().any(|a| !a.finished)
     }
 
+    /// Returns true if all currently running animations only animate composited
+    /// properties (`transform` and `opacity`), allowing layout reflow to be bypassed.
+    pub fn is_composited_only(&self) -> bool {
+        let mut has_running = false;
+        for a in &self.active {
+            if !a.finished {
+                has_running = true;
+                if !a.frames.is_composited_only() {
+                    return false;
+                }
+            }
+        }
+        has_running
+    }
+
+    /// Returns true when every running animation only mutates properties that are
+    /// painted from the existing layout tree (see [`is_layout_free_property`]).
+    pub fn is_layout_free(&self) -> bool {
+        let mut has_running = false;
+        for a in &self.active {
+            if !a.finished {
+                has_running = true;
+                if !a.frames.is_layout_free() {
+                    return false;
+                }
+            }
+        }
+        has_running
+    }
+
+    /// Checks if a specific DOM node has any active animation.
+    #[inline]
+    pub fn has_active_animation(&self, node: NodeId) -> bool {
+        self.active.iter().any(|a| a.node == node && !a.finished)
+    }
+
     pub fn set_scroll_timeline(&mut self, timeline: ScrollTimeline) {
         self.scroll_timelines
             .insert(timeline.name.clone(), timeline);
@@ -316,15 +352,15 @@ impl AnimationEngine {
 
     /// Applies all animations targeting `node` to `style`, in declaration order.
     pub fn apply(&self, node: NodeId, style: &mut ComputedStyle) {
+        if self.active.is_empty() {
+            return;
+        }
         let timeline_override = style
-            .animation_timeline
-            .as_deref()
+            .animation_timeline()
             .or_else(|| self.node_timelines.get(&node).map(|s| s.as_str()))
             .and_then(|tl_name| self.timeline_progress(tl_name));
 
-        let ordered: Vec<&ActiveAnimation> =
-            self.active.iter().filter(|a| a.node == node).collect();
-        for anim in ordered {
+        for anim in self.active.iter().filter(|a| a.node == node) {
             if anim.spec.play_state == AnimationPlayState::Paused {
                 // A paused animation freezes at its current progress; the clock is
                 // stopped by skipping `advance`, so just render the current frame.
@@ -345,7 +381,9 @@ impl AnimationEngine {
                 progress
             };
             let eased = anim.spec.timing.sample(raw_progress);
-            let declarations = anim.frames.sample(eased);
+            let declarations =
+                anim.frames
+                    .sample_with_composition(eased, None, anim.spec.composition, None);
             if declarations.is_empty() {
                 continue;
             }
@@ -389,8 +427,45 @@ impl TransitionEngine {
         self.running.iter().any(|t| !t.finished)
     }
 
+    /// Returns true if all currently running transitions only animate composited
+    /// properties (`transform` and `opacity`), allowing layout reflow to be bypassed.
+    pub fn is_composited_only(&self) -> bool {
+        let mut has_running = false;
+        for t in &self.running {
+            if !t.finished {
+                has_running = true;
+                if t.property != "transform" && t.property != "opacity" {
+                    return false;
+                }
+            }
+        }
+        has_running
+    }
+
+    /// Returns true if all currently running transitions only animate screenshot-only
+    /// state (`transform`, `opacity`, colours, backgrounds, shadows, …), allowing
+    /// layout reflow to be bypassed.
+    pub fn is_layout_free(&self) -> bool {
+        let mut has_running = false;
+        for t in &self.running {
+            if !t.finished {
+                has_running = true;
+                if !super::keyframes::is_layout_free_property(&t.property) {
+                    return false;
+                }
+            }
+        }
+        has_running
+    }
+
+    /// Checks if a specific DOM node has any active transition.
+    #[inline]
+    pub fn has_active_transition(&self, node: NodeId) -> bool {
+        self.running.iter().any(|t| t.node == node && !t.finished)
+    }
+
     pub fn running_count(&self) -> usize {
-        self.running.len()
+        self.running.iter().filter(|t| !t.finished).count()
     }
 
     /// Registers `new` as the target style for `node`, starting transitions for
@@ -401,7 +476,7 @@ impl TransitionEngine {
         // A transition that is itself replaced keeps its current blended value as
         // the new start point, matching browser "reversing transition" behavior.
         let current = self.current_style(node, new);
-        for spec in &new.transitions {
+        for spec in new.transitions() {
             if spec.duration_ms <= 0.0 && spec.delay_ms <= 0.0 {
                 continue;
             }
@@ -506,26 +581,12 @@ impl TransitionEngine {
     /// `base` is the freshly computed target style; the returned style blends it
     /// with the recorded start styles of any in-flight transitions.
     pub fn current_style(&self, node: NodeId, base: &ComputedStyle) -> ComputedStyle {
-        let active: Vec<&RunningTransition> = self
-            .running
-            .iter()
-            .filter(|t| t.node == node && !t.finished)
-            .collect();
-        if active.is_empty() {
+        if self.running.is_empty() {
             return base.clone();
         }
-        // Blend properties one at a time. `blend` starts from the transition's
-        // "from" style so untouched properties keep their original values.
         let mut result = base.clone();
-        for t in active {
-            if t.to != *base {
-                // The target changed since this transition started but the new
-                // target has not been retargeted yet; keep animating toward `to`.
-                result = interpolate_style(&t.from, &t.to, self.blend_factor(t, self.now_ms));
-                let _ = &result;
-            } else {
-                result = interpolate_style(&t.from, &t.to, self.blend_factor(t, self.now_ms));
-            }
+        for t in self.running.iter().filter(|t| t.node == node && !t.finished) {
+            result = interpolate_style(&t.from, &t.to, self.blend_factor(t, self.now_ms));
         }
         result
     }
@@ -610,7 +671,7 @@ impl AnimationState {
     /// Starts any animations declared by `style` that are not already running.
     pub fn sync_animations(&mut self, node: NodeId, style: &ComputedStyle) -> bool {
         let mut started = false;
-        for spec in &style.animations {
+        for spec in style.animations() {
             if spec.name.is_empty() || spec.name.eq_ignore_ascii_case("none") {
                 continue;
             }
@@ -637,5 +698,42 @@ impl AnimationState {
     /// Returns true when a new frame is required.
     pub fn is_animating(&self) -> bool {
         self.animations.is_animating() || self.transitions.is_animating()
+    }
+
+    /// Returns true if there are active animations or transitions, and ALL of them
+    /// affect only composited properties (`transform` and `opacity`).
+    ///
+    /// When this returns true, the browser rendering pipeline can skip expensive
+    /// layout / flexbox / text-shaping reflows entirely and only rebuild display lists
+    /// or update composited render layers.
+    pub fn is_composited_only(&self) -> bool {
+        let anim_running = self.animations.is_animating();
+        let trans_running = self.transitions.is_animating();
+        if !anim_running && !trans_running {
+            return false;
+        }
+        let anim_ok = !anim_running || self.animations.is_composited_only();
+        let trans_ok = !trans_running || self.transitions.is_composited_only();
+        anim_ok && trans_ok
+    }
+
+    /// Returns true when animations or transitions are running and none of them can
+    /// change box geometry. The rendering pipeline may then rebuild the display list
+    /// from the existing layout tree instead of re-running style and layout.
+    pub fn is_layout_free(&self) -> bool {
+        let anim_running = self.animations.is_animating();
+        let trans_running = self.transitions.is_animating();
+        if !anim_running && !trans_running {
+            return false;
+        }
+        let anim_ok = !anim_running || self.animations.is_layout_free();
+        let trans_ok = !trans_running || self.transitions.is_layout_free();
+        anim_ok && trans_ok
+    }
+
+    /// Returns true if `node` has any active animation or transition.
+    #[inline]
+    pub fn has_active_work(&self, node: NodeId) -> bool {
+        self.animations.has_active_animation(node) || self.transitions.has_active_transition(node)
     }
 }

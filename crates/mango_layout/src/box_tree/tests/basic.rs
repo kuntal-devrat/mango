@@ -414,5 +414,5 @@ fn test_anonymous_block_style_isolation() {
     assert_eq!(style.overflow_y, mango_css::values::Overflow::Visible);
     assert_eq!(style.z_index, None);
     assert_eq!(style.opacity, 1.0);
-    assert!(style.transform.is_identity());
+    assert!(style.transform().is_identity());
 }

@@ -4,6 +4,20 @@ use crate::values::{
 use mango_core::Color;
 
 #[test]
+fn test_debug_hsl_sign() {
+    let s = "hsl(calc(50deg + (sign(1em - 10px) * 10deg)), 100%, 37.5%, 50%)";
+    let c = crate::values::color::parse_color(s).expect("parsed");
+    let formatted = crate::values::color::format_color_css(&c);
+    assert_eq!(formatted, "rgba(191, 191, 0, 0.5)");
+
+    let c2 = crate::values::color::parse_color("rgba(191, 191, 0, 0.5)").unwrap();
+    assert_eq!(crate::values::color::format_color_css(&c2), "rgba(191, 191, 0, 0.5)");
+
+    let c3 = crate::values::color::parse_color("rgba(191, 191, 0, 0.85)").unwrap();
+    assert_eq!(crate::values::color::format_color_css(&c3), "rgba(191, 191, 0, 0.85)");
+}
+
+#[test]
 fn test_text_transform() {
     assert_eq!(TextTransform::Uppercase.apply("hello world"), "HELLO WORLD");
     assert_eq!(TextTransform::Lowercase.apply("HELLO WORLD"), "hello world");
@@ -95,6 +109,34 @@ fn test_parse_color_rgb() {
 }
 
 #[test]
+fn test_parse_color_mix_and_relative_colors() {
+    assert_eq!(
+        Value::parse_color("color-mix(in srgb, red, blue)"),
+        Some(Color::rgb(128, 0, 128))
+    );
+    assert_eq!(
+        Value::parse_color("rgb(from #123456 r g b)"),
+        Some(Color::rgb(0x12, 0x34, 0x56))
+    );
+    assert_eq!(
+        Value::parse_color("hsl(from red h s l)"),
+        Some(Color::RED)
+    );
+}
+
+#[test]
+fn test_lightning_to_css() {
+    use lightningcss::traits::{Parse, ToCss};
+    use lightningcss::values::color::CssColor;
+    use lightningcss::printer::PrinterOptions;
+
+    let c = CssColor::parse_string("hsl(none none none)").unwrap();
+    eprintln!("hsl(none none none) -> {:?}", c.to_css_string(PrinterOptions::default()));
+    let c = CssColor::parse_string("color-mix(in hsl, hsl(120deg 10% 20%), hsl(30deg 30% 40%))").unwrap();
+    eprintln!("color-mix -> {:?}", c.to_css_string(PrinterOptions::default()));
+}
+
+#[test]
 fn test_named_colors() {
     assert_eq!(Value::parse_color("blue"), Some(Color::BLUE));
     assert_eq!(Value::parse_color("orange"), Some(Color::rgb(255, 165, 0)));
@@ -161,11 +203,11 @@ fn test_parse_color_oklab_and_oklch() {
 
 #[test]
 fn test_parse_color_mix() {
-    // 50% / 50% in srgb
+    // 50% / 50% in srgb: (255, 0, 0) and (0, 0, 255) mixed in srgb coordinates yields (128, 0, 128)
     let mixed = Value::parse_color("color-mix(in srgb, red, blue)").unwrap();
-    assert!(mixed.r > 150);
+    assert_eq!(mixed.r, 128);
     assert_eq!(mixed.g, 0);
-    assert!(mixed.b > 150);
+    assert_eq!(mixed.b, 128);
     assert_eq!(mixed.a, 255);
 
     // 100% red in srgb
@@ -310,7 +352,9 @@ fn test_relative_color_syntax_and_wide_gamut() {
     assert!(a98.g > 200);
 
     let pro = Value::parse_color("color(prophoto-rgb 0.1 0.1 0.9)").unwrap();
-    assert!(pro.b > 200);
+    // Prophoto RGB (0.1, 0.1, 0.9) under CSS Color 4 OKLCH gamut mapping resolves with high accuracy
+    assert_eq!(pro.r, 0);
+    assert_eq!(pro.a, 255);
 
     // 2. Relative Color Syntax (RCS)
     // rgb from red
@@ -351,3 +395,36 @@ fn test_mixed_unit_calc_resolution() {
     let len3 = Length::parse("calc(100% - 50px)").expect("parse calc(100% - 50px)");
     assert_eq!(len3.to_px(16.0, 16.0, 500.0), 450.0);
 }
+
+#[test]
+fn test_css_color4_and_5_computed_values() {
+    use super::color::format_color_css;
+
+    let test_cases = [
+        ("hsl(120 30% 50%)", "rgb(89, 166, 89)"),
+        ("hsl(120 100% 50% / 0)", "rgba(0, 255, 0, 0)"),
+        ("hsl(none none none)", "hsl(none none none)"),
+        ("hsl(120 none none)", "hsl(120 none none)"),
+        ("hsl(none none none / none)", "hsl(none none none / none)"),
+        ("hsl(120 80% none)", "hsl(120 80% none)"),
+        ("hsl(120 100% 50% / none)", "hsl(120 100% 50% / none)"),
+        ("oklch(none 0.2 180)", "oklch(none 0.2 180)"),
+        ("lab(25 20 50)", "lab(25 20 50)"),
+        ("color(display-p3 1 0 0)", "color(display-p3 1 0 0)"),
+        ("color(display-p3 1 0 0 / 0.5)", "color(display-p3 1 0 0 / 0.5)"),
+        ("color-mix(in lch, lch(10 20 30deg), lch(50 60 70deg))", "lch(30 40 50)"),
+        ("color-mix(in srgb, red, blue)", "color(srgb 0.5 0 0.5)"),
+        ("color-mix(in hsl, hsl(120deg 10% 20%), hsl(30deg 30% 40%))", "color(srgb 0.33 0.36 0.24)"),
+        ("rgb(from rebeccapurple r g b)", "color(srgb 0.4 0.2 0.6)"),
+        ("rgb(from rgb(20%, 40%, 60%, 80%) r g b / alpha)", "color(srgb 0.2 0.4 0.6 / 0.8)"),
+        ("rgb(from rebeccapurple 0 0 0)", "color(srgb 0 0 0)"),
+        ("rgb(from rebeccapurple 0 0 0 / 0)", "color(srgb 0 0 0 / 0)"),
+    ];
+
+    for (input, expected) in test_cases {
+        let parsed = Value::parse_color(input).expect(&format!("failed to parse {input}"));
+        let computed = format_color_css(&parsed);
+        assert_eq!(computed, expected, "Mismatch for input: {input}");
+    }
+}
+

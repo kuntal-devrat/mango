@@ -32,7 +32,7 @@ fn test_box_type_predicates() {
     let replaced = BoxType::ReplacedElement {
         intrinsic_width: 100.0,
         intrinsic_height: 50.0,
-        pixels: vec![],
+        pixels: vec![].into(),
     };
     assert!(!replaced.is_block());
     assert!(replaced.is_replaced());

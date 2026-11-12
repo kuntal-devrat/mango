@@ -14,7 +14,7 @@ pub(crate) fn paint_container_scrollbars(
     opacity: f32,
     list: &mut DisplayList,
 ) {
-    let scrollbar_width = style.map(|s| s.scrollbar_width).unwrap_or_default();
+    let scrollbar_width = style.map(|s| s.scrollbar_width()).unwrap_or_default();
     if scrollbar_width == mango_css::values::ScrollbarWidth::None {
         return;
     }
@@ -23,7 +23,7 @@ pub(crate) fn paint_container_scrollbars(
         _ => (6.0f32, 1.0f32),
     };
     let (custom_thumb, custom_track) = style
-        .and_then(|s| s.scrollbar_color)
+        .and_then(|s| s.scrollbar_color())
         .map(|(th, tr)| {
             (
                 Some(apply_opacity(th, opacity)),

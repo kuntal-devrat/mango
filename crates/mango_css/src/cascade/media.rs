@@ -95,6 +95,19 @@ impl MediaEnvironment {
 
 thread_local! {
     static CURRENT_MEDIA_ENV: std::cell::RefCell<Option<MediaEnvironment>> = const { std::cell::RefCell::new(None) };
+    static CURRENT_DOC_BASE_DIR: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Sets the current base directory for resolving relative stylesheets and resources.
+pub fn set_current_document_base_dir(dir: Option<std::path::PathBuf>) {
+    CURRENT_DOC_BASE_DIR.with(|cell| {
+        *cell.borrow_mut() = dir;
+    });
+}
+
+/// Returns the current base directory for resolving relative stylesheets and resources.
+pub fn current_document_base_dir() -> Option<std::path::PathBuf> {
+    CURRENT_DOC_BASE_DIR.with(|cell| cell.borrow().clone())
 }
 
 /// Returns the current media environment for the active thread.

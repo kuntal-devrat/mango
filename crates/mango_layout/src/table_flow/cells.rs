@@ -139,21 +139,26 @@ pub fn distribute_row_percentage_and_surplus(
     containing_block: &Dimensions,
     row_refs: &[(Option<usize>, usize)],
     row_natural_heights: &mut [f32],
-    top_captions_h: f32,
+    captions_h: f32,
     border_spacing: f32,
     num_rows: usize,
 ) {
     let mut explicit_table_h = None;
-    if let Some(s) = &table_box.style {
-        match s.height {
-            Length::Px(px) if px > 0.0 => explicit_table_h = Some(px),
-            Length::Percent(pct) if pct > 0.0 => {
-                let cb_h = containing_block.content.height();
-                if cb_h > 0.0 {
-                    explicit_table_h = Some(cb_h * (pct / 100.0));
+    if table_box.is_independent_formatting_context && table_box.dimensions.content.height() > 0.0 {
+        explicit_table_h = Some(table_box.dimensions.content.height());
+    }
+    if explicit_table_h.is_none() {
+        if let Some(s) = &table_box.style {
+            match s.height {
+                Length::Px(px) if px > 0.0 => explicit_table_h = Some(px),
+                Length::Percent(pct) if pct > 0.0 => {
+                    let cb_h = containing_block.content.height();
+                    if cb_h > 0.0 {
+                        explicit_table_h = Some(cb_h * (pct / 100.0));
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         }
     }
     if explicit_table_h.is_none()
@@ -180,7 +185,7 @@ pub fn distribute_row_percentage_and_surplus(
     let total_v_spacing = (num_rows + 1) as f32 * border_spacing;
 
     if let Some(target_table_h) = explicit_table_h {
-        let available_grid_h = (target_table_h - top_captions_h - total_v_spacing).max(0.0);
+        let available_grid_h = (target_table_h - captions_h - total_v_spacing).max(0.0);
 
         // Resolve row percentage heights against available_grid_h
         for (r, &(g_idx, r_idx)) in row_refs.iter().enumerate() {
@@ -466,7 +471,20 @@ pub fn cell_intrinsic_metrics(
     let max_content = content_max.max(min_content);
 
     let (final_min, final_max) = if let Some(ew) = explicit_w {
-        (min_content.max(ew), max_content.max(ew))
+        let is_pct = cell
+            .style
+            .as_ref()
+            .map(|s| matches!(s.width, Length::Percent(_)))
+            .unwrap_or(false)
+            || cell
+                .get_attribute("width")
+                .map(|w| w.contains('%'))
+                .unwrap_or(false);
+        if is_pct {
+            (min_content, max_content.max(ew))
+        } else {
+            (min_content.max(ew), max_content.max(ew))
+        }
     } else {
         (min_content, max_content)
     };

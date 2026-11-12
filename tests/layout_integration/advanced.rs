@@ -422,16 +422,16 @@ fn test_transition_shorthand_retarget() {
         ..Default::default()
     };
 
-    let new_style = ComputedStyle {
+    let mut new_style = ComputedStyle {
         background_color: mango_core::Color::WHITE,
-        transitions: vec![Transition {
-            property: "background".to_string(),
-            duration_ms: 150.0,
-            delay_ms: 0.0,
-            timing: TimingFunction::Ease,
-        }],
         ..Default::default()
     };
+    new_style.rare_animation_mut().transitions = vec![Transition {
+        property: "background".to_string(),
+        duration_ms: 150.0,
+        delay_ms: 0.0,
+        timing: TimingFunction::Ease,
+    }];
 
     let retargeted = engine.retarget(node, &old_style, &new_style);
     assert!(

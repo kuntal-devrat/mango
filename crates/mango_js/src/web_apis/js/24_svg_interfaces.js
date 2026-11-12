@@ -120,7 +120,7 @@
         // Frame and Object src / data setters with dynamic load event dispatch
         if (globalThis.HTMLIFrameElement && globalThis.HTMLIFrameElement.prototype) {
             Object.defineProperty(globalThis.HTMLIFrameElement.prototype, 'src', {
-                get: function() { return this.getAttribute ? (this.getAttribute('src') || '') : ''; },
+                get: function() { return (this.getAttributeNS ? (this.getAttributeNS(null, 'src') || '') : (this.getAttribute ? (this.getAttribute('src') || '') : '')); },
                 set: function(val) {
                     var s = String(val);
                     if (this.setAttribute) this.setAttribute('src', s);

@@ -26,7 +26,7 @@ pub(crate) fn measure_flex_container_intrinsic_widths(
         .map(|s| s.writing_mode.is_vertical())
         .unwrap_or(false);
     let is_flex_dir_row = matches!(
-        node.style.as_ref().map(|s| s.flex_direction),
+        node.style.as_ref().map(|s| s.flex_direction()),
         Some(mango_css::values::FlexDirection::Row)
             | Some(mango_css::values::FlexDirection::RowReverse)
             | None
@@ -39,22 +39,22 @@ pub(crate) fn measure_flex_container_intrinsic_widths(
     let is_wrap = node
         .style
         .as_ref()
-        .map(|s| s.flex_wrap.is_wrap())
+        .map(|s| s.flex_wrap().is_wrap())
         .unwrap_or(false);
     let is_balanced = node
         .style
         .as_ref()
-        .map(|s| s.flex_wrap.is_balanced())
+        .map(|s| s.flex_wrap().is_balanced())
         .unwrap_or(false);
-    let flex_line_count = node.style.as_ref().and_then(|s| s.flex_line_count);
+    let flex_line_count = node.style.as_ref().and_then(|s| s.flex_line_count());
     let col_gap = node
         .style
         .as_ref()
         .map(|s| {
             let gap_len = if is_flex_dir_row {
-                &s.column_gap
+                &s.column_gap()
             } else {
-                &s.row_gap
+                &s.row_gap()
             };
             gap_len.to_px(s.font_size, s.root_font_size, 0.0)
         })
@@ -64,6 +64,7 @@ pub(crate) fn measure_flex_container_intrinsic_widths(
     let mut child_count = 0;
     let mut child_max_widths = Vec::new();
     let flex_height = child_style_height(node, containing_height);
+
     for child in &node.children {
         let child_style = child.style.as_ref();
         if child_style
@@ -105,10 +106,10 @@ pub(crate) fn measure_flex_container_intrinsic_widths(
                 Length::Em(em) if *em > 0.0 => Some(*em * s.font_size),
                 _ => None,
             };
-            to_px(&s.flex_basis).or_else(|| to_px(&s.width))
+            to_px(&s.flex_basis()).or_else(|| to_px(&s.width))
         });
         let ratio = child_style
-            .and_then(|s| s.aspect_ratio.filter(|r| *r > 0.0))
+            .and_then(|s| s.aspect_ratio().filter(|r| *r > 0.0))
             .or_else(|| match &child.box_type {
                 crate::box_model::BoxType::ReplacedElement {
                     intrinsic_width,
@@ -145,14 +146,14 @@ pub(crate) fn measure_flex_container_intrinsic_widths(
                     height.map(|h| h * r)
                 } else {
                     let align = child_style
-                        .map(|s| s.align_self)
+                        .map(|s| s.align_self())
                         .unwrap_or(mango_css::values::AlignSelf::Auto);
                     let is_stretch = match align {
                         mango_css::values::AlignSelf::Stretch => true,
                         mango_css::values::AlignSelf::Auto => matches!(
                             node.style
                                 .as_ref()
-                                .map(|s| s.align_items)
+                                .map(|s| s.align_items())
                                 .unwrap_or(mango_css::values::AlignItems::Stretch),
                             mango_css::values::AlignItems::Normal
                                 | mango_css::values::AlignItems::Stretch
@@ -200,17 +201,23 @@ pub(crate) fn measure_flex_container_intrinsic_widths(
                 if !is_row { Some(flex_height) } else { None },
             )
         };
+        let cannot_shrink = child_style.map(|s| s.flex_shrink() <= 0.0).unwrap_or(false);
+        let effective_c_min = if cannot_shrink {
+            c_min.max(c_max)
+        } else {
+            c_min
+        };
         child_max_widths.push(c_max);
         if is_row {
             if is_wrap {
-                min_w = min_w.max(c_min);
+                min_w = min_w.max(effective_c_min);
             } else {
-                min_w += c_min;
+                min_w += effective_c_min;
             }
             max_w += c_max;
             child_count += 1;
         } else {
-            min_w = min_w.max(c_min);
+            min_w = min_w.max(effective_c_min);
             max_w = max_w.max(c_max);
             child_count += 1;
         }

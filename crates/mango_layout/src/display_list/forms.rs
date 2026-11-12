@@ -44,6 +44,9 @@ pub(crate) fn render_form_control(
 
             match input_type.as_str() {
                 "checkbox" => {
+                    if s.appearance == mango_css::values::Appearance::None {
+                        return;
+                    }
                     let box_size = content.width().min(content.height()).clamp(10.0, 24.0);
                     let cx = content.x() + content.width() / 2.0;
                     let cy = content.y() + content.height() / 2.0;
@@ -51,7 +54,7 @@ pub(crate) fn render_form_control(
                         Rect::new(cx - box_size / 2.0, cy - box_size / 2.0, box_size, box_size);
 
                     if box_node.get_attribute("checked").is_some() {
-                        let accent = s.accent_color.unwrap_or(Color::rgb(0, 120, 215));
+                        let accent = s.accent_color().unwrap_or(Color::rgb(0, 120, 215));
                         let check_color = apply_opacity(accent, opacity);
                         list.push(DisplayCommand::FillRoundedRect {
                             rect: outer_rect,
@@ -88,6 +91,9 @@ pub(crate) fn render_form_control(
                     }
                 }
                 "radio" => {
+                    if s.appearance == mango_css::values::Appearance::None {
+                        return;
+                    }
                     let box_size = content.width().min(content.height()).clamp(10.0, 24.0);
                     let cx = content.x() + content.width() / 2.0;
                     let cy = content.y() + content.height() / 2.0;
@@ -96,7 +102,7 @@ pub(crate) fn render_form_control(
                     let r = box_size / 2.0;
 
                     let is_checked = box_node.get_attribute("checked").is_some();
-                    let accent = s.accent_color.unwrap_or(Color::rgb(0, 120, 215));
+                    let accent = s.accent_color().unwrap_or(Color::rgb(0, 120, 215));
                     let border_color = if is_checked {
                         apply_opacity(accent, opacity)
                     } else {
@@ -140,6 +146,31 @@ pub(crate) fn render_form_control(
                     }
                 }
                 "submit" | "button" | "reset" => {
+                    if s.appearance != mango_css::values::Appearance::None {
+                        let is_default_bg = s.background_color == Color::rgb(239, 239, 239)
+                            || s.background_color == Color::rgb(240, 240, 240);
+                        if is_default_bg && border_box.width() > 4.0 && border_box.height() > 4.0 {
+                            let bevel_color = apply_opacity(Color::rgba(255, 255, 255, 90), opacity);
+                            let shadow_color = apply_opacity(Color::rgba(0, 0, 0, 30), opacity);
+                            list.push(DisplayCommand::DrawLine {
+                                x1: border_box.x() + 2.0,
+                                y1: border_box.y() + 1.0,
+                                x2: border_box.right() - 2.0,
+                                y2: border_box.y() + 1.0,
+                                color: bevel_color,
+                                thickness: 1.0,
+                            });
+                            list.push(DisplayCommand::DrawLine {
+                                x1: border_box.x() + 2.0,
+                                y1: border_box.bottom() - 1.5,
+                                x2: border_box.right() - 2.0,
+                                y2: border_box.bottom() - 1.5,
+                                color: shadow_color,
+                                thickness: 1.0,
+                            });
+                        }
+                    }
+
                     let label =
                         box_node
                             .get_attribute("value")
@@ -217,6 +248,9 @@ pub(crate) fn render_form_control(
                     }
                 }
                 "range" => {
+                    if s.appearance == mango_css::values::Appearance::None {
+                        return;
+                    }
                     // Slider track + filled portion + draggable thumb
                     let min_v: f32 = box_node
                         .get_attribute("min")
@@ -247,7 +281,7 @@ pub(crate) fn render_form_control(
                         radii: [track_h / 2.0; 4],
                     });
 
-                    let accent = s.accent_color.unwrap_or(Color::rgb(0, 120, 215));
+                    let accent = s.accent_color().unwrap_or(Color::rgb(0, 120, 215));
                     let fill_w = (content.width() * frac).max(0.0);
                     if fill_w > 0.5 {
                         list.push(DisplayCommand::FillRoundedRect {
@@ -533,7 +567,7 @@ pub(crate) fn render_form_control(
             let selected_text = box_node
                 .get_attribute("_mango_selected_text")
                 .or_else(|| box_node.get_attribute("value"))
-                .unwrap_or("Select...");
+                .unwrap_or("");
 
             if is_multiple || size_attr > 1 {
                 let items: Vec<&str> = selected_text
@@ -573,36 +607,123 @@ pub(crate) fn render_form_control(
                 let y = content.y() + ((content.height() - font_size) / 2.0).max(0.0);
                 let x = content.x() + 6.0;
 
-                list.push(DisplayCommand::draw_text(
-                    selected_text,
-                    x,
-                    y,
-                    apply_opacity(s.color, opacity),
-                    font_size,
-                    mango_render::FontWeight::Regular,
-                    family,
-                ));
+                if !selected_text.is_empty() {
+                    list.push(DisplayCommand::draw_text(
+                        selected_text,
+                        x,
+                        y,
+                        apply_opacity(s.color, opacity),
+                        font_size,
+                        mango_render::FontWeight::Regular,
+                        family,
+                    ));
+                }
 
-                if s.appearance != mango_css::values::Appearance::None {
-                    let arrow_x = content.right() - 13.0;
-                    let arrow_y = content.y() + content.height() * 0.5;
-                    let arrow_color = apply_opacity(Color::rgb(100, 100, 100), opacity);
+                if !s.appearance.is_none_or_base() {
+                    let arrow_x = border_box.right() - 14.0;
+                    let arrow_y = border_box.y() + border_box.height() * 0.5;
+                    let arrow_color = if box_node.get_attribute("disabled").is_some() {
+                        apply_opacity(Color::rgb(160, 160, 160), opacity)
+                    } else {
+                        apply_opacity(Color::rgb(95, 99, 104), opacity)
+                    };
                     list.push(DisplayCommand::DrawLine {
-                        x1: arrow_x - 4.0,
+                        x1: arrow_x - 4.5,
                         y1: arrow_y - 2.0,
                         x2: arrow_x,
-                        y2: arrow_y + 2.0,
+                        y2: arrow_y + 2.5,
                         color: arrow_color,
                         thickness: 1.5,
                     });
                     list.push(DisplayCommand::DrawLine {
                         x1: arrow_x,
-                        y1: arrow_y + 2.0,
-                        x2: arrow_x + 4.0,
+                        y1: arrow_y + 2.5,
+                        x2: arrow_x + 4.5,
                         y2: arrow_y - 2.0,
                         color: arrow_color,
                         thickness: 1.5,
                     });
+                }
+
+                let is_open = box_node.get_attribute("open").is_some()
+                    || box_node.get_attribute("data-mango-open") == Some("true")
+                    || box_node.get_attribute(":open") == Some("true")
+                    || box_node.get_attribute("data-mango-popover-open") == Some("true");
+
+                if is_open {
+                    let options_raw = box_node
+                        .get_attribute("_mango_all_options")
+                        .unwrap_or("");
+                    let options: Vec<&str> = if !options_raw.is_empty() {
+                        options_raw.split('\u{1F}').filter(|s| !s.is_empty()).collect()
+                    } else if !selected_text.is_empty() {
+                        vec![selected_text]
+                    } else {
+                        Vec::new()
+                    };
+
+                    if !options.is_empty() {
+                        let row_h = (font_size + 10.0).max(22.0);
+                        let popup_w = border_box.width().max(120.0);
+                        let popup_h = row_h * options.len() as f32 + 8.0;
+                        let popup_x = border_box.x();
+                        let popup_y = border_box.bottom() + 2.0;
+                        let popup_rect = Rect::new(popup_x, popup_y, popup_w, popup_h);
+
+                        list.push(DisplayCommand::DrawBoxShadow {
+                            rect: popup_rect,
+                            color: apply_opacity(Color::rgba(0, 0, 0, 50), opacity),
+                            offset_x: 0.0,
+                            offset_y: 4.0,
+                            blur_radius: 12.0,
+                            spread_radius: 0.0,
+                            radii: [4.0; 4],
+                            inset: false,
+                        });
+                        list.push(DisplayCommand::FillRoundedRect {
+                            rect: popup_rect,
+                            color: apply_opacity(Color::WHITE, opacity),
+                            radii: [4.0; 4],
+                        });
+                        list.push(DisplayCommand::DrawBorder {
+                            rect: popup_rect,
+                            color: apply_opacity(Color::rgb(204, 204, 204), opacity),
+                            widths: mango_render::display_list::BorderWidths::all(1.0),
+                            radii: [4.0; 4],
+                        });
+
+                        for (idx, opt_text) in options.iter().enumerate() {
+                            let item_y = popup_y + 4.0 + idx as f32 * row_h;
+                            let is_curr_selected = *opt_text == selected_text;
+                            if is_curr_selected {
+                                list.push(DisplayCommand::FillRect {
+                                    rect: Rect::new(popup_x + 2.0, item_y, popup_w - 4.0, row_h),
+                                    color: apply_opacity(Color::rgb(230, 240, 255), opacity),
+                                });
+                            }
+                            let text_y = item_y + (row_h - font_size) / 2.0;
+                            list.push(DisplayCommand::draw_text(
+                                *opt_text,
+                                popup_x + 10.0,
+                                text_y,
+                                apply_opacity(
+                                    if is_curr_selected {
+                                        Color::rgb(0, 80, 200)
+                                    } else {
+                                        Color::BLACK
+                                    },
+                                    opacity,
+                                ),
+                                font_size,
+                                if is_curr_selected {
+                                    mango_render::FontWeight::Bold
+                                } else {
+                                    mango_render::FontWeight::Regular
+                                },
+                                family,
+                            ));
+                        }
+                    }
                 }
             }
         }
@@ -705,11 +826,42 @@ pub(crate) fn render_form_control(
                 mango_render::FontFamily::SansSerif,
             ));
         }
+        "button" => {
+            if s.appearance != mango_css::values::Appearance::None {
+                // Chromium native button bevel highlight when appearance: auto
+                let is_default_bg = s.background_color == Color::rgb(239, 239, 239)
+                    || s.background_color == Color::rgb(240, 240, 240);
+                if is_default_bg && border_box.width() > 4.0 && border_box.height() > 4.0 {
+                    let bevel_color = apply_opacity(Color::rgba(255, 255, 255, 90), opacity);
+                    let shadow_color = apply_opacity(Color::rgba(0, 0, 0, 30), opacity);
+                    list.push(DisplayCommand::DrawLine {
+                        x1: border_box.x() + 2.0,
+                        y1: border_box.y() + 1.0,
+                        x2: border_box.right() - 2.0,
+                        y2: border_box.y() + 1.0,
+                        color: bevel_color,
+                        thickness: 1.0,
+                    });
+                    list.push(DisplayCommand::DrawLine {
+                        x1: border_box.x() + 2.0,
+                        y1: border_box.bottom() - 1.5,
+                        x2: border_box.right() - 2.0,
+                        y2: border_box.bottom() - 1.5,
+                        color: shadow_color,
+                        thickness: 1.0,
+                    });
+                }
+            }
+        }
         "progress" => {
-            render_progress_element(box_node, s, opacity, list, content);
+            if s.appearance != mango_css::values::Appearance::None {
+                render_progress_element(box_node, s, opacity, list, content);
+            }
         }
         "meter" => {
-            render_meter_element(box_node, s, opacity, list, content);
+            if s.appearance != mango_css::values::Appearance::None {
+                render_meter_element(box_node, s, opacity, list, content);
+            }
         }
         _ => {}
     }

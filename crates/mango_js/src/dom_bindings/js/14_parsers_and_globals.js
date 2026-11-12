@@ -76,8 +76,23 @@
                 return doc;
             }
             var doc = document.implementation.createHTMLDocument("");
-            if (doc && doc.body) {
+            doc._url = document.URL;
+            doc._baseURL = document.baseURI;
+            if (typeof _resetDocumentWithHtml === 'function') {
+                _resetDocumentWithHtml(doc, String(str));
+            } else if (doc && doc.body) {
                 doc.body.innerHTML = String(str);
+            }
+            if (typeof _canonicalCharset === 'function') {
+                var m = /<meta\s+[^>]*?charset\s*=\s*["']?([^"'\s>/]+)/i.exec(str);
+                if (!m) m = /<meta\s+[^>]*?content\s*=\s*["'][^"']*?charset\s*=\s*([^"'\s;>]+)/i.exec(str);
+                if (m && m[1]) {
+                    var canon = _canonicalCharset(m[1]);
+                    if (canon) {
+                        doc._characterSet = canon;
+                        doc.characterSet = canon;
+                    }
+                }
             }
             return doc;
         };
@@ -106,65 +121,67 @@
     document.createComment = function(text) {
         return _wrapElement(_origCC(arguments.length === 0 ? '' : String(text)));
     };
-    document.createEvent = function(type) {
-        var lower = String(type || "").toLowerCase();
-        var evt;
-        if ((lower === 'uievent' || lower === 'uievents') && typeof globalThis.UIEvent === 'function') {
-            evt = new globalThis.UIEvent("");
-        } else if ((lower === 'mouseevent' || lower === 'mouseevents') && typeof globalThis.MouseEvent === 'function') {
-            evt = new globalThis.MouseEvent("");
-        } else if ((lower === 'customevent' || lower === 'customevents') && typeof globalThis.CustomEvent === 'function') {
-            evt = new globalThis.CustomEvent("");
-        } else if (typeof globalThis.Event !== 'undefined') {
-            evt = new globalThis.Event(type || "");
-        } else {
-            evt = { type: type || "" };
-        }
-        evt.initEvent = function(t, b, c) {
-            this.type = String(t);
-            this.bubbles = !!b;
-            this.cancelable = !!c;
-        };
-        evt.initCustomEvent = function(t, b, c, detail) {
-            this.type = String(t);
-            this.bubbles = !!b;
-            this.cancelable = !!c;
-            this.detail = detail;
-        };
-        evt.initUIEvent = function(t, b, c, view, detail) {
-            this.type = String(t);
-            this.bubbles = !!b;
-            this.cancelable = !!c;
-            this.view = view || null;
-            this.detail = (detail !== undefined) ? Number(detail) : 0;
-        };
-        evt.initMouseEvent = function(t, b, c, view, detail, sx, sy, cx, cy, ctrl, alt, shift, meta, button, rel) {
-            this.type = String(t);
-            this.bubbles = !!b;
-            this.cancelable = !!c;
-            this.view = view || null;
-            this.detail = (detail !== undefined) ? Number(detail) : 0;
-            this.screenX = sx || 0;
-            this.screenY = sy || 0;
-            this.clientX = cx || 0;
-            this.clientY = cy || 0;
-            this.ctrlKey = !!ctrl;
-            this.altKey = !!alt;
-            this.shiftKey = !!shift;
-            this.metaKey = !!meta;
-            this.button = button || 0;
-            this.relatedTarget = rel || null;
-        };
-        return evt;
+    var _createEventTable = {
+        "beforeunloadevent": function() { return globalThis.BeforeUnloadEvent; },
+        "compositionevent": function() { return globalThis.CompositionEvent; },
+        "customevent": function() { return globalThis.CustomEvent; },
+        "devicemotionevent": function() { return globalThis.DeviceMotionEvent; },
+        "deviceorientationevent": function() { return globalThis.DeviceOrientationEvent; },
+        "dragevent": function() { return globalThis.DragEvent; },
+        "event": function() { return globalThis.Event; },
+        "events": function() { return globalThis.Event; },
+        "focusevent": function() { return globalThis.FocusEvent; },
+        "hashchangeevent": function() { return globalThis.HashChangeEvent; },
+        "htmlevents": function() { return globalThis.Event; },
+        "keyboardevent": function() { return globalThis.KeyboardEvent; },
+        "messageevent": function() { return globalThis.MessageEvent; },
+        "mouseevent": function() { return globalThis.MouseEvent; },
+        "mouseevents": function() { return globalThis.MouseEvent; },
+        "storageevent": function() { return globalThis.StorageEvent; },
+        "svgevents": function() { return globalThis.Event; },
+        "textevent": function() { return globalThis.TextEvent; },
+        "touchevent": function() { return (typeof globalThis.TouchEvent === 'function' ? globalThis.TouchEvent : null); },
+        "uievent": function() { return globalThis.UIEvent; },
+        "uievents": function() { return globalThis.UIEvent; }
     };
+    function _domCreateEvent(type) {
+        var lower = String(type || "").toLowerCase();
+        var getter = Object.prototype.hasOwnProperty.call(_createEventTable, lower) ? _createEventTable[lower] : null;
+        var ctor = getter ? getter() : null;
+        if (!ctor) {
+            var DomEx = (typeof globalThis !== 'undefined' && globalThis.DOMException) || (typeof DOMException !== 'undefined' ? DOMException : Error);
+            throw new DomEx("The provided event type ('" + type + "') is not supported.", "NotSupportedError");
+        }
+        var evt = new ctor("");
+        evt.isTrusted = false;
+        return evt;
+    }
+    document.createEvent = _domCreateEvent;
+    if (globalThis.Document && globalThis.Document.prototype) {
+        globalThis.Document.prototype.createEvent = _domCreateEvent;
+    }
     document.importNode = function(node, deep) {
         if (!node) return null;
+        if (node.nodeType === 9 || (node.nodeType === 11 && node.host)) {
+            var DomEx = (globalThis && globalThis.DOMException) ? globalThis.DOMException : (typeof DOMException !== 'undefined' ? DOMException : Error);
+            throw new DomEx("Document or ShadowRoot nodes cannot be imported.", "NotSupportedError");
+        }
         var cloned = (node.cloneNode) ? node.cloneNode(deep) : node;
+        if (cloned) {
+            if (typeof _adoptSubtree === 'function') {
+                _adoptSubtree(cloned, this);
+            } else {
+                cloned._ownerDocument = this; cloned.ownerDocument = this;
+            }
+        }
         if (cloned && typeof globalThis !== 'undefined' && globalThis._upgradeTree) {
             globalThis._upgradeTree(cloned, null, null);
         }
         return cloned;
     };
+    if (globalThis.Document && globalThis.Document.prototype) {
+        globalThis.Document.prototype.importNode = document.importNode;
+    }
     document.adoptNode = function(node) {
         return (typeof _adoptNodeInternal === 'function') ? _adoptNodeInternal(this, node) : node;
     };
@@ -178,9 +195,9 @@
     function _docCreateAttribute(localName) {
         if (arguments.length < 1) throw new TypeError("Failed to execute 'createAttribute': 1 argument required");
         var name = String(localName);
-        if (name.length === 0) {
+        if (name.length === 0 || /[\0\t\n\f\r />=]/.test(name)) {
             var DomEx = (globalThis && globalThis.DOMException) ? globalThis.DOMException : (typeof DOMException !== 'undefined' ? DOMException : Error);
-            throw new DomEx("The attribute name cannot be empty.", "InvalidCharacterError");
+            throw new DomEx("The attribute name is invalid.", "InvalidCharacterError");
         }
         var isHtml = !(this && (this.contentType === 'application/xml' || this.contentType === 'application/xhtml+xml' || this.contentType === 'image/svg+xml' || this._isXml));
         var finalName = isHtml ? (typeof _toAsciiLower === 'function' ? _toAsciiLower(name) : name.toLowerCase()) : name;
@@ -203,7 +220,7 @@
 
     function _docCreateAttributeNS(namespace, qualifiedName) {
         if (arguments.length < 2) throw new TypeError("Failed to execute 'createAttributeNS': 2 arguments required");
-        var info = _validateAndExtractNamespace(namespace, qualifiedName);
+        var info = _validateAndExtractNamespace(namespace, qualifiedName, true);
         var attr = Object.create(globalThis.Attr.prototype);
         attr.nodeType = 2;
         attr.name = info.qualifiedName;
@@ -233,7 +250,8 @@
             return _createElementNS(this, ns, tag);
         };
         globalThis.Document.prototype.createElement = function(tag) {
-            if (this._isXml) return _createElementXML(this, tag);
+            var isXmlDoc = this._isXml || (this.contentType && this.contentType !== 'text/html' && this.contentType !== 'application/xhtml+xml');
+            if (isXmlDoc) return _createElementXML(this, tag);
             var el = (typeof document !== 'undefined' && document.createElement) ? document.createElement(tag) : (typeof _origCE === 'function' ? _wrapElement(_origCE(tag)) : null);
             if (el) { el._ownerDocument = this; el.ownerDocument = this; }
             return el;
@@ -368,6 +386,10 @@
     var _currentScriptNode = null;
     globalThis.__setCurrentScript = function(nodeOrId) {
         _currentScriptNode = (nodeOrId && typeof nodeOrId === 'number') ? _wrapElement(nodeOrId) : (nodeOrId || null);
+        if (_currentScriptNode) {
+            _currentScriptNode._alreadyStarted = true;
+            _currentScriptNode._parserInserted = true;
+        }
     };
     globalThis.__setCurrentScriptUrl = function(url) {
         if (!url) {
@@ -380,6 +402,8 @@
                 var s = scripts[i];
                 if (s.src === url || (s.getAttribute && s.getAttribute('src') === url)) {
                     _currentScriptNode = s;
+                    s._alreadyStarted = true;
+                    s._parserInserted = true;
                     return;
                 }
             }
@@ -395,7 +419,8 @@
     });
     Object.defineProperty(document, 'baseURI', {
         get: function() {
-            var baseEl = document.querySelector('base[href]');
+            var baseEl = (document.contentType === 'text/html' || document.contentType === 'application/xhtml+xml')
+                ? document.querySelector('base[href]') : null;
             if (baseEl) {
                 var href = baseEl.getAttribute('href');
                 if (href) {
@@ -404,30 +429,210 @@
                     } catch(e) {}
                 }
             }
+            if (document._baseURL !== undefined) return document._baseURL;
             return (globalThis.location && globalThis.location.href) ? globalThis.location.href : 'about:blank';
         },
         configurable: true
     });
-    document.fonts = {
-        ready: Promise.resolve(),
-        check: function() { return true; },
-        load: function() { return Promise.resolve([]); },
-        addEventListener: function() {},
-        removeEventListener: function() {},
-        dispatchEvent: function() { return true; }
+
+    // ── FontFace & FontFaceSet (CSS Font Loading Level 3) ────────────────────
+    if (typeof globalThis.FontFace !== 'function') {
+        function FontFace(family, source, descriptors) {
+            if (arguments.length < 2) {
+                throw new TypeError("Failed to construct 'FontFace': 2 arguments required.");
+            }
+            descriptors = descriptors || {};
+            this.family = String(family || '').trim();
+            this._source = source;
+            this.style = descriptors.style || 'normal';
+            this.weight = descriptors.weight || 'normal';
+            this.stretch = descriptors.stretch || 'normal';
+            this.unicodeRange = descriptors.unicodeRange || 'U+0-10ffff';
+            this.featureSettings = descriptors.featureSettings || 'normal';
+            this.variationSettings = descriptors.variationSettings || 'normal';
+            this.display = descriptors.display || 'auto';
+            this.ascentOverride = descriptors.ascentOverride || 'normal';
+            this.descentOverride = descriptors.descentOverride || 'normal';
+            this.lineGapOverride = descriptors.lineGapOverride || 'normal';
+            this.status = 'unloaded';
+            var self = this;
+            this._loadedPromise = new Promise(function(resolve) { self._resolveLoaded = resolve; });
+        }
+        FontFace.prototype.load = function() {
+            this.status = 'loaded';
+            if (this._resolveLoaded) this._resolveLoaded(this);
+            return Promise.resolve(this);
+        };
+        Object.defineProperty(FontFace.prototype, 'loaded', {
+            get: function() {
+                if (this.status === 'loaded') return Promise.resolve(this);
+                return this._loadedPromise;
+            },
+            configurable: true,
+            enumerable: true
+        });
+        Object.defineProperty(FontFace.prototype, Symbol.toStringTag, {
+            value: 'FontFace',
+            configurable: true
+        });
+        globalThis.FontFace = FontFace;
+        if (typeof window !== 'undefined') window.FontFace = FontFace;
+    }
+
+    function FontFaceSet() {
+        this._fonts = new Set();
+        this.status = 'loaded';
+        this.onloading = null;
+        this.onloadingdone = null;
+        this.onloadingerror = null;
+    }
+    FontFaceSet.prototype.add = function(font) {
+        if (!(font instanceof globalThis.FontFace)) {
+            throw new TypeError("Parameter 1 is not of type 'FontFace'.");
+        }
+        this._fonts.add(font);
+        return this;
     };
+    FontFaceSet.prototype.delete = function(font) {
+        return this._fonts.delete(font);
+    };
+    FontFaceSet.prototype.clear = function() {
+        this._fonts.clear();
+    };
+    FontFaceSet.prototype._getAllFonts = function() {
+        var list = Array.from(this._fonts);
+        if (typeof document !== 'undefined' && document.styleSheets) {
+            for (var i = 0; i < document.styleSheets.length; i++) {
+                var s = document.styleSheets[i];
+                if (s && s.ownerNode && !s.ownerNode.isConnected && s.ownerNode.parentNode === null) {
+                    continue; // Skip detached stylesheets
+                }
+                if (s && s.cssRules) {
+                    for (var j = 0; j < s.cssRules.length; j++) {
+                        var r = s.cssRules[j];
+                        if (r && (r.type === 5 || (r.constructor && r.constructor.name === 'CSSFontFaceRule'))) {
+                            if (!r._fontFace) {
+                                var fam = (r.style && r.style.fontFamily) || (r.style && r.style.getPropertyValue && r.style.getPropertyValue('font-family')) || '';
+                                fam = fam.replace(/^["']|["']$/g, '');
+                                var src = (r.style && r.style.getPropertyValue && r.style.getPropertyValue('src')) || '';
+                                r._fontFace = new globalThis.FontFace(fam, src, {
+                                    style: (r.style && r.style.fontStyle) || 'normal',
+                                    weight: (r.style && r.style.fontWeight) || 'normal'
+                                });
+                                r._fontFace.status = 'loaded';
+                                r._fontFace._isCssConnected = true;
+                                r._fontFace._rule = r;
+                            }
+                            if (list.indexOf(r._fontFace) === -1) {
+                                list.push(r._fontFace);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return list;
+    };
+    FontFaceSet.prototype.has = function(font) {
+        if (this._fonts.has(font)) return true;
+        var all = this._getAllFonts();
+        return all.indexOf(font) !== -1;
+    };
+    FontFaceSet.prototype.keys = function() {
+        return this._getAllFonts().values();
+    };
+    FontFaceSet.prototype.values = function() {
+        return this._getAllFonts().values();
+    };
+    FontFaceSet.prototype.entries = function() {
+        var all = this._getAllFonts();
+        return all.map(function(f) { return [f, f]; }).values();
+    };
+    if (typeof Symbol !== 'undefined' && Symbol.iterator) {
+        FontFaceSet.prototype[Symbol.iterator] = function() {
+            return this.values();
+        };
+    }
+    Object.defineProperty(FontFaceSet.prototype, 'size', {
+        get: function() { return this._getAllFonts().length; },
+        configurable: true,
+        enumerable: true
+    });
+    Object.defineProperty(FontFaceSet.prototype, 'ready', {
+        get: function() { return Promise.resolve(this); },
+        configurable: true,
+        enumerable: true
+    });
+    FontFaceSet.prototype.check = function() { return true; };
+    FontFaceSet.prototype.load = function() { return Promise.resolve(this._getAllFonts()); };
+    FontFaceSet.prototype.addEventListener = function() {};
+    FontFaceSet.prototype.removeEventListener = function() {};
+    FontFaceSet.prototype.dispatchEvent = function() { return true; };
+    Object.defineProperty(FontFaceSet.prototype, Symbol.toStringTag, {
+        value: 'FontFaceSet',
+        configurable: true
+    });
+    globalThis.FontFaceSet = FontFaceSet;
+    if (typeof window !== 'undefined') window.FontFaceSet = FontFaceSet;
+
+    var _docFonts = new FontFaceSet();
+    document.fonts = _docFonts;
+    if (globalThis.Document && globalThis.Document.prototype) {
+        Object.defineProperty(globalThis.Document.prototype, 'fonts', {
+            get: function() { return (this === document) ? _docFonts : (this._fonts || _docFonts); },
+            configurable: true,
+            enumerable: true
+        });
+    }
 
     var _docAdopted = [];
+    globalThis._syncAdoptedTarget = function(target) {
+        if (!target) return;
+        var sheets = (target === document) ? _docAdopted : (target._adoptedStyleSheets || []);
+        var texts = [];
+        for (var i = 0; i < sheets.length; i++) {
+            var s = sheets[i];
+            var txt = (typeof s._serialize === 'function') ? s._serialize() : (s._lastParsedText || '');
+            texts.push(txt);
+        }
+        var nid = (target === document) ? 0 : (target._nodeId || 0);
+        if (typeof _mangoSetAdoptedStylesheets === 'function') {
+            _mangoSetAdoptedStylesheets(nid, texts);
+        }
+    };
+
+    globalThis._setAdoptedForTarget = function(target, sheets) {
+        if (!Array.isArray(sheets)) throw new TypeError("adoptedStyleSheets must be an Array");
+        for (var i = 0; i < sheets.length; i++) {
+            if (!(sheets[i] instanceof globalThis.CSSStyleSheet)) {
+                throw new TypeError("Items in adoptedStyleSheets must be CSSStyleSheet instances");
+            }
+        }
+        var oldSheets = (target === document) ? _docAdopted : (target._adoptedStyleSheets || []);
+        for (var i = 0; i < oldSheets.length; i++) {
+            if (oldSheets[i] && oldSheets[i]._adopters) {
+                var idx = oldSheets[i]._adopters.indexOf(target);
+                if (idx !== -1) oldSheets[i]._adopters.splice(idx, 1);
+            }
+        }
+        var copy = sheets.slice();
+        for (var i = 0; i < copy.length; i++) {
+            if (!copy[i]._adopters) copy[i]._adopters = [];
+            if (copy[i]._adopters.indexOf(target) === -1) copy[i]._adopters.push(target);
+        }
+        if (target === document) {
+            _docAdopted = copy;
+            document._adoptedStyleSheets = copy;
+        } else {
+            target._adoptedStyleSheets = copy;
+        }
+        globalThis._syncAdoptedTarget(target);
+    };
+
     Object.defineProperty(document, 'adoptedStyleSheets', {
         get: function() { return _docAdopted; },
         set: function(sheets) {
-            if (!Array.isArray(sheets)) throw new TypeError("adoptedStyleSheets must be an Array");
-            for (var i = 0; i < sheets.length; i++) {
-                if (!(sheets[i] instanceof globalThis.CSSStyleSheet)) {
-                    throw new TypeError("Items in adoptedStyleSheets must be CSSStyleSheet instances");
-                }
-            }
-            _docAdopted = sheets.slice();
+            globalThis._setAdoptedForTarget(document, sheets);
         },
         configurable: true,
         enumerable: true
@@ -440,17 +645,7 @@
         Object.defineProperty(globalThis.Document.prototype, 'adoptedStyleSheets', {
             get: function() { return this === document ? _docAdopted : (this._adoptedStyleSheets || []); },
             set: function(sheets) {
-                if (!Array.isArray(sheets)) throw new TypeError("adoptedStyleSheets must be an Array");
-                for (var i = 0; i < sheets.length; i++) {
-                    if (!(sheets[i] instanceof globalThis.CSSStyleSheet)) {
-                        throw new TypeError("Items in adoptedStyleSheets must be CSSStyleSheet instances");
-                    }
-                }
-                if (this === document) {
-                    _docAdopted = sheets.slice();
-                } else {
-                    this._adoptedStyleSheets = sheets.slice();
-                }
+                globalThis._setAdoptedForTarget(this, sheets);
             },
             configurable: true,
             enumerable: true
@@ -461,30 +656,93 @@
     globalThis._removeDOMEventListener = _removeDOMEventListener; globalThis._dispatchDOMEvent = _dispatchDOMEvent;
     globalThis._createElementXML = _createElementXML; globalThis._createElementNS = _createElementNS;
     globalThis._dispatchInternalEvent = function(nodeId, type, dict) {
+        dict = dict || {};
         var target;
-        if (nodeId === -1 || nodeId === 'window') {
-            target = (typeof globalThis !== 'undefined' && globalThis.window) ? globalThis.window : document;
-        } else if (nodeId === null || nodeId === undefined || nodeId === 0 || nodeId === 'document') {
-            target = document;
-        } else {
-            target = _wrapElement(nodeId);
+        if (dict.pointerId !== undefined && globalThis._pointerCaptures) {
+            var captured = globalThis._pointerCaptures.get(Number(dict.pointerId));
+            if (captured && captured.isConnected) {
+                target = captured;
+            }
+        }
+        if (!target) {
+            if (nodeId === -1 || nodeId === 'window') {
+                target = (typeof globalThis !== 'undefined' && globalThis.window) ? globalThis.window : document;
+            } else if (nodeId === null || nodeId === undefined || nodeId === 0) {
+                if (dict.eventType === 'keyboard' || type === 'keydown' || type === 'keyup' || type === 'keypress') {
+                    target = (typeof document !== 'undefined' && (document.activeElement || document.body || document.documentElement)) || document;
+                } else if (dict.eventType === 'mouse' || dict.eventType === 'pointer' || type === 'click' || type === 'mousedown' || type === 'mouseup' || type === 'pointerdown' || type === 'pointerup') {
+                    if (dict.clientX !== undefined && dict.clientY !== undefined && typeof document !== 'undefined' && document.elementFromPoint) {
+                        try { target = document.elementFromPoint(dict.clientX, dict.clientY); } catch(e) {}
+                    }
+                    if (!target) {
+                        target = (typeof document !== 'undefined' && (document.body || document.documentElement)) || document;
+                    }
+                } else {
+                    target = document;
+                }
+            } else if (nodeId === 'document') {
+                target = document;
+            } else {
+                target = _wrapElement(nodeId);
+            }
+        }
+        if (dict.eventType === 'mouse' || dict.eventType === 'pointer' || type === 'click' || type === 'mousedown' || type === 'mouseup' || type === 'pointerdown' || type === 'pointerup') {
+            if (target === document) {
+                target = (typeof document !== 'undefined' && (document.body || document.documentElement)) || document;
+            }
         }
         if (!target) target = document;
-        dict = dict || {};
+
+        // Auto-focus interactive elements on mousedown / pointerdown
+        if (type === 'mousedown' || type === 'pointerdown') {
+            var focusCandidate = target;
+            var fGuard = 0;
+            while (focusCandidate && focusCandidate !== document && focusCandidate !== document.body && fGuard++ < 32) {
+                var fTag = (focusCandidate.tagName || '').toLowerCase();
+                var isFocusable = (fTag === 'button' || fTag === 'input' || fTag === 'select' || fTag === 'textarea' || (fTag === 'a' && focusCandidate.href) || (focusCandidate.hasAttribute && focusCandidate.hasAttribute('tabindex')));
+                if (isFocusable) {
+                    if (typeof focusCandidate.focus === 'function' && !focusCandidate.disabled) {
+                        try { focusCandidate.focus(); } catch(e) {}
+                    }
+                    break;
+                }
+                focusCandidate = focusCandidate.parentElement || focusCandidate.parentNode;
+            }
+        }
+
+        if (dict.composed === undefined) {
+            var isComposedType = (dict.eventType === 'pointer' || dict.eventType === 'mouse' || dict.eventType === 'keyboard' || dict.eventType === 'focus' || dict.eventType === 'input' || type === 'click' || type.startsWith('pointer') || type.startsWith('mouse') || type.startsWith('key'));
+            if (isComposedType) {
+                dict.composed = true;
+            }
+        }
+
         var ctor = (typeof globalThis.Event === 'function') ? globalThis.Event : function(t, d) {
             this.type = t;
             this.bubbles = !!(d && d.bubbles);
             this.cancelable = !!(d && d.cancelable);
         };
-        if (dict.eventType === 'mouse' && typeof globalThis.MouseEvent === 'function') ctor = globalThis.MouseEvent;
-        else if (dict.eventType === 'keyboard' && typeof globalThis.KeyboardEvent === 'function') ctor = globalThis.KeyboardEvent;
-        else if (dict.eventType === 'focus' && typeof globalThis.FocusEvent === 'function') ctor = globalThis.FocusEvent;
-        else if (dict.eventType === 'input' && typeof globalThis.InputEvent === 'function') ctor = globalThis.InputEvent;
-        else if (dict.eventType === 'custom' && typeof globalThis.CustomEvent === 'function') ctor = globalThis.CustomEvent;
-        else if (dict.eventType === 'wheel' && typeof globalThis.WheelEvent === 'function') ctor = globalThis.WheelEvent;
-        else if (dict.eventType === 'touch' && typeof globalThis.TouchEvent === 'function') ctor = globalThis.TouchEvent;
-        else if (dict.eventType === 'ui' && typeof globalThis.UIEvent === 'function') ctor = globalThis.UIEvent;
-        else if (dict.eventType === 'submit' && typeof globalThis.SubmitEvent === 'function') ctor = globalThis.SubmitEvent;
+        if ((dict.eventType === 'pointer' || (typeof type === 'string' && type.startsWith('pointer'))) && typeof globalThis.PointerEvent === 'function') {
+            ctor = globalThis.PointerEvent;
+        } else if (dict.eventType === 'mouse' && typeof globalThis.MouseEvent === 'function') {
+            ctor = globalThis.MouseEvent;
+        } else if (dict.eventType === 'keyboard' && typeof globalThis.KeyboardEvent === 'function') {
+            ctor = globalThis.KeyboardEvent;
+        } else if (dict.eventType === 'focus' && typeof globalThis.FocusEvent === 'function') {
+            ctor = globalThis.FocusEvent;
+        } else if (dict.eventType === 'input' && typeof globalThis.InputEvent === 'function') {
+            ctor = globalThis.InputEvent;
+        } else if (dict.eventType === 'custom' && typeof globalThis.CustomEvent === 'function') {
+            ctor = globalThis.CustomEvent;
+        } else if (dict.eventType === 'wheel' && typeof globalThis.WheelEvent === 'function') {
+            ctor = globalThis.WheelEvent;
+        } else if (dict.eventType === 'touch' && typeof globalThis.TouchEvent === 'function') {
+            ctor = globalThis.TouchEvent;
+        } else if (dict.eventType === 'ui' && typeof globalThis.UIEvent === 'function') {
+            ctor = globalThis.UIEvent;
+        } else if (dict.eventType === 'submit' && typeof globalThis.SubmitEvent === 'function') {
+            ctor = globalThis.SubmitEvent;
+        }
         var evt = new ctor(type, dict);
         return _dispatchDOMEvent(target, evt);
     };

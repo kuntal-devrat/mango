@@ -196,7 +196,7 @@ pub fn build_replaced_element_with_maps(
         decoded = lookup_image(data_src);
     }
 
-    let mut computed_aspect_ratio = styled_node.style.aspect_ratio.filter(|&r| r > 0.0);
+    let mut computed_aspect_ratio = styled_node.style.aspect_ratio().filter(|&r| r > 0.0);
 
     let (intrinsic_width, intrinsic_height, pixels) = if let Some(img) = decoded {
         let natural_w = img.width as f32;
@@ -257,11 +257,11 @@ pub fn build_replaced_element_with_maps(
     };
 
     let mut b_style = (*styled_node.style).clone();
-    if b_style.aspect_ratio.is_none()
+    if b_style.aspect_ratio().is_none()
         && !no_aspect_ratio
         && let Some(ratio) = computed_aspect_ratio
     {
-        b_style.aspect_ratio = Some(ratio);
+        b_style.rare_box_mut().aspect_ratio = Some(ratio);
     }
 
     let mut b = LayoutBox::new(box_type, Some(b_style.into()));
@@ -378,14 +378,14 @@ pub fn try_build_object_element_with_maps(
 
     let natural_w = img.width as f32;
     let natural_h = img.height as f32;
-    let aspect_ratio = if let Some(css_ratio) = styled_node.style.aspect_ratio.filter(|&r| r > 0.0)
-    {
-        css_ratio
-    } else if natural_h > 0.0 {
-        natural_w / natural_h
-    } else {
-        1.0
-    };
+    let aspect_ratio =
+        if let Some(css_ratio) = styled_node.style.aspect_ratio().filter(|&r| r > 0.0) {
+            css_ratio
+        } else if natural_h > 0.0 {
+            natural_w / natural_h
+        } else {
+            1.0
+        };
 
     let (w, h) = match (explicit_w, explicit_h) {
         (Some(ew), Some(eh)) => (ew.max(1.0), eh.max(1.0)),
@@ -420,6 +420,22 @@ pub fn try_build_object_element_with_maps(
     Some(b)
 }
 
+fn parse_svg_viewbox_str(s: &str) -> Option<(f32, f32, f32, f32)> {
+    let mut iter = s
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|p| !p.is_empty())
+        .filter_map(|p| p.parse::<f32>().ok());
+    let min_x = iter.next()?;
+    let min_y = iter.next()?;
+    let width = iter.next()?;
+    let height = iter.next()?;
+    if width > 0.0 && height > 0.0 {
+        Some((min_x, min_y, width, height))
+    } else {
+        None
+    }
+}
+
 /// Builds a [`ReplacedElement`](BoxType::ReplacedElement) for `<svg>` elements.
 pub fn build_svg_replaced_element(styled_node: &StyledNode) -> LayoutBox {
     let get_attr = |name: &str| -> Option<&str> {
@@ -430,11 +446,29 @@ pub fn build_svg_replaced_element(styled_node: &StyledNode) -> LayoutBox {
             .map(|(_, v)| v.as_str())
     };
 
-    // Serialize styled node to SVG XML
-    let svg_xml = serialize_svg_styled_node(styled_node);
+    let mut intrinsic_w_opt = get_attr("width").and_then(parse_dimension_attr);
+    let mut intrinsic_h_opt = get_attr("height").and_then(parse_dimension_attr);
+    let mut aspect_ratio = styled_node.style.aspect_ratio().filter(|&r| r > 0.0);
 
-    // Dimensions: check CSS style.width/height, then SVG width/height attributes, then viewBox
-    let (intrinsic_w_opt, intrinsic_h_opt) = mango_render::get_svg_intrinsic_dimensions(&svg_xml);
+    let vb_parsed = get_attr("viewBox").and_then(parse_svg_viewbox_str);
+    if let Some((_, _, vb_w, vb_h)) = vb_parsed {
+        if aspect_ratio.is_none() && vb_h > 0.0 {
+            aspect_ratio = Some(vb_w / vb_h);
+        }
+        match (intrinsic_w_opt, intrinsic_h_opt) {
+            (Some(w), None) if vb_w > 0.0 => {
+                intrinsic_h_opt = Some(w / (vb_w / vb_h));
+            }
+            (None, Some(h)) if vb_h > 0.0 => {
+                intrinsic_w_opt = Some(h * (vb_w / vb_h));
+            }
+            (None, None) => {
+                intrinsic_w_opt = Some(vb_w);
+                intrinsic_h_opt = Some(vb_h);
+            }
+            _ => {}
+        }
+    }
 
     let explicit_w: Option<f32> = match styled_node.style.width {
         Length::Px(px) if px > 0.0 => Some(px),
@@ -446,11 +480,24 @@ pub fn build_svg_replaced_element(styled_node: &StyledNode) -> LayoutBox {
         _ => get_attr("height").and_then(parse_dimension_attr),
     };
 
-    let aspect_ratio = if let Some(css_ratio) = styled_node.style.aspect_ratio.filter(|&r| r > 0.0)
-    {
-        Some(css_ratio)
-    } else if let Some(ratio) = mango_render::get_svg_aspect_ratio(&svg_xml) {
-        Some(ratio)
+    let mut svg_xml_opt: Option<String> = None;
+    if intrinsic_w_opt.is_none() || intrinsic_h_opt.is_none() || aspect_ratio.is_none() {
+        let xml = serialize_svg_styled_node(styled_node);
+        let (iw, ih) = mango_render::get_svg_intrinsic_dimensions(&xml);
+        if intrinsic_w_opt.is_none() {
+            intrinsic_w_opt = iw;
+        }
+        if intrinsic_h_opt.is_none() {
+            intrinsic_h_opt = ih;
+        }
+        if aspect_ratio.is_none() {
+            aspect_ratio = mango_render::get_svg_aspect_ratio(&xml);
+        }
+        svg_xml_opt = Some(xml);
+    }
+
+    let aspect_ratio = if let Some(r) = aspect_ratio {
+        Some(r)
     } else if let (Some(iw), Some(ih)) = (intrinsic_w_opt, intrinsic_h_opt) {
         if ih > 0.0 { Some(iw / ih) } else { None }
     } else {
@@ -492,6 +539,7 @@ pub fn build_svg_replaced_element(styled_node: &StyledNode) -> LayoutBox {
         }
     };
 
+    let svg_xml = svg_xml_opt.unwrap_or_else(|| serialize_svg_styled_node(styled_node));
     let current_color = styled_node.style.color;
     let decoded = mango_render::render_svg(&svg_xml, w as u32, h as u32, current_color);
 
@@ -511,8 +559,8 @@ pub fn build_svg_replaced_element(styled_node: &StyledNode) -> LayoutBox {
     };
 
     let mut style = (*styled_node.style).clone();
-    if style.aspect_ratio.is_none() {
-        style.aspect_ratio = aspect_ratio;
+    if style.aspect_ratio().is_none() {
+        style.rare_box_mut().aspect_ratio = aspect_ratio;
     }
     if style.width == Length::Auto {
         if let Some(w_attr) = get_attr("width") {
@@ -544,6 +592,13 @@ pub fn build_svg_replaced_element(styled_node: &StyledNode) -> LayoutBox {
             }
         } else if explicit_w.is_some() && aspect_ratio.is_some() {
             style.height = Length::Px(h);
+        } else if aspect_ratio.is_some() {
+            // Keep the height auto so the replaced-element sizing algorithm
+            // can derive it from the used width and the SVG viewBox ratio.
+            // A percentage height has no definite basis in the common case
+            // where the containing block's height is auto, and collapses or
+            // loses the intrinsic ratio for responsive inline SVGs.
+            style.height = Length::Auto;
         } else {
             // SVG 1.1 §5.1.2: If the 'height' attribute is not specified,
             // the effect is as if a value of '100%' were specified.
@@ -564,6 +619,89 @@ pub(crate) fn serialize_svg_styled_node(node: &StyledNode) -> String {
     out
 }
 
+fn resolve_svg_attr_vars(
+    val: &str,
+    custom_props: &std::sync::Arc<mango_css::computed::CustomProperties>,
+) -> String {
+    if !val.contains("var(") {
+        return val.to_string();
+    }
+    let mut result = String::with_capacity(val.len());
+    let mut chars = val.char_indices().peekable();
+    while let Some((i, ch)) = chars.next() {
+        if ch == 'v' && val[i..].starts_with("var(") {
+            let start = i + 4;
+            let mut depth = 1;
+            let mut end = start;
+            for (ci, c) in val[start..].char_indices() {
+                if c == '(' {
+                    depth += 1;
+                } else if c == ')' {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = start + ci;
+                        break;
+                    }
+                }
+            }
+            if depth == 0 {
+                let inside = &val[start..end];
+                let mut comma_pos = None;
+                let mut inner_depth = 0;
+                for (ci, c) in inside.char_indices() {
+                    if c == '(' {
+                        inner_depth += 1;
+                    } else if c == ')' {
+                        inner_depth -= 1;
+                    } else if c == ',' && inner_depth == 0 {
+                        comma_pos = Some(ci);
+                        break;
+                    }
+                }
+                let (var_name, fallback) = if let Some(cp) = comma_pos {
+                    (inside[..cp].trim(), Some(inside[cp + 1..].trim()))
+                } else {
+                    (inside.trim(), None)
+                };
+
+                if let Some(prop_val) = custom_props.get(var_name) {
+                    let s = prop_val.to_css_string();
+                    result.push_str(&resolve_svg_attr_vars(&s, custom_props));
+                } else if let Some(mapped) = match var_name {
+                    "--contribution-default-bgColor-0" => Some("#ebedf0"),
+                    "--contribution-default-bgColor-1" => Some("#9be9a8"),
+                    "--contribution-default-bgColor-2" => Some("#40c463"),
+                    "--contribution-default-bgColor-3" => Some("#30a14e"),
+                    "--contribution-default-bgColor-4" => Some("#216e39"),
+                    "--color-calendar-graph-day-bg" => Some("#ebedf0"),
+                    "--color-calendar-graph-day-L1-bg" => Some("#9be9a8"),
+                    "--color-calendar-graph-day-L2-bg" => Some("#40c463"),
+                    "--color-calendar-graph-day-L3-bg" => Some("#30a14e"),
+                    "--color-calendar-graph-day-L4-bg" => Some("#216e39"),
+                    _ => None,
+                } {
+                    result.push_str(mapped);
+                } else if let Some(fb) = fallback {
+                    result.push_str(&resolve_svg_attr_vars(fb, custom_props));
+                } else {
+                    result.push_str("currentColor");
+                }
+
+                while let Some(&(ci, _)) = chars.peek() {
+                    if ci <= end {
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                continue;
+            }
+        }
+        result.push(ch);
+    }
+    result
+}
+
 fn serialize_svg_recursive(node: &StyledNode, out: &mut String) {
     if let Some(ref tag) = node.tag_name {
         out.push('<');
@@ -572,7 +710,12 @@ fn serialize_svg_recursive(node: &StyledNode, out: &mut String) {
             out.push(' ');
             out.push_str(k);
             out.push_str("=\"");
-            for ch in v.chars() {
+            let resolved_val = if v.contains("var(") {
+                resolve_svg_attr_vars(v, &node.style.custom_properties)
+            } else {
+                v.clone()
+            };
+            for ch in resolved_val.chars() {
                 match ch {
                     '"' => out.push_str("&quot;"),
                     '&' => out.push_str("&amp;"),

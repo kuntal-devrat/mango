@@ -16,8 +16,9 @@ fn test_display_list_text_features() {
     style1.font_size = 20.0;
     style1.color = Color::rgb(0, 0, 255);
     style1.text_decoration = TextDecoration::Underline;
-    style1.text_underline_offset = Length::Px(5.0);
-    style1.text_decoration_thickness = TextDecorationThickness::Length(Length::Px(3.0));
+    style1.rare_text_mut().text_underline_offset = Length::Px(5.0);
+    style1.rare_text_mut().text_decoration_thickness =
+        TextDecorationThickness::Length(Length::Px(3.0));
 
     let mut text_box1 = LayoutBox::new(
         BoxType::TextNode("Underlined Text".to_string()),
@@ -53,8 +54,8 @@ fn test_display_list_text_features() {
     let mut style2 = ComputedStyle::default();
     style2.font_size = 20.0;
     style2.color = Color::rgb(0, 0, 0);
-    style2.text_emphasis_style = TextEmphasisStyle::FilledCircle;
-    style2.text_emphasis_color = Some(Color::rgb(255, 0, 0));
+    style2.rare_text_mut().text_emphasis_style = TextEmphasisStyle::FilledCircle;
+    style2.rare_text_mut().text_emphasis_color = Some(Color::rgb(255, 0, 0));
 
     let mut text_box2 = LayoutBox::new(BoxType::TextNode("ABC".to_string()), Some(style2.into()));
     text_box2.dimensions.content = Rect::new(10.0, 50.0, 60.0, 24.0);
@@ -87,7 +88,7 @@ fn test_form_controls_accent_color() {
 
     // 1. Checkbox
     let mut cb_style = ComputedStyle::default();
-    cb_style.accent_color = Some(accent);
+    cb_style.rare_box_mut().accent_color = Some(accent);
     let mut cb_box = LayoutBox::new(BoxType::InlineBlock, Some(cb_style.into()));
     cb_box.tag_name = Some("input".into());
     cb_box
@@ -105,7 +106,7 @@ fn test_form_controls_accent_color() {
 
     // 2. Radio
     let mut r_style = ComputedStyle::default();
-    r_style.accent_color = Some(accent);
+    r_style.rare_box_mut().accent_color = Some(accent);
     let mut r_box = LayoutBox::new(BoxType::InlineBlock, Some(r_style.into()));
     r_box.tag_name = Some("input".into());
     r_box.attributes.push(("type".into(), "radio".to_string()));
@@ -121,7 +122,7 @@ fn test_form_controls_accent_color() {
 
     // 3. Range
     let mut rng_style = ComputedStyle::default();
-    rng_style.accent_color = Some(accent);
+    rng_style.rare_box_mut().accent_color = Some(accent);
     let mut rng_box = LayoutBox::new(BoxType::InlineBlock, Some(rng_style.into()));
     rng_box.tag_name = Some("input".into());
     rng_box
@@ -137,7 +138,7 @@ fn test_form_controls_accent_color() {
 
     // 4. Progress
     let mut prog_style = ComputedStyle::default();
-    prog_style.accent_color = Some(accent);
+    prog_style.rare_box_mut().accent_color = Some(accent);
     let mut prog_box = LayoutBox::new(BoxType::InlineBlock, Some(prog_style.into()));
     prog_box.tag_name = Some("progress".into());
     prog_box.attributes.push(("value".into(), "50".to_string()));
@@ -157,13 +158,13 @@ fn test_object_fit_contain_cover_none_scale_down() {
     // Helper to create a replaced element img box with given object-fit
     let make_img = |fit: ObjectFit, box_w: f32, box_h: f32, iw: f32, ih: f32| -> LayoutBox {
         let mut style = ComputedStyle::default();
-        style.object_fit = fit;
+        style.rare_box_mut().object_fit = fit;
         // Default object-position is 50% 50% (centered)
         let mut b = LayoutBox::new(
             BoxType::ReplacedElement {
                 intrinsic_width: iw,
                 intrinsic_height: ih,
-                pixels: vec![0xFFFFFF; (iw as u32 * ih as u32) as usize],
+                pixels: vec![0xFFFFFF; (iw as u32 * ih as u32) as usize].into(),
             },
             Some(style.into()),
         );
@@ -354,8 +355,8 @@ fn test_scrollbar_width_none_and_custom_color() {
         |sb_width: ScrollbarWidth, sb_color: Option<(Color, Color)>| -> LayoutBox {
             let mut style = ComputedStyle::default();
             style.overflow_y = Overflow::Scroll;
-            style.scrollbar_width = sb_width;
-            style.scrollbar_color = sb_color;
+            style.rare_layout_mut().scrollbar_width = sb_width;
+            style.rare_layout_mut().scrollbar_color = sb_color;
             let mut b = LayoutBox::new(BoxType::BlockNode, Some(style.into()));
             b.dimensions.content = Rect::new(0.0, 0.0, 100.0, 100.0);
             b.dimensions.padding.bottom = 0.0;
@@ -424,7 +425,7 @@ fn test_fixed_element_trapped_by_filter_or_contain() {
     let mut parent_style = ComputedStyle::default();
     parent_style.overflow_x = Overflow::Hidden;
     parent_style.overflow_y = Overflow::Hidden;
-    parent_style.contain = Contain::Paint;
+    parent_style.rare_layout_mut().contain = Contain::Paint;
     let mut parent = LayoutBox::new(BoxType::BlockNode, Some(parent_style.into()));
     parent.dimensions.content = Rect::new(0.0, 0.0, 200.0, 200.0);
 
@@ -519,7 +520,7 @@ fn test_background_clip_text_emits_gradient_text() {
     style.background_clip = BackgroundClip::Text;
     style.color = Color::BLACK;
     style.font_size = 20.0;
-    style.background_gradient = Some(Gradient::Linear {
+    style.rare_box_mut().background_gradient = Some(Gradient::Linear {
         angle_deg: 90.0,
         stops: vec![
             ColorStop::new(Color::RED, None, None),
@@ -555,7 +556,7 @@ fn test_border_image_display_command() {
     let dummy_img = DecodedImage {
         width: 30,
         height: 30,
-        pixels: vec![0xFF00FF00; 30 * 30],
+        pixels: vec![0xFF00FF00; 30 * 30].into(),
     };
     cache_image("border.png", dummy_img);
 

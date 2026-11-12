@@ -19,7 +19,7 @@ fn test_image_with_only_width_maintains_aspect_ratio() {
         BoxType::ReplacedElement {
             intrinsic_width: 800.0,
             intrinsic_height: 400.0, // 2:1 aspect ratio
-            pixels: vec![],
+            pixels: vec![].into(),
         },
         None,
     );
@@ -46,7 +46,7 @@ fn test_image_with_only_height_maintains_aspect_ratio() {
         BoxType::ReplacedElement {
             intrinsic_width: 600.0,
             intrinsic_height: 200.0, // 3:1 aspect ratio
-            pixels: vec![],
+            pixels: vec![].into(),
         },
         None,
     );
@@ -69,12 +69,12 @@ fn test_css_aspect_ratio_overrides_intrinsic() {
         BoxType::ReplacedElement {
             intrinsic_width: 800.0,
             intrinsic_height: 800.0, // 1:1 intrinsic
-            pixels: vec![],
+            pixels: vec![].into(),
         },
         None,
     );
     let mut style = mango_css::ComputedStyle::default();
-    style.aspect_ratio = Some(16.0 / 9.0); // 16:9 CSS override
+    style.rare_box_mut().aspect_ratio = Some(16.0 / 9.0); // 16:9 CSS override
     style.width = Length::Px(320.0);
     style.height = Length::Auto;
     img_box.style = Some(style.into());
@@ -134,7 +134,7 @@ fn test_object_fit_and_object_position_display_commands() {
         BoxType::ReplacedElement {
             intrinsic_width: 200.0,
             intrinsic_height: 100.0, // 2:1 natural
-            pixels: vec![0; 200 * 100 * 4],
+            pixels: vec![0; 200 * 100 * 4].into(),
         },
         None,
     );
@@ -143,7 +143,7 @@ fn test_object_fit_and_object_position_display_commands() {
 
     // 1. object-fit: contain (with 50% 50% center)
     let mut style_contain = mango_css::ComputedStyle::default();
-    style_contain.object_fit = ObjectFit::Contain;
+    style_contain.rare_box_mut().object_fit = ObjectFit::Contain;
     img_box.style = Some(style_contain.into());
 
     let dl_contain = build_display_list(&img_box);
@@ -165,7 +165,7 @@ fn test_object_fit_and_object_position_display_commands() {
 
     // 2. object-fit: cover (emits PushClip)
     let mut style_cover = mango_css::ComputedStyle::default();
-    style_cover.object_fit = ObjectFit::Cover;
+    style_cover.rare_box_mut().object_fit = ObjectFit::Cover;
     img_box.style = Some(style_cover.into());
 
     let dl_cover = build_display_list(&img_box);
@@ -190,8 +190,8 @@ fn test_object_fit_and_object_position_display_commands() {
 
     // 3. object-fit: scale-down and custom object-position: 0% 0% (top-left)
     let mut style_pos = mango_css::ComputedStyle::default();
-    style_pos.object_fit = ObjectFit::Contain;
-    style_pos.object_position = (Length::Percent(0.0), Length::Percent(0.0));
+    style_pos.rare_box_mut().object_fit = ObjectFit::Contain;
+    style_pos.rare_box_mut().object_position = (Length::Percent(0.0), Length::Percent(0.0));
     img_box.style = Some(style_pos.into());
 
     let dl_pos = build_display_list(&img_box);

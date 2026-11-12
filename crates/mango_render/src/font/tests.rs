@@ -141,6 +141,42 @@ fn test_web_font_registration_via_data_uri() {
         b"data:font/woff2;base64,AAAA",
     );
     assert!(result.is_err());
+
+    let ahem_b64 = concat!(
+        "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"
+    );
+    let woff2_b64 = format!("data:font/woff2;base64,{}", ahem_b64);
+    let valid_result = fm.register_web_font(
+        "WptValidMetrics",
+        FontWeight::Regular,
+        woff2_b64.as_bytes(),
+    );
+    let font_id = valid_result.expect("should register valid WOFF2 font");
+    let resolved = fm.resolve_family_for("'WptValidMetrics', sans-serif");
+    assert_eq!(resolved, FontFamily::Custom(font_id));
+
+    let (ascent, descent, gap) = fm.font_metrics(resolved, FontWeight::Regular, 50.0);
+    assert_eq!(ascent, 40.0, "Ascent at 50px must be 40.0 (80% of 50px)");
+    assert_eq!(descent, 10.0, "Descent at 50px must be 10.0 (20% of 50px)");
+    assert_eq!(gap, 0.0);
 }
 
 #[test]

@@ -2,6 +2,7 @@
 
 pub(crate) mod hints;
 pub mod media;
+pub mod page_index;
 pub mod resolver;
 pub mod rule_index;
 pub mod types;
@@ -12,11 +13,13 @@ mod tests;
 
 pub use media::{
     ColorSchemePreference, ContrastPreference, HoverType, MediaEnvironment, PointerType,
-    ReducedMotionPreference, current_media_environment, matches_container_query,
-    matches_media_query, matches_media_query_env, matches_media_query_size, set_device_pixel_ratio,
-    set_hover, set_media_environment, set_pointer, set_prefers_color_scheme, set_prefers_contrast,
+    ReducedMotionPreference, current_document_base_dir, current_media_environment,
+    matches_container_query, matches_media_query, matches_media_query_env,
+    matches_media_query_size, set_current_document_base_dir, set_device_pixel_ratio, set_hover,
+    set_media_environment, set_pointer, set_prefers_color_scheme, set_prefers_contrast,
     set_prefers_reduced_motion,
 };
+pub use page_index::PageStyleIndex;
 pub use resolver::{
     find_container_size_for_node, resolve_cascade, resolve_cascade_with_index,
     resolve_cascade_with_shadow_and_part_index_details,

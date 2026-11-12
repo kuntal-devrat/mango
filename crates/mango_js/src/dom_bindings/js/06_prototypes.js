@@ -5,117 +5,55 @@
             };
         }
 
-        function _jsElementMatches(el, sel) {
-            if (!el || !sel) return false;
-            var s = String(sel).trim();
-            if (!s) return false;
-            if (s === '*') return true;
-            if (s.indexOf(',') !== -1) {
-                var parts = s.split(',');
-                for (var i = 0; i < parts.length; i++) {
-                    if (_jsElementMatches(el, parts[i].trim())) return true;
-                }
-                return false;
+        function _hasSurrogate(str) {
+            if (!str) return false;
+            for (var i = 0; i < str.length; i++) {
+                var code = str.charCodeAt(i);
+                if (code >= 0xD800 && code <= 0xDFFF) return true;
             }
-            if (s.indexOf(':is(') === 0 && s.charAt(s.length - 1) === ')') {
-                var inner = s.substring(4, s.length - 1);
-                if (inner.indexOf('|') !== -1 && inner.indexOf('*|') === -1) return false;
-                return _jsElementMatches(el, inner);
-            }
-            if (s.indexOf(':not(') === 0 && s.charAt(s.length - 1) === ')') {
-                var inner = s.substring(5, s.length - 1);
-                return !_jsElementMatches(el, inner);
-            }
-            var idIdx = s.indexOf('#');
-            if (idIdx !== -1) {
-                var rest = s.substring(idIdx + 1);
-                var endId = rest.search(/[\.\[: ]/);
-                var expectedId = endId === -1 ? rest : rest.substring(0, endId);
-                var elId = (el.id !== undefined && el.id !== null) ? String(el.id) : (el.getAttribute ? el.getAttribute('id') : '');
-                if (elId !== expectedId) return false;
-            }
-            var tagMatch = s.match(/^(?:\*\|)?([a-zA-Z0-9_\-]+)/);
-            if (tagMatch) {
-                var expectedTag = tagMatch[1].toUpperCase();
-                var elTag = el.tagName ? String(el.tagName).toUpperCase() : '';
-                var elLocal = el.localName ? String(el.localName).toUpperCase() : elTag;
-                if (elTag && elTag !== expectedTag && elLocal !== expectedTag) return false;
-            }
-            var classRegex = /\.([a-zA-Z0-9_\-]+)/g;
-            var cm;
-            while ((cm = classRegex.exec(s)) !== null) {
-                var cls = cm[1];
-                if (el.classList && typeof el.classList.contains === 'function') {
-                    if (!el.classList.contains(cls)) return false;
-                } else if (el.className) {
-                    var clist = String(el.className).split(/\s+/);
-                    if (clist.indexOf(cls) === -1) return false;
-                } else {
-                    return false;
-                }
-            }
-            var attrRegex = /\[(\*\|)?([a-zA-Z0-9_\-:]+)(?:=([^\],]+))?\]/g;
-            var am;
-            while ((am = attrRegex.exec(s)) !== null) {
-                var hasStarNs = !!am[1];
-                var attrName = am[2];
-                var expectedVal = am[3];
-                var hasA = false;
-                var actualVal = null;
-                if (typeof el.hasAttribute === 'function' && el.hasAttribute(attrName)) {
-                    hasA = true;
-                    actualVal = el.getAttribute(attrName);
-                } else if (typeof el.hasAttributeNS === 'function' && el.hasAttributeNS(null, attrName)) {
-                    hasA = true;
-                    actualVal = el.getAttributeNS(null, attrName);
-                } else if (hasStarNs && typeof el.getAttributeNames === 'function') {
-                    var names = el.getAttributeNames();
-                    for (var ni = 0; ni < names.length; ni++) {
-                        var an = names[ni];
-                        if (an === attrName || an.indexOf(':' + attrName) !== -1 || (el.getAttributeNode && el.getAttributeNode(an) && el.getAttributeNode(an).localName === attrName)) {
-                            hasA = true;
-                            actualVal = el.getAttribute(an);
-                            break;
-                        }
-                    }
-                }
-                if (!hasA && (typeof el.getAttribute === 'function' && el.getAttribute(attrName) !== null)) {
-                    hasA = true;
-                    actualVal = el.getAttribute(attrName);
-                }
-                if (expectedVal !== undefined) {
-                    expectedVal = expectedVal.replace(/^['"]|['"]$/g, '');
-                    if (String(actualVal) !== String(expectedVal)) return false;
-                } else {
-                    if (!hasA) return false;
-                }
-            }
-            if (s.indexOf(':empty') !== -1) {
-                var children = el.childNodes || el.children || [];
-                for (var ci = 0; ci < children.length; ci++) {
-                    var c = children[ci];
-                    if (c.nodeType === 1) return false;
-                    if (c.nodeType === 3 && c.nodeValue && c.nodeValue.length > 0) return false;
-                }
-            }
-            return true;
+            return false;
+        }
+
+        function _hasSurrogateEscape(sel) {
+            return /\\0*[dD][89a-fA-F][0-9a-fA-F]{2}/.test(sel);
         }
 
         function _defaultQuerySelector(node, sel) {
             if (!node) return null;
+            if (arguments.length < 2) {
+                throw new TypeError("Failed to execute 'querySelector': 1 argument required, but only 0 present.");
+            }
             var s = String(sel);
-            if (node._nodeId !== undefined && typeof _querySelector === 'function') {
-                var id = _querySelector(node._nodeId, s);
-                if (id !== null) return _wrapElement(id);
+            if (s === ':target' && !node.isConnected && node.nodeType !== 9) {
+                return null;
+            }
+            var scopeId = node._nodeId !== undefined ? node._nodeId : (node === (typeof document !== 'undefined' ? document : null) ? 0 : null);
+            if (scopeId !== null && typeof _querySelector === 'function') {
+                var id = _querySelector(scopeId, s);
+                if (id !== null) {
+                    var el = _wrapElement(id);
+                    if (el && _hasSurrogateEscape(s)) {
+                        var elId = (el.id !== undefined && el.id !== null) ? String(el.id) : (el._id || '');
+                        if (_hasSurrogate(elId)) return null;
+                    }
+                    return el;
+                }
+                return null;
+            }
+            if (typeof _querySelector === 'function') {
+                _querySelector(0, s);
             }
             var found = null;
             function _search(n) {
                 if (found) return;
                 var kids = n.childNodes || n.children || [];
+                if (n.nodeType === 9 && (!kids || kids.length === 0) && n.documentElement) {
+                    kids = [n.documentElement];
+                }
                 for (var i = 0; i < kids.length; i++) {
                     var k = kids[i];
                     if (k && k.nodeType === 1) {
-                        if (typeof k.matches === 'function' ? k.matches(s) : _jsElementMatches(k, s)) {
+                        if (typeof k.matches === 'function' ? k.matches(s) : false) {
                             found = k;
                             return;
                         }
@@ -125,31 +63,52 @@
                 }
             }
             _search(node);
-            if (found) return found;
-            return null;
+            return found;
         }
 
         function _defaultQuerySelectorAll(node, sel) {
             if (!node) return _createNodeList(function() { return []; });
-            var s = String(sel);
-            var list = [];
-            if (node._nodeId !== undefined && typeof _querySelectorAll === 'function') {
-                var ids = _querySelectorAll(node._nodeId, s) || [];
-                list = ids.map(_wrapElement);
+            if (arguments.length < 2) {
+                throw new TypeError("Failed to execute 'querySelectorAll': 1 argument required, but only 0 present.");
             }
-            if (list.length === 0) {
-                function _searchAll(n) {
-                    var kids = n.childNodes || n.children || [];
-                    for (var i = 0; i < kids.length; i++) {
-                        var k = kids[i];
-                        if (k && k.nodeType === 1) {
-                            if (typeof k.matches === 'function' ? k.matches(s) : _jsElementMatches(k, s)) list.push(k);
-                            _searchAll(k);
+            var s = String(sel);
+            if (s === ':target' && !node.isConnected && node.nodeType !== 9) {
+                return _createNodeList(function() { return []; });
+            }
+            var scopeId = node._nodeId !== undefined ? node._nodeId : (node === (typeof document !== 'undefined' ? document : null) ? 0 : null);
+            var list = [];
+            if (scopeId !== null && typeof _querySelectorAll === 'function') {
+                var ids = _querySelectorAll(scopeId, s) || [];
+                var checkSurrogate = _hasSurrogateEscape(s);
+                for (var i = 0; i < ids.length; i++) {
+                    var el = _wrapElement(ids[i]);
+                    if (el && checkSurrogate) {
+                        var elId = (el.id !== undefined && el.id !== null) ? String(el.id) : (el._id || '');
+                        if (_hasSurrogate(elId)) continue;
+                    }
+                    if (el) list.push(el);
+                }
+                return _createNodeList(function() { return list; });
+            }
+            if (typeof _querySelectorAll === 'function') {
+                _querySelectorAll(0, s);
+            }
+            function _searchAll(n) {
+                var kids = n.childNodes || n.children || [];
+                if (n.nodeType === 9 && (!kids || kids.length === 0) && n.documentElement) {
+                    kids = [n.documentElement];
+                }
+                for (var i = 0; i < kids.length; i++) {
+                    var k = kids[i];
+                    if (k && k.nodeType === 1) {
+                        if (typeof k.matches === 'function' ? k.matches(s) : false) {
+                            list.push(k);
                         }
+                        _searchAll(k);
                     }
                 }
-                _searchAll(node);
             }
+            _searchAll(node);
             return _createNodeList(function() { return list; });
         }
 
@@ -206,22 +165,36 @@
 
         function _defaultGetElementsByClassName(node, cls) {
             if (!node) return _createHTMLCollection(function() { return []; });
-            var classes = String(cls).trim().split(/\s+/).filter(Boolean);
-            var selector = classes.length > 0 ? '.' + classes.join('.') : '';
-            var list = [];
-            if (selector && node._nodeId !== undefined && typeof _querySelectorAll === 'function') {
-                var ids = _querySelectorAll(node._nodeId, selector) || [];
-                list = ids.map(_wrapElement);
-            }
-            if (list.length === 0 && classes.length > 0) {
+            var raw = String(cls).replace(/^[ \t\r\n\f]+|[ \t\r\n\f]+$/g, '');
+            var classes = raw ? raw.split(/[ \t\r\n\f]+/).filter(Boolean) : [];
+            return _createHTMLCollection(function() {
+                if (classes.length === 0) return [];
+                var doc = node.ownerDocument || (node.nodeType === 9 ? node : (typeof document !== 'undefined' ? document : null));
+                var isQuirks = doc && (doc.compatMode === 'BackCompat' || doc._compatMode === 'BackCompat');
+                function _asciiLower(s) {
+                    return String(s).replace(/[A-Z]/g, function(ch) { return String.fromCharCode(ch.charCodeAt(0) + 32); });
+                }
+                var lowerClasses = isQuirks ? classes.map(_asciiLower) : null;
+                var list = [];
                 function _searchCls(n) {
                     var kids = n.childNodes || n.children || [];
+                    if (n.nodeType === 9 && (!kids || kids.length === 0) && n.documentElement) {
+                        kids = [n.documentElement];
+                    }
                     for (var i = 0; i < kids.length; i++) {
                         var k = kids[i];
                         if (k && k.nodeType === 1) {
                             var hasAll = true;
-                            for (var c = 0; c < classes.length; c++) {
-                                if (!k.classList || !k.classList.contains(classes[c])) { hasAll = false; break; }
+                            if (isQuirks) {
+                                var rawClass = (typeof k.getAttribute === 'function' ? k.getAttribute('class') : (k.className || '')) || '';
+                                var kClasses = rawClass ? rawClass.split(/[ \t\r\n\f]+/).filter(Boolean).map(_asciiLower) : [];
+                                for (var c = 0; c < lowerClasses.length; c++) {
+                                    if (kClasses.indexOf(lowerClasses[c]) === -1) { hasAll = false; break; }
+                                }
+                            } else {
+                                for (var c = 0; c < classes.length; c++) {
+                                    if (!k.classList || !k.classList.contains(classes[c])) { hasAll = false; break; }
+                                }
                             }
                             if (hasAll) list.push(k);
                             _searchCls(k);
@@ -229,8 +202,8 @@
                     }
                 }
                 _searchCls(node);
-            }
-            return _createHTMLCollection(function() { return list; });
+                return list;
+            });
         }
         function _defaultGetElementsByTagNameNS(node, namespace, localName) {
             if (!node) return _createHTMLCollection(function() { return []; });
@@ -268,14 +241,63 @@
             globalThis._defaultGetElementsByClassName = _defaultGetElementsByClassName;
             globalThis._defaultQuerySelector = _defaultQuerySelector;
             globalThis._defaultQuerySelectorAll = _defaultQuerySelectorAll;
-            globalThis._jsElementMatches = _jsElementMatches;
         } catch (e) {}
+
+        function _htmlUppercasedQualifiedName(el) {
+            if (!el) return '';
+            var prefix = el._prefix !== undefined ? el._prefix : (el.prefix || null);
+            var local = el._localName !== undefined ? el._localName : null;
+            if (!local && el._nodeId !== undefined && typeof _getLocalName === 'function') {
+                local = _getLocalName(el._nodeId);
+            }
+            if (!local && el._nodeId !== undefined && typeof _getTagName === 'function') {
+                local = _getTagName(el._nodeId);
+            }
+            var qname = el._qualifiedName || (prefix ? (prefix + ':' + (local || '')) : (local || ''));
+            if (!qname && el._tagName) {
+                qname = el._tagName;
+            }
+            var ns = el.namespaceURI !== undefined ? el.namespaceURI : el._namespaceURI;
+            var doc = el.ownerDocument || el._ownerDocument || (typeof document !== 'undefined' ? document : null);
+            var isHtmlDoc = false;
+            if (doc) {
+                if (doc.type === 'html') isHtmlDoc = true;
+                else if (doc.type === 'xml' || doc._isXml) isHtmlDoc = false;
+                else if (doc.contentType === 'text/html') isHtmlDoc = true;
+                else if (doc.contentType === 'application/xhtml+xml' || doc.contentType === 'application/xml' || doc.contentType === 'text/xml' || doc.contentType === 'image/svg+xml') isHtmlDoc = false;
+                else isHtmlDoc = true;
+            }
+            var isHtmlNs = (ns === 'http://www.w3.org/1999/xhtml');
+            if (isHtmlDoc && isHtmlNs) {
+                return (typeof _toAsciiUpper === 'function') ? _toAsciiUpper(qname) : qname.toUpperCase();
+            }
+            return qname;
+        }
+        try { globalThis._htmlUppercasedQualifiedName = _htmlUppercasedQualifiedName; } catch (e) {}
+
         function _bindElementPrototype(proto) {
             if (!proto) return;
+            Object.defineProperty(proto, 'tagName', {
+                get: function() {
+                    return _htmlUppercasedQualifiedName(this);
+                },
+                configurable: true,
+                enumerable: true
+            });
+            Object.defineProperty(proto, 'nodeName', {
+                get: function() {
+                    return _htmlUppercasedQualifiedName(this);
+                },
+                configurable: true,
+                enumerable: true
+            });
             Object.defineProperty(proto, 'classList', {
                 get: function() {
                     if (!this._classList) this._classList = _createClassList(this._nodeId, this);
                     return this._classList;
+                },
+                set: function(_val) {
+                    // Lenient no-op setter per WebIDL [LegacyLenientSetter]
                 },
                 configurable: true
             });
@@ -293,102 +315,79 @@
                 configurable: true,
                 enumerable: true
             });
-            Object.defineProperty(proto, 'attributes', {
-                get: function() {
-                    var self = this;
-                    var names = (typeof self.getAttributeNames === 'function') ? self.getAttributeNames() : [];
-                    var list = [];
-                    for (var i = 0; i < names.length; i++) {
-                        var n = names[i];
-                        var v = (typeof self.getAttribute === 'function') ? (self.getAttribute(n) || '') : '';
-                        var attrNode = {
-                            name: n,
-                            value: v,
-                            specified: true,
-                            ownerElement: self,
-                            nodeName: n,
-                            nodeValue: v
-                        };
-                        list.push(attrNode);
-                        list[n] = attrNode;
+            proto.querySelector = function(s) {
+                if (arguments.length === 0) {
+                    throw new TypeError("Failed to execute 'querySelector': 1 argument required, but only 0 present.");
+                }
+                return _defaultQuerySelector(this, s);
+            };
+            proto.querySelectorAll = function(s) {
+                if (arguments.length === 0) {
+                    throw new TypeError("Failed to execute 'querySelectorAll': 1 argument required, but only 0 present.");
+                }
+                return _defaultQuerySelectorAll(this, s);
+            };
+            proto.matches = function(s) {
+                if (arguments.length === 0) {
+                    throw new TypeError("Failed to execute 'matches': 1 argument required, but only 0 present.");
+                }
+                var selStr = String(s);
+                if (_hasSurrogateEscape(selStr)) {
+                    var elId = (this.id !== undefined && this.id !== null) ? String(this.id) : (this._id || '');
+                    if (_hasSurrogate(elId)) return false;
+                }
+                if (selStr === ':target') {
+                    if (!this.isConnected) return false;
+                    if (this.getAttribute && this.getAttribute('data-mango-target') === 'true') return true;
+                    var curDoc = this.ownerDocument || (typeof document !== 'undefined' ? document : null);
+                    var hash = (curDoc && curDoc._targetId) || '';
+                    if (!hash) {
+                        var loc = (curDoc && curDoc.defaultView && curDoc.defaultView.location) || (curDoc && curDoc.location) || (typeof location !== 'undefined' ? location : null);
+                        hash = (loc && loc.hash) ? loc.hash.replace(/^#/, '') : '';
                     }
-                    list.item = function(index) { return this[index] || null; };
-                    list.getNamedItem = function(name) {
-                        return (typeof self.getAttributeNode === 'function' ? self.getAttributeNode(name) : null) || this[name] || null;
-                    };
-                    list.setNamedItem = function(attr) {
-                        if (attr && attr.name && typeof self.setAttribute === 'function') self.setAttribute(attr.name, attr.value || '');
-                    };
-                    list.removeNamedItem = function(name) {
-                        var old = (typeof self.getAttributeNode === 'function' ? self.getAttributeNode(name) : null) || this[name] || null;
-                        if (typeof self.removeAttribute === 'function') self.removeAttribute(name);
-                        return old;
-                    };
-                    list[Symbol.iterator] = function() { return Array.prototype[Symbol.iterator].call(this); };
-                    return list;
-                },
-                configurable: true
-            });
-            proto.hasAttributes = function() {
-                var names = (typeof this.getAttributeNames === 'function') ? this.getAttributeNames() : [];
-                return names.length > 0;
-            };
-            proto.getAttributeNames = function() {
-                if (this._nodeId !== undefined && typeof _getAttributeNames === 'function') {
-                    return _getAttributeNames(this._nodeId) || [];
+                    if (!hash && curDoc && curDoc.URL) {
+                        var hIdx = curDoc.URL.indexOf('#');
+                        if (hIdx !== -1) hash = curDoc.URL.substring(hIdx + 1);
+                    }
+                    var myId = (this.id !== undefined && this.id !== null && this.id !== '') ? String(this.id) : (this.getAttribute ? this.getAttribute('id') : null);
+                    if (hash && myId === hash) return true;
+                    return false;
                 }
-                return [];
-            };
-            proto.getAttribute = function(n) {
-                if (this._nodeId !== undefined && typeof _getAttribute === 'function') {
-                    return _getAttribute(this._nodeId, String(n));
+                if (this._nodeId !== undefined && typeof _elementMatches === 'function') {
+                    return Boolean(_elementMatches(this._nodeId, selStr));
                 }
-                return null;
-            };
-            proto.setAttribute = function(n, v) {
-                if (String(n).toLowerCase() === 'style') {
-                    this._style = null;
+                if (typeof _elementMatches === 'function') {
+                    _elementMatches(0, selStr);
                 }
-                if (this._nodeId !== undefined && typeof _setAttribute === 'function') {
-                    _setAttribute(this._nodeId, String(n), String(v));
+                var tag = (this.localName || this.tagName || '').toLowerCase();
+                if (selStr === '*' || selStr.toLowerCase() === tag) return true;
+                if (selStr.charAt(0) === '#') {
+                    var expId = selStr.substring(1);
+                    return (this.id === expId || (this.getAttribute && this.getAttribute('id') === expId));
                 }
-            };
-            proto.hasAttribute = function(n) {
-                if (this._nodeId !== undefined && typeof _getAttribute === 'function') {
-                    return _getAttribute(this._nodeId, String(n)) !== null;
+                if (selStr.charAt(0) === '.') {
+                    var expCls = selStr.substring(1);
+                    return this.classList ? this.classList.contains(expCls) : (this.className || '').split(/\s+/).indexOf(expCls) !== -1;
                 }
                 return false;
-            };
-            proto.removeAttribute = function(n) {
-                if (String(n).toLowerCase() === 'style') {
-                    this._style = null;
-                }
-                if (this._nodeId !== undefined && typeof _removeAttribute === 'function') {
-                    _removeAttribute(this._nodeId, String(n));
-                }
-            };
-            proto.querySelector = function(s) { return _defaultQuerySelector(this, s); };
-            proto.querySelectorAll = function(s) { return _defaultQuerySelectorAll(this, s); };
-            proto.matches = function(s) {
-                if (this._nodeId !== undefined && typeof _elementMatches === 'function') {
-                    try {
-                        return Boolean(_elementMatches(this._nodeId, String(s)));
-                    } catch(e) {}
-                }
-                return _jsElementMatches(this, s);
             };
             proto.webkitMatchesSelector = proto.matches;
             proto.mozMatchesSelector = proto.matches;
             proto.msMatchesSelector = proto.matches;
             proto.oMatchesSelector = proto.matches;
             proto.closest = function(sel) {
-                var cur = this;
-                while (cur && (cur.nodeType === 1 || cur.nodeType === 9)) {
-                    if (cur.matches && cur.matches(sel)) return cur;
-                    cur = cur.parentElement || cur.parentNode || cur.host;
+                if (arguments.length === 0 || sel === undefined) {
+                    throw new TypeError("Failed to execute 'closest': 1 argument required, but only 0 present.");
+                }
+                if (this._nodeId !== undefined && typeof _elementClosest === 'function') {
+                    var id = _elementClosest(this._nodeId, String(sel));
+                    return id !== null ? _wrapElement(id) : null;
                 }
                 return null;
             };
+            if (typeof globalThis._moveBefore === 'function') {
+                proto.moveBefore = globalThis._moveBefore;
+            }
             Object.defineProperty(proto, 'polymerController', {
                 get: function() { return this._polymerController; },
                 set: function(val) {
@@ -429,6 +428,51 @@
 
         if (globalThis.Element && globalThis.Element.prototype) {
             _bindElementPrototype(globalThis.Element.prototype);
+            if (typeof Symbol !== 'undefined' && Symbol.unscopables) {
+                var _unscopables = Object.create(null);
+                _unscopables.before = true;
+                _unscopables.after = true;
+                _unscopables.replaceWith = true;
+                _unscopables.remove = true;
+                _unscopables.prepend = true;
+                _unscopables.append = true;
+                Object.defineProperty(globalThis.Element.prototype, Symbol.unscopables, {
+                    value: _unscopables,
+                    writable: true,
+                    configurable: true
+                });
+            }
+        }
+        if (typeof Symbol !== 'undefined' && Symbol.unscopables) {
+            if (globalThis.Document && globalThis.Document.prototype) {
+                var _docUnscopables = Object.create(null);
+                _docUnscopables.prepend = true;
+                _docUnscopables.append = true;
+                Object.defineProperty(globalThis.Document.prototype, Symbol.unscopables, {
+                    value: _docUnscopables,
+                    writable: true,
+                    configurable: true
+                });
+                if (typeof document !== 'undefined') {
+                    try {
+                        Object.defineProperty(document, Symbol.unscopables, {
+                            value: _docUnscopables,
+                            writable: true,
+                            configurable: true
+                        });
+                    } catch (e) {}
+                }
+            }
+            if (globalThis.DocumentFragment && globalThis.DocumentFragment.prototype) {
+                var _fragUnscopables = Object.create(null);
+                _fragUnscopables.prepend = true;
+                _fragUnscopables.append = true;
+                Object.defineProperty(globalThis.DocumentFragment.prototype, Symbol.unscopables, {
+                    value: _fragUnscopables,
+                    writable: true,
+                    configurable: true
+                });
+            }
         }
         if (globalThis.HTMLElement && globalThis.HTMLElement.prototype) {
             _bindElementPrototype(globalThis.HTMLElement.prototype);
@@ -451,12 +495,30 @@
             });
         }
         if (globalThis.DocumentFragment && globalThis.DocumentFragment.prototype) {
-            globalThis.DocumentFragment.prototype.querySelector = function(s) { return _defaultQuerySelector(this, s); };
-            globalThis.DocumentFragment.prototype.querySelectorAll = function(s) { return _defaultQuerySelectorAll(this, s); };
+            globalThis.DocumentFragment.prototype.querySelector = function(s) {
+                if (arguments.length === 0) throw new TypeError("Failed to execute 'querySelector': 1 argument required, but only 0 present.");
+                return _defaultQuerySelector(this, s);
+            };
+            globalThis.DocumentFragment.prototype.querySelectorAll = function(s) {
+                if (arguments.length === 0) throw new TypeError("Failed to execute 'querySelectorAll': 1 argument required, but only 0 present.");
+                return _defaultQuerySelectorAll(this, s);
+            };
             globalThis.DocumentFragment.prototype.getElementsByTagName = function(t) { return _defaultGetElementsByTagName(this, t); };
             globalThis.DocumentFragment.prototype.getElementsByTagNameNS = function(ns, t) { return _defaultGetElementsByTagNameNS(this, ns, t); };
             globalThis.DocumentFragment.prototype.getElementsByClassName = function(c) { return _defaultGetElementsByClassName(this, c); };
-            globalThis.DocumentFragment.prototype.getElementById = function(id) { return this.querySelector('#' + id); };
+            globalThis.DocumentFragment.prototype.getElementById = function(id) {
+                if (arguments.length === 0) return null;
+                var sid = String(id);
+                if (sid === "") return null;
+                function findId(n) {
+                    if (!n) return null;
+                    if (n.nodeType === 1 && ((n.getAttribute && n.getAttribute('id')) || n.id) === sid) return n;
+                    var kids = n.childNodes || n._childNodes || [];
+                    for (var k = 0; k < kids.length; k++) { var found = findId(kids[k]); if (found) return found; }
+                    return null;
+                }
+                return findId(this);
+            };
         }
 
         function _getImageDimension(img, dim) {

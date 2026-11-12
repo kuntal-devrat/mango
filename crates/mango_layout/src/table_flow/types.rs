@@ -44,7 +44,7 @@ pub fn style_priority(s: BorderStyle) -> u8 {
         BorderStyle::Outset => 3,
         BorderStyle::Groove => 2,
         BorderStyle::Inset => 1,
-        BorderStyle::None | BorderStyle::Hidden => 0,
+        BorderStyle::None | BorderStyle::Hidden | BorderStyle::Auto => 0,
     }
 }
 

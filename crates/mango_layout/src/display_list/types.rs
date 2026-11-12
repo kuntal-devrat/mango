@@ -5,6 +5,23 @@ use crate::box_tree::LayoutBox;
 
 use super::builder::build_display_list_with_scroll_xy;
 
+/// Returns whether any element in the box tree subtree has fixed or sticky positioning,
+/// or fixed background attachment requiring scroll-dependent offsets.
+fn has_fixed_or_sticky(box_node: &LayoutBox) -> bool {
+    if let Some(s) = &box_node.style {
+        if matches!(
+            s.position,
+            mango_css::values::Position::Fixed | mango_css::values::Position::Sticky
+        ) {
+            return true;
+        }
+        if s.background_attachment == mango_css::values::BackgroundAttachment::Fixed {
+            return true;
+        }
+    }
+    box_node.children.iter().any(has_fixed_or_sticky)
+}
+
 /// A cached display list record with dirty-tracking and scroll offsets.
 #[derive(Debug, Clone, Default)]
 pub struct DisplayListCache {
@@ -12,6 +29,7 @@ pub struct DisplayListCache {
     cached_scroll_y: Option<f32>,
     cached_list: Option<DisplayList>,
     dirty_rects: Vec<Rect>,
+    has_fixed_or_sticky: bool,
 }
 
 impl DisplayListCache {
@@ -31,25 +49,45 @@ impl DisplayListCache {
         scroll_x: f32,
         scroll_y: f32,
     ) -> DisplayList {
-        if !root.is_dirty
-            && self.cached_scroll_x == Some(scroll_x)
-            && self.cached_scroll_y == Some(scroll_y)
-            && let Some(ref list) = self.cached_list
-        {
-            return list.clone();
-        }
+        self.get_or_build_ref_xy(root, scroll_x, scroll_y).clone()
+    }
 
-        let list = build_display_list_with_scroll_xy(root, scroll_x, scroll_y);
-        self.cached_scroll_x = Some(scroll_x);
-        self.cached_scroll_y = Some(scroll_y);
-        self.cached_list = Some(list.clone());
-        self.dirty_rects.clear();
-        list
+    /// Returns a borrowed cached display list, building it first if needed.
+    ///
+    /// Painting the window only needs to read the list. Returning a reference
+    /// avoids cloning every command (including text and gradients) on each
+    /// scroll frame.
+    pub fn get_or_build_ref(&mut self, root: &LayoutBox, scroll_y: f32) -> &DisplayList {
+        self.get_or_build_ref_xy(root, 0.0, scroll_y)
+    }
+
+    /// Borrowed variant of [`DisplayListCache::get_or_build_xy`].
+    pub fn get_or_build_ref_xy(
+        &mut self,
+        root: &LayoutBox,
+        scroll_x: f32,
+        scroll_y: f32,
+    ) -> &DisplayList {
+        let cache_valid = !root.is_dirty
+            && (!self.has_fixed_or_sticky
+                || (self.cached_scroll_x == Some(scroll_x)
+                    && self.cached_scroll_y == Some(scroll_y)))
+            && self.cached_list.is_some();
+        if !cache_valid {
+            let list = build_display_list_with_scroll_xy(root, scroll_x, scroll_y);
+            self.cached_scroll_x = Some(scroll_x);
+            self.cached_scroll_y = Some(scroll_y);
+            self.has_fixed_or_sticky = has_fixed_or_sticky(root);
+            self.cached_list = Some(list);
+            self.dirty_rects.clear();
+        }
+        self.cached_list.as_ref().unwrap()
     }
 
     /// Invalidate the display list cache with an optional dirty region.
     pub fn invalidate(&mut self, region: Option<Rect>) {
         self.cached_list = None;
+        self.has_fixed_or_sticky = false;
         if let Some(r) = region {
             self.dirty_rects.push(r);
         }
@@ -57,6 +95,9 @@ impl DisplayListCache {
 
     /// Clears the cached display list completely.
     pub fn clear(&mut self) {
+        self.cached_scroll_x = None;
+        self.cached_scroll_y = None;
+        self.has_fixed_or_sticky = false;
         self.invalidate(None);
     }
 

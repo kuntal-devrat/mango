@@ -1,10 +1,12 @@
 //! Font types, styles, metrics entries, and cache keys.
 
-use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock, RwLock};
 
 use fontdue::Font;
+use quick_cache::Weighter;
+use quick_cache::sync::Cache;
 
 static WEB_FONT_EPOCH: AtomicU64 = AtomicU64::new(0);
 
@@ -41,56 +43,31 @@ pub enum GlyphKey {
 
 pub(crate) type GlyphCacheKey = (FontFamily, FontWeight, u32, GlyphKey);
 
-pub(crate) struct GlyphCacheEntry {
-    pub(crate) glyph: CachedGlyph,
-    pub(crate) last_access: AtomicU64,
+#[derive(Clone)]
+pub(crate) struct GlyphWeighter;
+
+impl Weighter<GlyphCacheKey, CachedGlyph> for GlyphWeighter {
+    fn weight(&self, _key: &GlyphCacheKey, val: &CachedGlyph) -> u64 {
+        val.bitmap.len().max(1) as u64
+    }
 }
 
-pub(crate) static ACCESS_COUNTER: AtomicU64 = AtomicU64::new(1);
-pub(crate) static GLYPH_CACHE_BYTES: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
 pub(crate) const MAX_GLYPH_CACHE_BYTES: usize = 16 * 1024 * 1024;
-static GLYPH_CACHE: OnceLock<RwLock<HashMap<GlyphCacheKey, GlyphCacheEntry>>> = OnceLock::new();
+static GLYPH_CACHE: OnceLock<Cache<GlyphCacheKey, CachedGlyph, GlyphWeighter>> = OnceLock::new();
 
-pub(crate) fn glyph_cache() -> &'static RwLock<HashMap<GlyphCacheKey, GlyphCacheEntry>> {
-    GLYPH_CACHE.get_or_init(|| RwLock::new(HashMap::with_capacity(1024)))
+pub(crate) fn glyph_cache() -> &'static Cache<GlyphCacheKey, CachedGlyph, GlyphWeighter> {
+    GLYPH_CACHE
+        .get_or_init(|| Cache::with_weighter(32_768, MAX_GLYPH_CACHE_BYTES as u64, GlyphWeighter))
 }
 
 pub(crate) fn store_in_glyph_cache(key: GlyphCacheKey, cached: CachedGlyph) {
-    if let Ok(mut cache) = glyph_cache().write() {
-        let new_bytes = cached.bitmap.len();
-        while new_bytes <= MAX_GLYPH_CACHE_BYTES
-            && GLYPH_CACHE_BYTES.load(Ordering::Relaxed) + new_bytes > MAX_GLYPH_CACHE_BYTES
-            && !cache.is_empty()
-        {
-            let oldest_key = cache
-                .iter()
-                .min_by_key(|(_, entry)| entry.last_access.load(Ordering::Relaxed))
-                .map(|(key, _)| *key);
-            if let Some(k) = oldest_key {
-                if let Some(removed) = cache.remove(&k) {
-                    GLYPH_CACHE_BYTES.fetch_sub(
-                        removed.glyph.bitmap.len(),
-                        std::sync::atomic::Ordering::Relaxed,
-                    );
-                }
-            }
-        }
-        if let Some(old) = cache.remove(&key) {
-            GLYPH_CACHE_BYTES
-                .fetch_sub(old.glyph.bitmap.len(), std::sync::atomic::Ordering::Relaxed);
-        }
-        if new_bytes <= MAX_GLYPH_CACHE_BYTES {
-            let tick = ACCESS_COUNTER.fetch_add(1, Ordering::Relaxed);
-            cache.insert(
-                key,
-                GlyphCacheEntry {
-                    glyph: cached,
-                    last_access: AtomicU64::new(tick),
-                },
-            );
-            GLYPH_CACHE_BYTES.fetch_add(new_bytes, std::sync::atomic::Ordering::Relaxed);
-        }
+    glyph_cache().insert(key, cached);
+}
+
+/// Clears the glyph cache.
+pub fn clear_glyph_cache() {
+    if let Some(c) = GLYPH_CACHE.get() {
+        c.clear();
     }
 }
 
@@ -107,14 +84,8 @@ impl super::manager::FontManager {
         let size_key = (px_size * 10.0).round() as u32;
         let key = (family, weight, size_key, GlyphKey::Char(ch));
 
-        if let Ok(cache) = glyph_cache().read()
-            && let Some(entry) = cache.get(&key)
-        {
-            entry.last_access.store(
-                ACCESS_COUNTER.fetch_add(1, Ordering::Relaxed),
-                Ordering::Relaxed,
-            );
-            return entry.glyph.clone();
+        if let Some(cached) = glyph_cache().get(&key) {
+            return cached;
         }
 
         let is_ahem = match family {
@@ -211,14 +182,8 @@ impl super::manager::FontManager {
             },
         );
 
-        if let Ok(cache) = glyph_cache().read()
-            && let Some(entry) = cache.get(&key)
-        {
-            entry.last_access.store(
-                ACCESS_COUNTER.fetch_add(1, Ordering::Relaxed),
-                Ordering::Relaxed,
-            );
-            return entry.glyph.clone();
+        if let Some(cached) = glyph_cache().get(&key) {
+            return cached;
         }
 
         let (metrics, bitmap) = font.rasterize_indexed(glyph_id, px_size);
@@ -232,7 +197,7 @@ impl super::manager::FontManager {
 }
 
 /// Font style selection (normal vs. italic/oblique).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum FontStyle {
     #[default]
     Normal,

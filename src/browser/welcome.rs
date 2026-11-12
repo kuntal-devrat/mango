@@ -72,8 +72,13 @@ pub fn preprocess_wikipedia_appearance_html(html: &mut String, url: &str) {
                         .map(|close_div| pos + hide_pos + close_div + 6)
                 })
             });
-        if let Some(insert_pos) = insert_pos {
-            html.insert_str(insert_pos, content_html);
+
+        if let Some(pos) = insert_pos {
+            html.insert_str(pos, content_html);
+        } else if let Some(pos) = html.find(r#"id="vector-appearance""#) {
+            if let Some(close_tag) = html[pos..].find('>') {
+                html.insert_str(pos + close_tag + 1, content_html);
+            }
         }
     }
 }
@@ -173,133 +178,153 @@ pub fn welcome_page_html() -> String {
     <!DOCTYPE html>
     <html>
     <head>
-        <title>Mango Browser</title>
+        <title>Mango Zen</title>
         <style>
             body {
-                background-color: #ffffff;
+                background-color: #0e0f13;
                 margin: 0;
                 padding: 0;
-                color: #202124;
+                color: #e4e4e7;
                 font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
                 text-align: center;
             }
-            .header-accent {
-                height: 4px;
-                background-color: #ffa136;
-                width: 100%;
-            }
             .container {
-                max-width: 650px;
+                max-width: 680px;
                 margin: 0 auto;
                 padding: 48px 24px 24px 24px;
             }
             .logo {
-                font-size: 52px;
+                font-size: 46px;
                 font-weight: bold;
-                color: #202124;
-                margin-bottom: 4px;
-                letter-spacing: -1px;
+                color: #f4f4f6;
+                margin-bottom: 6px;
+                letter-spacing: -0.5px;
             }
             .logo-accent {
                 color: #ffa136;
             }
             .tagline {
                 font-size: 15px;
-                color: #5f6368;
+                color: #a1a1aa;
                 margin-top: 0;
                 margin-bottom: 28px;
             }
+            .features-row {
+                display: block;
+                margin-bottom: 28px;
+            }
+            .feature-badge {
+                display: inline-block;
+                background-color: rgba(255, 255, 255, 0.05);
+                color: #d4d4d8;
+                border: 1px solid rgba(255, 255, 255, 0.1);
+                border-radius: 14px;
+                padding: 6px 14px;
+                font-size: 12px;
+                font-weight: 500;
+                margin: 3px 6px;
+            }
+            .feature-accent {
+                color: #ffa136;
+            }
             .search-box {
                 display: block;
-                margin: 0 auto 20px auto;
+                margin: 0 auto 18px auto;
                 width: 100%;
             }
             input[type="text"] {
                 width: 100%;
-                max-width: 520px;
-                padding: 12px 20px;
-                font-size: 16px;
-                color: #202124;
-                background-color: #ffffff;
-                border: 1px solid #dfe1e5;
-                border-radius: 24px;
+                max-width: 540px;
+                padding: 14px 24px;
+                font-size: 15px;
+                color: #f4f4f6;
+                background-color: rgba(255, 255, 255, 0.04);
+                border: 1px solid rgba(255, 255, 255, 0.12);
+                border-radius: 28px;
                 box-sizing: border-box;
                 outline: none;
             }
             input[type="text"]:focus {
                 border-color: #ffa136;
+                background-color: rgba(255, 255, 255, 0.06);
                 outline: none;
             }
             .buttons-row {
                 margin-top: 18px;
-                margin-bottom: 36px;
+                margin-bottom: 34px;
             }
             button {
-                background-color: #f8f9fa;
-                color: #3c4043;
-                border: 1px solid #dadce0;
-                border-radius: 4px;
-                padding: 8px 18px;
-                font-size: 14px;
+                background-color: rgba(255, 255, 255, 0.06);
+                color: #e4e4e7;
+                border: 1px solid rgba(255, 255, 255, 0.12);
+                border-radius: 20px;
+                padding: 8px 22px;
+                font-size: 13px;
                 font-weight: 500;
-                margin: 0 4px;
+                margin: 0 6px;
                 cursor: pointer;
             }
             .btn-primary {
                 background-color: #ffa136;
                 color: #ffffff;
-                border: 1px solid #e08b26;
+                border: 1px solid #ea8f26;
                 font-weight: bold;
             }
             .shortcuts {
                 margin-top: 24px;
-                padding-top: 20px;
-                border-top: 1px solid #eeeeee;
+                padding-top: 24px;
+                border-top: 1px solid rgba(255, 255, 255, 0.08);
             }
             .shortcuts-title {
-                font-size: 13px;
+                font-size: 12px;
                 font-weight: bold;
-                color: #70757a;
+                color: #71717a;
                 text-transform: uppercase;
-                letter-spacing: 0.5px;
-                margin-bottom: 14px;
+                letter-spacing: 0.8px;
+                margin-bottom: 16px;
             }
             .links-grid {
                 margin: 10px 0;
             }
             .link-pill {
                 display: inline-block;
-                background-color: #f1f3f4;
-                color: #1a73e8;
+                background-color: rgba(255, 255, 255, 0.04);
+                color: #38bdf8;
                 padding: 8px 16px;
-                margin: 4px;
+                margin: 5px;
+                border: 1px solid rgba(255, 255, 255, 0.08);
                 border-radius: 16px;
                 font-size: 13px;
                 font-weight: 500;
                 text-decoration: none;
             }
             .footer {
-                margin-top: 40px;
+                margin-top: 42px;
                 font-size: 12px;
-                color: #9aa0a6;
+                color: #71717a;
             }
         </style>
     </head>
     <body>
-        <div class="header-accent"></div>
         <div class="container">
             <div class="logo">
-                <svg width="42" height="42" viewBox="0 0 32 32" style="vertical-align: middle; margin-right: 6px;">
+                <svg width="40" height="40" viewBox="0 0 32 32" style="vertical-align: middle; margin-right: 8px;">
                     <path d="M16 3 C9 3, 4 10, 6 19 C8 27, 17 31, 24 26 C29 22, 28 13, 23 7 C20 4, 18 3, 16 3 Z" fill="#ffa136"/>
                     <path d="M17 3 C18 1, 22 1, 23 4 C21 5, 19 5, 17 3 Z" fill="#16a34a"/>
                 </svg>
-                <span class="logo-accent">Mango</span>
+                <span class="logo-accent">Mango</span> <span>Zen</span>
             </div>
-            <p class="tagline">Pure Rust Modern Web Browser</p>
+            <p class="tagline">Calm, Minimalist & Blazing Fast Web Navigation</p>
+
+            <div class="features-row">
+                <span class="feature-badge"><span class="feature-accent">[x]</span> Vertical Tabs</span>
+                <span class="feature-badge"><span class="feature-accent">✦</span> Workspaces</span>
+                <span class="feature-badge"><span class="feature-accent">⚡</span> Pure Rust Compositor</span>
+            </div>
 
             <form action="https://html.duckduckgo.com/html/" method="GET">
                 <div class="search-box">
-                    <input type="text" name="q" placeholder="Search with DuckDuckGo or type a URL..." autofocus="true" />
+                    <input type="text" name="q" placeholder="Search with DuckDuckGo or enter address..." autofocus="true" />
                 </div>
                 <div class="buttons-row">
                     <button type="submit" class="btn-primary">DuckDuckGo Search</button>
@@ -327,7 +352,7 @@ pub fn welcome_page_html() -> String {
             </div>
 
             <div class="footer">
-                Built with 100% Pure Safe Rust • Zero C/C++ • Servo & Google Inspired UI
+                Mango Zen Browser Experience • 100% Pure Safe Rust • Floating Capsule Omnibox & Vertical Tabs
             </div>
         </div>
         <script>

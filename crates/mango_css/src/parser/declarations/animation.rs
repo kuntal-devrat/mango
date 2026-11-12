@@ -97,14 +97,52 @@ pub fn parse_transition_animation_property(
     let groups = split_commas(tokens);
     let is_animation = prop.starts_with("animation");
 
+    if prop == "transition-timing-function" || prop == "animation-timing-function" {
+        let mut timings = Vec::new();
+        for group in &groups {
+            let non_ws: Vec<&Token> = group
+                .iter()
+                .filter(|t| !matches!(t, Token::Whitespace | Token::Comment(_)))
+                .collect();
+            if non_ws.is_empty() {
+                return Vec::new();
+            }
+            let group_str: String = non_ws.iter().map(|t| token_to_string(t)).collect();
+            let trimmed = group_str.trim();
+            if let Some(tf) = crate::values::parse_timing_function(trimmed) {
+                timings.push(Value::TimingFunction(tf));
+            } else if trimmed.starts_with("linear(") && trimmed.ends_with(')') {
+                timings.push(Value::Keyword(trimmed.to_string()));
+            } else if (trimmed.starts_with("cubic-bezier(") || trimmed.starts_with("steps("))
+                && trimmed.ends_with(')')
+                && (trimmed.contains("calc(") || trimmed.contains("sign(") || trimmed.contains("sibling-"))
+            {
+                timings.push(Value::Keyword(trimmed.to_string()));
+            } else {
+                return Vec::new();
+            }
+        }
+        if timings.is_empty() {
+            return Vec::new();
+        }
+        let val = if timings.len() == 1 {
+            timings[0].clone()
+        } else {
+            Value::List(timings)
+        };
+        return vec![Declaration::new(prop, val, important)];
+    }
+
     let mut names: Vec<Value> = Vec::new();
     let mut durations: Vec<Value> = Vec::new();
     let mut timings: Vec<Value> = Vec::new();
     let mut delays: Vec<Value> = Vec::new();
+    let mut behaviors: Vec<Value> = Vec::new();
     let mut iterations: Vec<Value> = Vec::new();
     let mut directions: Vec<Value> = Vec::new();
     let mut fills: Vec<Value> = Vec::new();
     let mut states: Vec<Value> = Vec::new();
+    let mut compositions: Vec<Value> = Vec::new();
 
     let longhand_prop = if is_animation {
         "animation-name"
@@ -117,10 +155,12 @@ pub fn parse_transition_animation_property(
         let mut duration: Option<Value> = None;
         let mut timing: Option<Value> = None;
         let mut delay: Option<Value> = None;
+        let mut behavior: Option<Value> = None;
         let mut iteration: Option<Value> = None;
         let mut direction: Option<Value> = None;
         let mut fill: Option<Value> = None;
         let mut state: Option<Value> = None;
+        let mut composition: Option<Value> = None;
         let mut time_count = 0;
 
         let mut i = 0;
@@ -197,7 +237,19 @@ pub fn parse_transition_animation_property(
                                 fill = Some(Value::Keyword(lower.clone()))
                             }
                             "running" | "paused" => state = Some(Value::Keyword(lower.clone())),
+                            "replace" | "add" | "accumulate" => {
+                                composition = Some(Value::Keyword(lower.clone()))
+                            }
                             _ => name = Some(Value::Keyword(lower.clone())),
+                        }
+                        i += 1;
+                    } else if !is_animation {
+                        if lower == "allow-discrete"
+                            || (prop == "transition-behavior" && lower == "normal")
+                        {
+                            behavior = Some(Value::Keyword(lower.clone()));
+                        } else {
+                            name = Some(Value::Keyword(lower.clone()));
                         }
                         i += 1;
                     } else {
@@ -214,39 +266,74 @@ pub fn parse_transition_animation_property(
         // Longhand-only properties carry a single value per group.
         match prop {
             "transition-property" | "animation-name" => {
-                names.push(name.unwrap_or(Value::Keyword("all".to_string())));
+                if let Some(n) = name {
+                    names.push(n);
+                } else {
+                    return Vec::new();
+                }
                 continue;
             }
             "transition-duration"
             | "transition-delay"
             | "animation-duration"
             | "animation-delay" => {
-                let v = duration.or(delay).unwrap_or(Value::Time(0.0));
-                if prop.ends_with("delay") {
-                    delays.push(v);
+                if let Some(v) = duration.or(delay) {
+                    if prop.ends_with("delay") {
+                        delays.push(v);
+                    } else {
+                        durations.push(v);
+                    }
                 } else {
-                    durations.push(v);
+                    return Vec::new();
                 }
                 continue;
             }
-            "transition-timing-function" | "animation-timing-function" => {
-                timings.push(timing.unwrap_or(Value::TimingFunction(TimingFunction::Ease)));
+            "transition-behavior" => {
+                if let Some(b) = behavior {
+                    behaviors.push(b);
+                } else {
+                    return Vec::new();
+                }
                 continue;
             }
             "animation-iteration-count" => {
-                iterations.push(iteration.unwrap_or(Value::Number(1.0)));
+                if let Some(it) = iteration {
+                    iterations.push(it);
+                } else {
+                    return Vec::new();
+                }
                 continue;
             }
             "animation-direction" => {
-                directions.push(direction.unwrap_or(Value::Keyword("normal".to_string())));
+                if let Some(dir) = direction {
+                    directions.push(dir);
+                } else {
+                    return Vec::new();
+                }
                 continue;
             }
             "animation-fill-mode" => {
-                fills.push(fill.unwrap_or(Value::Keyword("none".to_string())));
+                if let Some(f) = fill {
+                    fills.push(f);
+                } else {
+                    return Vec::new();
+                }
                 continue;
             }
             "animation-play-state" => {
-                states.push(state.unwrap_or(Value::Keyword("running".to_string())));
+                if let Some(st) = state {
+                    states.push(st);
+                } else {
+                    return Vec::new();
+                }
+                continue;
+            }
+            "animation-composition" => {
+                if let Some(c) = composition {
+                    compositions.push(c);
+                } else {
+                    return Vec::new();
+                }
                 continue;
             }
             _ => {}
@@ -263,11 +350,15 @@ pub fn parse_transition_animation_property(
         durations.push(duration.unwrap_or(Value::Time(0.0)));
         timings.push(timing.unwrap_or(Value::TimingFunction(TimingFunction::Ease)));
         delays.push(delay.unwrap_or(Value::Time(0.0)));
+        if !is_animation {
+            behaviors.push(behavior.unwrap_or(Value::Keyword("normal".to_string())));
+        }
         if is_animation {
             iterations.push(iteration.unwrap_or(Value::Number(1.0)));
             directions.push(direction.unwrap_or(Value::Keyword("normal".to_string())));
             fills.push(fill.unwrap_or(Value::Keyword("none".to_string())));
             states.push(state.unwrap_or(Value::Keyword("running".to_string())));
+            compositions.push(composition.unwrap_or(Value::Keyword("replace".to_string())));
         }
     }
 
@@ -305,6 +396,12 @@ pub fn parse_transition_animation_property(
             }
             return decls;
         }
+        "transition-behavior" => {
+            if !behaviors.is_empty() {
+                decls.push(Declaration::new(prop, single(&behaviors), important));
+            }
+            return decls;
+        }
         "animation-iteration-count" => {
             if !iterations.is_empty() {
                 decls.push(Declaration::new(prop, single(&iterations), important));
@@ -326,6 +423,12 @@ pub fn parse_transition_animation_property(
         "animation-play-state" => {
             if !states.is_empty() {
                 decls.push(Declaration::new(prop, single(&states), important));
+            }
+            return decls;
+        }
+        "animation-composition" => {
+            if !compositions.is_empty() {
+                decls.push(Declaration::new(prop, single(&compositions), important));
             }
             return decls;
         }
@@ -362,6 +465,13 @@ pub fn parse_transition_animation_property(
             single(&delays),
             important,
         ));
+        if !is_animation {
+            decls.push(Declaration::new(
+                "transition-behavior",
+                single(&behaviors),
+                important,
+            ));
+        }
         if is_animation {
             decls.push(Declaration::new(
                 "animation-iteration-count",
@@ -381,6 +491,11 @@ pub fn parse_transition_animation_property(
             decls.push(Declaration::new(
                 "animation-play-state",
                 single(&states),
+                important,
+            ));
+            decls.push(Declaration::new(
+                "animation-composition",
+                single(&compositions),
                 important,
             ));
         }

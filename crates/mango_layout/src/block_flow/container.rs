@@ -1,6 +1,6 @@
 use mango_core::Point;
 use mango_css::values::{
-    BoxSizing, Clear, Direction, Display, Float, Length, Position, WritingMode,
+    BoxSizing, Clear, Direction, Display, Float, Length, Position, TextAlign, WritingMode,
 };
 
 use crate::box_tree::LayoutBox;
@@ -27,6 +27,7 @@ pub fn layout_block(
     containing_block: &Dimensions,
     float_ctx: &mut FloatContext,
 ) {
+    let _memory_trace = crate::LayoutMemTrace::new("layout_block", box_node);
     let display = box_node.style.as_ref().map(|s| s.display);
     if matches!(display, Some(Display::Flex) | Some(Display::InlineFlex)) {
         crate::flex_flow::layout_flex(box_node, containing_block, float_ctx);
@@ -120,7 +121,7 @@ pub fn layout_block(
     let skip_children = box_node
         .style
         .as_ref()
-        .map(|s| s.content_visibility == mango_css::values::ContentVisibility::Hidden)
+        .map(|s| s.content_visibility() == mango_css::values::ContentVisibility::Hidden)
         .unwrap_or(false);
 
     if !skip_children {
@@ -177,17 +178,17 @@ pub(crate) fn layout_block_children(
         .as_ref()
         .map(|s| {
             !matches!(s.position, Position::Static)
-                || !s.transform.is_identity()
-                || !s.filter.is_empty()
-                || !s.backdrop_filter.is_empty()
+                || !s.transform().is_identity()
+                || !s.filter().is_empty()
+                || !s.backdrop_filter().is_empty()
                 || matches!(
-                    s.contain,
+                    s.contain(),
                     mango_css::values::Contain::Paint
                         | mango_css::values::Contain::Strict
                         | mango_css::values::Contain::Layout
                         | mango_css::values::Contain::Content
                 )
-                || s.will_change
+                || s.will_change()
         })
         .unwrap_or(false);
     let mut child_cb = if is_positioned_ancestor {
@@ -204,11 +205,8 @@ pub(crate) fn layout_block_children(
         box_node.dimensions.content.size.height = inline_height;
     } else {
         // Check for CSS Multi-column layout (column-count / column-width)
-        let col_count_opt = box_node.style.as_ref().and_then(|s| s.column_count);
-        let col_width_opt = box_node
-            .style
-            .as_ref()
-            .and_then(|s| s.column_width.as_ref());
+        let col_count_opt = box_node.style.as_ref().and_then(|s| s.column_count());
+        let col_width_opt = box_node.style.as_ref().and_then(|s| s.column_width());
         if col_count_opt.is_some() || col_width_opt.is_some() {
             let is_vert = box_node
                 .style
@@ -224,7 +222,7 @@ pub(crate) fn layout_block_children(
             let gap = box_node
                 .style
                 .as_ref()
-                .map(|s| s.column_gap.to_px(font_size, 16.0, available_inline))
+                .map(|s| s.column_gap().to_px(font_size, 16.0, available_inline))
                 .unwrap_or(16.0);
 
             let resolved_cols = match (col_count_opt, col_width_opt) {
@@ -295,11 +293,31 @@ pub(crate) fn layout_block_children(
         let mut in_flow_count = 0;
 
         let mut container_dims = box_node.dimensions;
-        if containing_block.height_indefinite {
+        if containing_block.height_indefinite
+            || (box_node
+                .style
+                .as_ref()
+                .map(|s| {
+                    s.height == Length::Auto
+                        && !matches!(s.position, Position::Absolute | Position::Fixed)
+                })
+                .unwrap_or(true)
+                && box_node.dimensions.content.height() <= 0.0)
+        {
             container_dims.height_indefinite = true;
         }
         if let Some(s) = &box_node.style {
-            if s.overflow_y == mango_css::values::Overflow::Scroll {
+            let has_definite_h = !matches!(s.height, Length::Auto);
+            let has_overflowing_h = has_definite_h
+                && box_node.children.iter().any(|c| {
+                    c.style.as_ref().is_some_and(|cs| match cs.height {
+                        Length::Px(px) => px > container_dims.content.size.height,
+                        _ => false,
+                    })
+                });
+            if s.overflow_y == mango_css::values::Overflow::Scroll
+                || (s.overflow_y == mango_css::values::Overflow::Auto && has_overflowing_h)
+            {
                 container_dims.content.size.width =
                     (container_dims.content.size.width - 6.0).max(0.0);
             }
@@ -343,7 +361,7 @@ pub(crate) fn layout_block_children(
                     };
                 }
                 _ => {
-                    if let Some(ratio) = style.aspect_ratio
+                    if let Some(ratio) = style.aspect_ratio()
                         && ratio > 0.0
                         && container_dims.content.size.width > 0.0
                     {
@@ -367,17 +385,17 @@ pub(crate) fn layout_block_children(
             .style
             .as_ref()
             .map(|s| {
-                !s.transform.is_identity()
-                    || !s.filter.is_empty()
-                    || !s.backdrop_filter.is_empty()
+                !s.transform().is_identity()
+                    || !s.filter().is_empty()
+                    || !s.backdrop_filter().is_empty()
                     || matches!(
-                        s.contain,
+                        s.contain(),
                         mango_css::values::Contain::Paint
                             | mango_css::values::Contain::Strict
                             | mango_css::values::Contain::Layout
                             | mango_css::values::Contain::Content
                     )
-                    || s.will_change
+                    || s.will_change()
             })
             .unwrap_or(false);
 
@@ -394,8 +412,94 @@ pub(crate) fn layout_block_children(
                 .unwrap_or(Position::Static);
             if matches!(child_pos, Position::Absolute | Position::Fixed) {
                 // Absolutely/fixed positioned elements are out-of-flow; record static position before skipping (CSS 2.1 § 10.6.4)
-                child.dimensions.content.origin.x = container_dims.content.x();
-                child.dimensions.content.origin.y = cursor_y + prev_margin_bottom;
+                let is_inline_level = child.box_type.is_inline()
+                    || child
+                        .style
+                        .as_ref()
+                        .map(|s| s.original_display.is_inline_level())
+                        .unwrap_or(false);
+
+                let wm = box_node
+                    .style
+                    .as_ref()
+                    .map(|s| s.writing_mode)
+                    .unwrap_or(containing_block.writing_mode);
+                let is_vert = wm.is_vertical();
+                let cont_x = container_dims.content.x();
+                let cont_y = container_dims.content.y();
+                let cont_w = container_dims.content.width();
+                let cont_h = container_dims.content.height();
+                let is_container_rtl = box_node
+                    .style
+                    .as_ref()
+                    .map(|s| s.direction == Direction::Rtl)
+                    .unwrap_or(false);
+
+                if is_inline_level {
+                    if is_vert {
+                        let cur_x = cursor_x;
+                        let (min_y, max_y) = float_ctx.available_span(cur_x, 1.0, cont_y, cont_h);
+                        let text_align = box_node
+                            .style
+                            .as_ref()
+                            .map(|s| s.text_align)
+                            .unwrap_or(TextAlign::Start);
+                        let static_y = match text_align {
+                            TextAlign::Center => (min_y + max_y) / 2.0,
+                            TextAlign::Right => max_y,
+                            TextAlign::Left => min_y,
+                            TextAlign::Start => if is_container_rtl { max_y } else { min_y },
+                            TextAlign::End => if is_container_rtl { min_y } else { max_y },
+                            _ => if is_container_rtl { max_y } else { min_y },
+                        };
+                        child.dimensions.content.origin.x = cur_x;
+                        child.dimensions.content.origin.y = static_y;
+                        if is_container_rtl {
+                            child.is_static_bottom_anchored = true;
+                        }
+                    } else {
+                        let cur_y = cursor_y + prev_margin_bottom;
+                        let (min_x, max_x) = float_ctx.available_span(cur_y, 1.0, cont_x, cont_w);
+                        let text_align = box_node
+                            .style
+                            .as_ref()
+                            .map(|s| s.text_align)
+                            .unwrap_or(TextAlign::Start);
+                        let static_x = match text_align {
+                            TextAlign::Center => (min_x + max_x) / 2.0,
+                            TextAlign::Right => max_x,
+                            TextAlign::Left => min_x,
+                            TextAlign::Start => if is_container_rtl { max_x } else { min_x },
+                            TextAlign::End => if is_container_rtl { min_x } else { max_x },
+                            _ => if is_container_rtl { max_x } else { min_x },
+                        };
+                        child.dimensions.content.origin.x = static_x;
+                        child.dimensions.content.origin.y = cur_y;
+                        if is_container_rtl {
+                            child.is_static_bottom_anchored = true;
+                        }
+                    }
+                } else {
+                    if is_vert {
+                        child.dimensions.content.origin.x = cursor_x;
+                        child.dimensions.content.origin.y = cont_y;
+                        child.static_position_rect = Some(mango_core::Rect::new(
+                            cursor_x,
+                            cont_y,
+                            0.0,
+                            container_dims.content.height(),
+                        ));
+                    } else {
+                        child.dimensions.content.origin.x = cont_x;
+                        child.dimensions.content.origin.y = cursor_y + prev_margin_bottom;
+                        child.static_position_rect = Some(mango_core::Rect::new(
+                            cont_x,
+                            cursor_y + prev_margin_bottom,
+                            container_dims.content.width(),
+                            0.0,
+                        ));
+                    }
+                }
                 child.static_position = Some(child.dimensions.content.origin);
                 continue;
             }
@@ -425,7 +529,10 @@ pub(crate) fn layout_block_children(
                 || container_dims.padding.top > 0.0
                 || box_establishes_bfc
                 || has_clearance;
-            let curr_margin_top = if in_flow_count == 0 && !parent_has_top_strut {
+            let curr_margin_top = if child.trimmed_margins.top {
+                child.dimensions.margin.top = 0.0;
+                0.0
+            } else if in_flow_count == 0 && !parent_has_top_strut {
                 let collapsed = collapsed_margin_top_for_box(child, &container_dims);
                 child.dimensions.margin.top = collapsed;
                 collapsed
@@ -433,20 +540,36 @@ pub(crate) fn layout_block_children(
                 child.dimensions.margin.top
             };
 
+            let is_empty_collapsing = is_empty_block_collapsing_through(child);
+
             if in_flow_count > 0 {
                 let collapsed_margin = collapse_margins(prev_margin_bottom, curr_margin_top);
-                cursor_y += collapsed_margin;
+                if !is_empty_collapsing {
+                    cursor_y += collapsed_margin;
+                }
             } else if parent_has_top_strut {
-                cursor_y += curr_margin_top;
+                if !is_empty_collapsing {
+                    cursor_y += curr_margin_top;
+                }
             } else {
-                let collapsed = collapse_margins(box_node.dimensions.margin.top, curr_margin_top);
-                let diff = collapsed - box_node.dimensions.margin.top;
-                if diff > 0.0 {
-                    box_node.dimensions.margin.top = collapsed;
-                    box_node.dimensions.content.origin.y += diff;
-                    container_dims.content.origin.y = box_node.dimensions.content.origin.y;
-                    if is_positioned_ancestor {
-                        child_cb = box_node.dimensions;
+                let parent_has_top_trim = box_node
+                    .style
+                    .as_ref()
+                    .map(|s| {
+                        let mt = s.margin_trim();
+                        mt.split_whitespace().any(|t| t == "block" || t == "block-start")
+                    })
+                    .unwrap_or(false);
+                if !parent_has_top_trim {
+                    let collapsed = collapse_margins(box_node.dimensions.margin.top, curr_margin_top);
+                    let diff = collapsed - box_node.dimensions.margin.top;
+                    if diff > 0.0 {
+                        box_node.dimensions.margin.top = collapsed;
+                        box_node.dimensions.content.origin.y += diff;
+                        container_dims.content.origin.y = box_node.dimensions.content.origin.y;
+                        if is_positioned_ancestor {
+                            child_cb = box_node.dimensions;
+                        }
                     }
                 }
                 cursor_y = box_node.dimensions.content.origin.y;
@@ -520,10 +643,39 @@ pub(crate) fn layout_block_children(
                         + child.dimensions.border.left
                         + child.dimensions.padding.left
                 };
-                let cy = container_dims.content.y()
-                    + child.dimensions.margin.top
-                    + child.dimensions.border.top
-                    + child.dimensions.padding.top;
+                let wm = box_node
+                    .style
+                    .as_ref()
+                    .map(|s| s.writing_mode)
+                    .unwrap_or(containing_block.writing_mode);
+                let dir = box_node
+                    .style
+                    .as_ref()
+                    .map(|s| s.direction)
+                    .unwrap_or(containing_block.direction);
+                let is_bottom_aligned = match wm {
+                    WritingMode::VerticalLr | WritingMode::VerticalRl => dir == Direction::Rtl,
+                    WritingMode::SidewaysLr => dir == Direction::Ltr,
+                    WritingMode::SidewaysRl => dir == Direction::Rtl,
+                    _ => false,
+                };
+                let eff_bottom = if container_dims.content.height() > 0.0 {
+                    container_dims.content.bottom()
+                } else {
+                    0.0
+                };
+                let cy = if is_bottom_aligned && eff_bottom > 0.0 {
+                    eff_bottom
+                        - child.dimensions.border_box().height()
+                        - child.dimensions.margin.bottom
+                        + child.dimensions.border.top
+                        + child.dimensions.padding.top
+                } else {
+                    container_dims.content.y()
+                        + child.dimensions.margin.top
+                        + child.dimensions.border.top
+                        + child.dimensions.padding.top
+                };
                 (cx, cy)
             } else {
                 let cx = if is_right_aligned {
@@ -556,27 +708,21 @@ pub(crate) fn layout_block_children(
                         + child.dimensions.border.left
                         + child.dimensions.padding.left
                 };
-                let is_bottom_aligned = match box_node.style.as_ref().map(|s| s.writing_mode) {
-                    Some(WritingMode::VerticalLr | WritingMode::VerticalRl) => {
-                        box_node.style.as_ref().map(|s| s.direction) == Some(Direction::Rtl)
+                let child_offset_y = if is_empty_collapsing {
+                    if in_flow_count > 1 {
+                        collapse_margins(prev_margin_bottom, curr_margin_top)
+                    } else if parent_has_top_strut {
+                        curr_margin_top
+                    } else {
+                        0.0
                     }
-                    Some(WritingMode::SidewaysLr) => {
-                        box_node.style.as_ref().map(|s| s.direction) == Some(Direction::Ltr)
-                    }
-                    Some(WritingMode::SidewaysRl) => {
-                        box_node.style.as_ref().map(|s| s.direction) == Some(Direction::Rtl)
-                    }
-                    _ => false,
-                };
-                let cy = if is_bottom_aligned && container_dims.content.height() > 0.0 {
-                    container_dims.content.bottom()
-                        - child.dimensions.border_box().height()
-                        - child.dimensions.margin.bottom
-                        + child.dimensions.border.top
-                        + child.dimensions.padding.top
                 } else {
-                    cursor_y + child.dimensions.border.top + child.dimensions.padding.top
+                    0.0
                 };
+                let cy = cursor_y
+                    + child_offset_y
+                    + child.dimensions.border.top
+                    + child.dimensions.padding.top;
                 (cx, cy)
             };
             child.dimensions.content.origin = Point::new(child_x, child_y);
@@ -640,6 +786,7 @@ pub(crate) fn layout_block_children(
                 flex_cb.content.origin.x = child_origin_x;
                 flex_cb.content.origin.y = cursor_y - child.dimensions.margin.top;
                 let mut flex_float_ctx = FloatContext::new();
+                child.fixed_containing_block = Some(child_cb);
                 crate::flex_flow::layout_flex(child, &flex_cb, &mut flex_float_ctx);
                 layout_positioned_children_with_cb(child, &child_cb, &mut flex_float_ctx);
             } else if child_disp == Some(Display::Grid) || child_disp == Some(Display::InlineGrid) {
@@ -678,14 +825,22 @@ pub(crate) fn layout_block_children(
                     cursor_x += child_w;
                 }
             } else if is_empty_block_collapsing_through(child) {
+                if child.trimmed_margins.top {
+                    child.dimensions.margin.top = 0.0;
+                }
+                if child.trimmed_margins.bottom {
+                    child.dimensions.margin.bottom = 0.0;
+                }
                 let collapsed =
                     collapse_margins(child.dimensions.margin.top, child.dimensions.margin.bottom);
                 child.dimensions.margin.top = collapsed;
                 child.dimensions.margin.bottom = 0.0;
-                prev_margin_bottom = collapsed;
-                cursor_y = in_flow_bottom;
+                prev_margin_bottom = collapse_margins(prev_margin_bottom, collapsed);
             } else {
                 cursor_y = in_flow_bottom;
+                if child.trimmed_margins.bottom {
+                    child.dimensions.margin.bottom = 0.0;
+                }
                 prev_margin_bottom = child.dimensions.margin.bottom;
             }
         }
@@ -717,9 +872,20 @@ pub(crate) fn layout_block_children(
             || container_dims.padding.bottom > 0.0
             || box_establishes_bfc
             || !parent_height_is_auto;
-        if !parent_has_bottom_strut && in_flow_count > 0 {
+        let parent_has_bottom_trim = box_node
+            .style
+            .as_ref()
+            .map(|s| {
+                let mt = s.margin_trim();
+                mt.split_whitespace().any(|t| t == "block" || t == "block-end")
+            })
+            .unwrap_or(false);
+        if !parent_has_bottom_strut && in_flow_count > 0 && !parent_has_bottom_trim {
             box_node.dimensions.margin.bottom =
                 collapse_margins(box_node.dimensions.margin.bottom, prev_margin_bottom);
+        }
+        if box_node.trimmed_margins.bottom {
+            box_node.dimensions.margin.bottom = 0.0;
         }
     }
 }

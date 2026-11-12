@@ -65,6 +65,7 @@ pub fn format_css_length(
         mango_css::values::Length::MinContent => "min-content".to_string(),
         mango_css::values::Length::MaxContent => "max-content".to_string(),
         mango_css::values::Length::FitContent => "fit-content".to_string(),
+        mango_css::values::Length::Stretch => "stretch".to_string(),
         mango_css::values::Length::Calc(calc) => {
             if containing_block_width.is_none() && calc.has_percent {
                 let resolved_px = calc.px
@@ -125,13 +126,7 @@ pub fn format_css_length(
 }
 
 pub fn format_css_color(c: &Color) -> String {
-    if c.a == 255 {
-        format!("rgb({}, {}, {})", c.r, c.g, c.b)
-    } else if c.a == 0 {
-        "rgba(0, 0, 0, 0)".to_string()
-    } else {
-        format!("rgba({}, {}, {}, {})", c.r, c.g, c.b, c.a as f32 / 255.0)
-    }
+    mango_css::values::color::format_color_css(c)
 }
 
 pub fn format_border_style(s: mango_css::values::BorderStyle) -> &'static str {
@@ -146,6 +141,7 @@ pub fn format_border_style(s: mango_css::values::BorderStyle) -> &'static str {
         mango_css::values::BorderStyle::Ridge => "ridge",
         mango_css::values::BorderStyle::Inset => "inset",
         mango_css::values::BorderStyle::Outset => "outset",
+        mango_css::values::BorderStyle::Auto => "auto",
     }
 }
 
@@ -154,7 +150,7 @@ pub fn format_flex_alignment_overflow_custom(
     cb_w: Option<f32>,
     map: &mut std::collections::HashMap<String, String>,
 ) {
-    let jc_str = match style.justify_content {
+    let jc_str = match style.justify_content() {
         mango_css::values::JustifyContent::Normal => "normal",
         mango_css::values::JustifyContent::FlexStart => "flex-start",
         mango_css::values::JustifyContent::FlexEnd => "flex-end",
@@ -169,58 +165,19 @@ pub fn format_flex_alignment_overflow_custom(
     };
     map.insert("justify-content".to_string(), jc_str.to_string());
 
-    let ji_str = match style.justify_items {
-        mango_css::values::JustifyItems::Stretch => "stretch",
-        mango_css::values::JustifyItems::FlexStart => "flex-start",
-        mango_css::values::JustifyItems::FlexEnd => "flex-end",
-        mango_css::values::JustifyItems::Center => "center",
-        mango_css::values::JustifyItems::Baseline => "baseline",
-    };
+    let ji_str = style.justify_items().as_str();
     map.insert("justify-items".to_string(), ji_str.to_string());
 
-    let js_str = match style.justify_self {
-        mango_css::values::JustifySelf::Auto => "auto",
-        mango_css::values::JustifySelf::Stretch => "stretch",
-        mango_css::values::JustifySelf::FlexStart => "flex-start",
-        mango_css::values::JustifySelf::FlexEnd => "flex-end",
-        mango_css::values::JustifySelf::Center => "center",
-        mango_css::values::JustifySelf::Baseline => "baseline",
-    };
+    let js_str = style.justify_self().as_str();
     map.insert("justify-self".to_string(), js_str.to_string());
 
-    let ai_str = match style.align_items {
-        mango_css::values::AlignItems::Normal => "normal",
-        mango_css::values::AlignItems::Stretch => "stretch",
-        mango_css::values::AlignItems::FlexStart => "flex-start",
-        mango_css::values::AlignItems::FlexEnd => "flex-end",
-        mango_css::values::AlignItems::Center => "center",
-        mango_css::values::AlignItems::Baseline => "baseline",
-        mango_css::values::AlignItems::SafeCenter => "safe center",
-        mango_css::values::AlignItems::SafeFlexStart => "safe flex-start",
-        mango_css::values::AlignItems::SafeFlexEnd => "safe flex-end",
-        mango_css::values::AlignItems::SafeStart => "safe start",
-        mango_css::values::AlignItems::SafeEnd => "safe end",
-        mango_css::values::AlignItems::LastBaseline => "last baseline",
-    };
+    let ai_str = style.align_items().as_str();
     map.insert("align-items".to_string(), ai_str.to_string());
 
-    let as_str = match style.align_self {
-        mango_css::values::AlignSelf::Auto => "auto",
-        mango_css::values::AlignSelf::Stretch => "stretch",
-        mango_css::values::AlignSelf::FlexStart => "flex-start",
-        mango_css::values::AlignSelf::FlexEnd => "flex-end",
-        mango_css::values::AlignSelf::Center => "center",
-        mango_css::values::AlignSelf::Baseline => "baseline",
-        mango_css::values::AlignSelf::SafeCenter => "safe center",
-        mango_css::values::AlignSelf::SafeFlexStart => "safe flex-start",
-        mango_css::values::AlignSelf::SafeFlexEnd => "safe flex-end",
-        mango_css::values::AlignSelf::SafeStart => "safe start",
-        mango_css::values::AlignSelf::SafeEnd => "safe end",
-        mango_css::values::AlignSelf::LastBaseline => "last baseline",
-    };
+    let as_str = style.align_self().as_str();
     map.insert("align-self".to_string(), as_str.to_string());
 
-    let ac_str = match style.align_content {
+    let ac_str = match style.align_content() {
         mango_css::values::AlignContent::Normal => "normal",
         mango_css::values::AlignContent::Stretch => "stretch",
         mango_css::values::AlignContent::FlexStart => "flex-start",
@@ -232,9 +189,25 @@ pub fn format_flex_alignment_overflow_custom(
     };
     map.insert("align-content".to_string(), ac_str.to_string());
 
-    let rg = format_css_length(&style.row_gap, style.font_size, style.root_font_size, None);
+    let transform_str = if style.transform().is_identity() {
+        "none".to_string()
+    } else {
+        let m = style.transform().to_matrix();
+        format!(
+            "matrix({}, {}, {}, {}, {}, {})",
+            m[0], m[1], m[2], m[3], m[4], m[5]
+        )
+    };
+    map.insert("transform".to_string(), transform_str);
+
+    let rg = format_css_length(
+        &style.row_gap(),
+        style.font_size,
+        style.root_font_size,
+        None,
+    );
     let cg = format_css_length(
-        &style.column_gap,
+        &style.column_gap(),
         style.font_size,
         style.root_font_size,
         cb_w,
@@ -274,13 +247,7 @@ pub fn format_flex_alignment_overflow_custom(
             | mango_css::Value::Url(s) => s.clone(),
             mango_css::Value::Number(n) => format!("{}", n),
             mango_css::Value::Percentage(p) => format!("{}%", p),
-            mango_css::Value::Color(c) => {
-                if c.a == 255 {
-                    format!("rgb({}, {}, {})", c.r, c.g, c.b)
-                } else {
-                    format!("rgba({}, {}, {}, {})", c.r, c.g, c.b, c.a as f32 / 255.0)
-                }
-            }
+            mango_css::Value::Color(c) => mango_css::values::color::format_color_css(c),
             mango_css::Value::Length(l) => match l {
                 mango_css::values::Length::Px(px) => format!("{}px", px),
                 mango_css::values::Length::Percent(pct) => format!("{}%", pct),

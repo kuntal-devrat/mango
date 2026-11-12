@@ -84,18 +84,21 @@ fn get_form_control_pad_border_h(box_node: &LayoutBox, max_width: f32) -> f32 {
 fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f32 {
     if let crate::box_model::BoxType::TextNode(text) = &box_node.box_type {
         let style = box_node.style.as_ref();
-        let (font_size, is_bold, family_name) = if let Some(s) = style {
+        let (font_size, is_bold, family) = if let Some(s) = style {
             let bold = crate::inline_flow::is_bold_weight(s.font_weight, s.font_size);
-            (s.font_size, bold, s.font_family.clone())
+            (
+                s.font_size,
+                bold,
+                mango_render::FontFamily::from_css_name(&s.font_family),
+            )
         } else {
-            (14.0, false, "sans-serif".to_string())
+            (14.0, false, mango_render::FontFamily::SansSerif)
         };
         let weight = if is_bold {
             mango_render::FontWeight::Bold
         } else {
             mango_render::FontWeight::Regular
         };
-        let family = mango_render::FontFamily::from_css_name(&family_name);
         let preserves_spaces = style
             .map(|s| {
                 matches!(
@@ -115,6 +118,9 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
             weight,
             family,
         );
+        if w <= max_width || !text_to_measure.contains(|c: char| c.is_ascii_whitespace()) {
+            return w;
+        }
         let mut min_w = 0.0f32;
         for word in text_to_measure.split(|c: char| c.is_ascii_whitespace()) {
             if word.is_empty() {
@@ -124,7 +130,7 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
                 crate::inline_flow::measure_text_width_with_style(word, font_size, weight, family);
             min_w = min_w.max(ww);
         }
-        return w.min(max_width).max(min_w);
+        return w.min(max_width.max(min_w));
     }
     if let crate::box_model::BoxType::ReplacedElement {
         intrinsic_width, ..
@@ -155,7 +161,7 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
         } else {
             *intrinsic_width
         };
-        return w.min(max_width);
+        return w;
     }
 
     if let Some(s) = box_node.style.as_ref() {
@@ -187,7 +193,7 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
                 );
                 w = w.max(min_w);
             }
-            return w.min(max_width);
+            return w;
         }
 
         if matches!(
@@ -198,7 +204,7 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
             let root_font_size = s.root_font_size;
             let is_vertical_wm = s.writing_mode.is_vertical();
             let is_flex_dir_row = matches!(
-                s.flex_direction,
+                s.flex_direction(),
                 mango_css::values::FlexDirection::Row
                     | mango_css::values::FlexDirection::RowReverse
             );
@@ -209,9 +215,9 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
             };
             if is_row {
                 let gap_prop = if is_flex_dir_row {
-                    &s.column_gap
+                    &s.column_gap()
                 } else {
-                    &s.row_gap
+                    &s.row_gap()
                 };
                 let col_gap =
                     gap_prop.to_px_with_viewport(font_size, root_font_size, max_width, max_width);
@@ -258,7 +264,7 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
                 }
                 return sum_w.min(max_width);
             } else {
-                let is_multiline = s.flex_wrap != mango_css::values::FlexWrap::NoWrap;
+                let is_multiline = s.flex_wrap() != mango_css::values::FlexWrap::NoWrap;
                 let target_h = if is_multiline
                     && !matches!(
                         s.height,
@@ -294,14 +300,14 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
 
                 if is_multiline && target_content_h > 0.0 {
                     let gap_v = if is_flex_dir_row {
-                        &s.column_gap
+                        &s.column_gap()
                     } else {
-                        &s.row_gap
+                        &s.row_gap()
                     };
                     let gap_h = if is_flex_dir_row {
-                        &s.row_gap
+                        &s.row_gap()
                     } else {
-                        &s.column_gap
+                        &s.column_gap()
                     };
                     let row_gap = gap_v.to_px_with_viewport(
                         font_size,
@@ -406,7 +412,7 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
                     if num_cols > 1 {
                         sum_w += (num_cols - 1) as f32 * col_gap;
                     }
-                    return sum_w.min(max_width);
+                    return sum_w;
                 }
 
                 let mut max_w = 0.0f32;
@@ -472,7 +478,7 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
                     }
                 }
                 max_w = max_w.max(current_line_w);
-                return max_w.min(max_width);
+                return max_w;
             }
         }
 
@@ -533,7 +539,7 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
                         let w = crate::inline_flow::measure_text_width_with_style(
                             val, font_size, weight, family,
                         );
-                        return w.min(max_width);
+                        return w;
                     }
                     _ => {
                         let font_size =
@@ -680,7 +686,7 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
                 let (font_size, is_bold, family_name, letter_spacing) = if let Some(s) = style {
                     let bold = crate::inline_flow::is_bold_weight(s.font_weight, s.font_size);
                     let ls = s
-                        .letter_spacing
+                        .letter_spacing()
                         .to_px(s.font_size, s.root_font_size, max_width);
                     (s.font_size, bold, s.font_family.clone(), ls)
                 } else {
@@ -790,5 +796,5 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
             measured = measured.max(child_outer_w);
         }
     }
-    measured.min(max_width)
+    measured
 }

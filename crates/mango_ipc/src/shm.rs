@@ -34,6 +34,7 @@ pub struct ShmRingBuffer {
     capacity: usize,
     read_pos: AtomicUsize,
     write_pos: AtomicUsize,
+    write_lock: std::sync::Mutex<()>,
 }
 
 impl ShmRingBuffer {
@@ -47,6 +48,7 @@ impl ShmRingBuffer {
             capacity,
             read_pos: AtomicUsize::new(0),
             write_pos: AtomicUsize::new(0),
+            write_lock: std::sync::Mutex::new(()),
         }
     }
 
@@ -80,6 +82,9 @@ impl ShmRingBuffer {
         if data.len() > self.capacity {
             return Err(ShmError::RequestedTooLarge);
         }
+
+        let _guard = self.write_lock.lock().map_err(|_| ShmError::BufferFull)?;
+
         if self.available_write() < data.len() {
             return Err(ShmError::BufferFull);
         }
@@ -94,8 +99,9 @@ impl ShmRingBuffer {
         // 1. `self.buffer` holds `UnsafeCell<u8>`, explicitly permitting interior mutability via raw pointer.
         // 2. Both `ptr.add(start_idx)` for `first_chunk` bytes and `ptr` for `data.len() - first_chunk` bytes
         //    reside strictly within the allocated capacity bounds `[0, capacity)`.
-        // 3. `available_write()` verified sufficient unread capacity, preventing overlap with active reader regions.
-        // 4. `data` is an independent input slice and cannot alias the ring buffer memory.
+        // 3. `_guard` serializes concurrent writers, preventing write-offset overlap across threads.
+        // 4. `available_write()` verified sufficient unread capacity, preventing overlap with active reader regions.
+        // 5. `data` is an independent input slice and cannot alias the ring buffer memory.
         unsafe {
             std::ptr::copy_nonoverlapping(data.as_ptr(), ptr.add(start_idx), first_chunk);
             if data.len() > first_chunk {

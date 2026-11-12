@@ -4,6 +4,8 @@ use mango_core::Atom;
 use mango_css::computed::ComputedStyle;
 use mango_html::dom::NodeId;
 
+use crate::box_tree::CompactAttributes;
+
 /// A node in the style tree, holding computed style, optional DOM ID, and optional text payload.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StyledNode {
@@ -15,7 +17,7 @@ pub struct StyledNode {
     /// The element's tag name (e.g. "div", "img"), or None for text/document nodes.
     pub tag_name: Option<Atom>,
     /// Element attributes (e.g. "src", "width", "height").
-    pub attributes: Vec<(Atom, String)>,
+    pub attributes: CompactAttributes,
     pub children: Vec<StyledNode>,
 }
 
@@ -27,7 +29,7 @@ impl StyledNode {
             style: style.into(),
             text: None,
             tag_name: None,
-            attributes: Vec::new(),
+            attributes: CompactAttributes::new(),
             children: Vec::new(),
         }
     }
@@ -43,9 +45,15 @@ impl StyledNode {
             style: style.into(),
             text: Some(text),
             tag_name: None,
-            attributes: Vec::new(),
+            attributes: CompactAttributes::new(),
             children: Vec::new(),
         }
+    }
+
+    /// Looks up an attribute value by name (case-insensitive).
+    #[inline]
+    pub fn get_attribute(&self, name: &str) -> Option<&str> {
+        self.attributes.get(name)
     }
 
     /// Returns `true` if this styled node represents a text fragment.

@@ -6,7 +6,7 @@ use mango_net::{ResourceLoader, Url};
 use mango_render::{FontWeight, font_manager};
 
 use super::super::types::{
-    MAX_CONCURRENT_FETCHES, SUBRESOURCE_FETCH_TIMEOUT, assert_not_on_ui_thread, fetch_with_timeout,
+    MAX_CONCURRENT_FETCHES, SUBRESOURCE_FETCH_TIMEOUT, assert_not_on_ui_thread,
 };
 use std::sync::OnceLock;
 
@@ -88,9 +88,19 @@ fn collect_font_faces(
 
 pub fn load_web_fonts(loader: &ResourceLoader, base_url: Option<&Url>, stylesheets: &[Stylesheet]) {
     assert_not_on_ui_thread("load_web_fonts");
+    let trace = std::env::var_os("MANGO_PIPELINE_TRACE").is_some_and(|value| value == "1");
+    let load_started = std::time::Instant::now();
     let mut font_faces: Vec<mango_css::parser::FontFaceRule> = Vec::new();
     for sheet in stylesheets {
         collect_font_faces(&sheet.rules, &mut font_faces);
+    }
+    if trace {
+        eprintln!(
+            "[FONT LOAD TRACE] stage=discover sheets={} faces={} elapsed={:?}",
+            stylesheets.len(),
+            font_faces.len(),
+            load_started.elapsed()
+        );
     }
     if font_faces.is_empty() {
         return;
@@ -249,23 +259,12 @@ pub fn load_web_fonts(loader: &ResourceLoader, base_url: Option<&Url>, styleshee
             let base = base.clone();
             let url = url.clone();
             font_fetch_pool().spawn(move || {
-                match fetch_with_timeout(
-                    {
-                        let loader = loader.clone();
-                        let base = base.clone();
-                        let url = url.clone();
-                        move || loader.fetch_font_bytes(&base, &url)
-                    },
-                    SUBRESOURCE_FETCH_TIMEOUT,
-                ) {
-                    Ok(Ok(bytes)) => {
+                match loader.fetch_font_bytes(&base, &url) {
+                    Ok(bytes) => {
                         let _ = tx.send((url, bytes));
                     }
-                    Ok(Err(e)) => {
+                    Err(e) => {
                         log::warn!("Font fetch failed for {url}: {e}");
-                    }
-                    Err(msg) => {
-                        log::warn!("Font fetch timed out for {url}: {msg}");
                     }
                 }
             });
@@ -292,6 +291,9 @@ pub fn load_web_fonts(loader: &ResourceLoader, base_url: Option<&Url>, styleshee
             continue;
         };
         let face = &font_faces[face_idx];
+        let font_started = std::time::Instant::now();
+        let rss_before = if trace { process_rss_kib() } else { 0 };
+        let encoded_bytes = bytes.len();
         match font_manager().register_web_font(&face.font_family, weight, &bytes) {
             Ok(id) => {
                 log::info!(
@@ -300,6 +302,17 @@ pub fn load_web_fonts(loader: &ResourceLoader, base_url: Option<&Url>, styleshee
                     id,
                     weight
                 );
+                if trace {
+                    let rss_after = process_rss_kib();
+                    eprintln!(
+                        "[FONT LOAD TRACE] stage=register family={:?} weight={:?} encoded_bytes={} rss_delta={} KiB elapsed={:?}",
+                        face.font_family,
+                        weight,
+                        encoded_bytes,
+                        rss_after as isize - rss_before as isize,
+                        font_started.elapsed()
+                    );
+                }
             }
             Err(e) => {
                 log::warn!(
@@ -308,9 +321,39 @@ pub fn load_web_fonts(loader: &ResourceLoader, base_url: Option<&Url>, styleshee
                     face.src_url,
                     e
                 );
+                if trace {
+                    eprintln!(
+                        "[FONT LOAD TRACE] stage=register_failed family={:?} weight={:?} encoded_bytes={} elapsed={:?}",
+                        face.font_family,
+                        weight,
+                        encoded_bytes,
+                        font_started.elapsed()
+                    );
+                }
             }
         }
     }
+    if trace {
+        eprintln!(
+            "[FONT LOAD TRACE] stage=complete elapsed={:?}",
+            load_started.elapsed()
+        );
+    }
+}
+
+fn process_rss_kib() -> usize {
+    #[cfg(target_os = "linux")]
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        for line in status.lines() {
+            if let Some(value) = line.strip_prefix("VmRSS:")
+                && let Some(kib) = value.split_whitespace().next()
+                && let Ok(kib) = kib.parse()
+            {
+                return kib;
+            }
+        }
+    }
+    0
 }
 
 /// Helper: finds the comma separating metadata and payload in a data: URI,
@@ -571,8 +614,8 @@ pub fn collect_box_background_images(b: &mango_layout::box_tree::LayoutBox, out:
                 out.push(bg.clone());
             }
         }
-        if let Some(ref mask) = s.mask_image {
-            out.push(mask.clone());
+        if let Some(mask) = s.mask_image() {
+            out.push(mask.to_string());
         }
     }
     for c in &b.children {

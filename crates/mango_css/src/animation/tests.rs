@@ -124,12 +124,12 @@ fn test_animation_engine_advances_and_finishes() {
     engine.advance(50.0);
     let mut style = ComputedStyle::default();
     engine.apply(node, &mut style);
-    assert_eq!(style.transform.0[0], TransformFunction::TranslateX(100.0));
+    assert_eq!(style.transform().0[0], TransformFunction::TranslateX(100.0));
 
     engine.advance(60.0);
     let mut style = ComputedStyle::default();
     engine.apply(node, &mut style);
-    assert_eq!(style.transform.0[0], TransformFunction::TranslateX(200.0));
+    assert_eq!(style.transform().0[0], TransformFunction::TranslateX(200.0));
 
     let events = engine.drain_events();
     assert!(events.iter().any(|e| e.kind == AnimationEventKind::Start));
@@ -142,16 +142,16 @@ fn test_transition_engine_interpolates_and_emits_end() {
     let mut engine = TransitionEngine::new();
 
     let old = ComputedStyle::default();
-    let new = ComputedStyle {
+    let mut new = ComputedStyle {
         opacity: 1.0,
-        transitions: vec![Transition {
-            property: "opacity".to_string(),
-            duration_ms: 100.0,
-            timing: TimingFunction::Linear,
-            delay_ms: 0.0,
-        }],
         ..Default::default()
     };
+    new.rare_animation_mut().transitions = vec![Transition {
+        property: "opacity".to_string(),
+        duration_ms: 100.0,
+        timing: TimingFunction::Linear,
+        delay_ms: 0.0,
+    }];
     let old = ComputedStyle {
         opacity: 0.0,
         ..old
@@ -183,7 +183,11 @@ fn test_parse_transition_and_animation_shorthands() {
     let rules = &sheet.rules;
     assert_eq!(rules.len(), 1);
     if let Rule::Style(rule) = &rules[0] {
-        let mut names: Vec<String> = rule.declarations.iter().map(|d| d.name.clone()).collect();
+        let mut names: Vec<String> = rule
+            .declarations
+            .iter()
+            .map(|d| d.name.to_string())
+            .collect();
         names.sort();
         assert!(names.contains(&"transition-property".to_string()));
         assert!(names.contains(&"transition-duration".to_string()));
@@ -298,4 +302,116 @@ fn test_scroll_driven_and_view_driven_animation() {
     engine.apply(node_view, &mut style_view);
     assert_eq!(style_view.width, Length::Px(250.0));
     assert_eq!(style_view.opacity, 0.5);
+}
+
+#[test]
+fn test_layout_free_animation_detection() {
+    // Skeleton loaders animate background-position, which is painted from the
+    // existing layout tree: it must not force a full relayout every frame, but it
+    // is not compositor-only either.
+    let sheet = parse_stylesheet(
+        r#"
+            @keyframes shimmer {
+                0% { background-position: -200px 0; }
+                100% { background-position: 200px 0; }
+            }
+            @keyframes fade {
+                0% { color: #000; box-shadow: 0 0 0 #000; }
+                100% { color: #fff; box-shadow: 0 0 8px #000; }
+            }
+            @keyframes grow {
+                0% { width: 10px; }
+                100% { width: 90px; }
+            }
+            "#,
+    );
+    let keyframes = collect_keyframes(std::iter::once(&sheet));
+    assert!(keyframes.get("shimmer").unwrap().is_layout_free());
+    assert!(!keyframes.get("shimmer").unwrap().is_composited_only());
+    assert!(keyframes.get("fade").unwrap().is_layout_free());
+    assert!(!keyframes.get("grow").unwrap().is_layout_free());
+
+    // A single geometry-changing animation disables the paint-only fast path for
+    // the whole frame, so mixed pages stay correct.
+    let mut state = AnimationState::new();
+    state.animations.set_keyframes(keyframes);
+    state.animations.start(
+        NodeId::from_raw(1),
+        &Animation {
+            name: "shimmer".into(),
+            duration_ms: 1000.0,
+            ..Default::default()
+        },
+    );
+    assert!(state.is_layout_free());
+    state.animations.start(
+        NodeId::from_raw(2),
+        &Animation {
+            name: "grow".into(),
+            duration_ms: 1000.0,
+            ..Default::default()
+        },
+    );
+    assert!(!state.is_layout_free());
+}
+
+#[test]
+fn test_composited_animation_detection() {
+    let sheet = parse_stylesheet(
+        r#"
+            @keyframes slide-in {
+                0% { transform: translateX(0px); opacity: 0; }
+                100% { transform: translateX(100px); opacity: 1; }
+            }
+            @keyframes expand-width {
+                0% { width: 100px; }
+                100% { width: 300px; }
+            }
+            "#,
+    );
+    let keyframes = collect_keyframes(std::iter::once(&sheet));
+    assert!(keyframes.get("slide-in").unwrap().is_composited_only());
+    assert!(!keyframes.get("expand-width").unwrap().is_composited_only());
+
+    let mut state = AnimationState::new();
+    state.animations.set_keyframes(keyframes);
+
+    let node1 = NodeId::from_raw(1);
+    let anim_spec1 = Animation {
+        name: "slide-in".into(),
+        duration_ms: 1000.0,
+        ..Default::default()
+    };
+    state.animations.start(node1, &anim_spec1);
+    assert!(state.animations.is_animating());
+    assert!(state.animations.is_composited_only());
+    assert!(state.is_composited_only());
+
+    // If an in-flight transition animates 'opacity', it remains composited
+    let mut old_style = ComputedStyle::default();
+    let mut new_style = ComputedStyle::default();
+    old_style.opacity = 0.0;
+    new_style.opacity = 1.0;
+    new_style.rare_animation_mut().transitions = vec![Transition {
+        property: "opacity".into(),
+        duration_ms: 500.0,
+        ..Default::default()
+    }];
+    state.transitions.retarget(node1, &old_style, &new_style);
+    assert!(state.transitions.is_composited_only());
+    assert!(state.is_composited_only());
+
+    // If a non-composited transition starts (e.g. width), fast-path turns off
+    let mut old_layout = ComputedStyle::default();
+    let mut new_layout = ComputedStyle::default();
+    old_layout.width = Length::Px(10.0);
+    new_layout.width = Length::Px(50.0);
+    new_layout.rare_animation_mut().transitions = vec![Transition {
+        property: "width".into(),
+        duration_ms: 500.0,
+        ..Default::default()
+    }];
+    state.transitions.retarget(NodeId::from_raw(2), &old_layout, &new_layout);
+    assert!(!state.transitions.is_composited_only());
+    assert!(!state.is_composited_only());
 }

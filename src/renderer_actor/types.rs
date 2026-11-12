@@ -53,6 +53,8 @@ pub enum RendererCommand {
     },
     /// Keyboard event routing.
     InputKey { event: KeyEvent },
+    /// Tab visibility change (pause rAF/layout when hidden).
+    SetVisibility { visible: bool },
     /// Cleanly terminate the isolated renderer process.
     Shutdown,
 }
@@ -104,7 +106,9 @@ impl RendererActorHandle {
     /// Spawns a dedicated OS thread running the sandboxed Renderer process communicating via IPC.
     pub fn spawn(process_id: u32) -> Self {
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<RendererCommand>();
-        let (result_tx, result_rx) = std::sync::mpsc::channel::<RendererResult>();
+        // Bounded result channel: allow non-frame messages (title, navigation, console)
+        // to buffer while frames use try_send so the worker thread never deadlocks.
+        let (result_tx, result_rx) = std::sync::mpsc::sync_channel::<RendererResult>(8);
         let (browser_ep, renderer_ep) = IpcEndpoint::create_pair();
         let is_busy = Arc::new(AtomicBool::new(false));
         let worker_busy = is_busy.clone();
@@ -172,6 +176,11 @@ impl RendererActorHandle {
         });
     }
 
+    /// Updates the tab visibility state (pauses rAF/layout when hidden).
+    pub fn set_visibility(&self, visible: bool) {
+        let _ = self.cmd_tx.send(RendererCommand::SetVisibility { visible });
+    }
+
     /// Dispatches a keyboard event to the isolated renderer.
     pub fn input_key(&self, event: KeyEvent) {
         let _ = self.cmd_tx.send(RendererCommand::InputKey { event });
@@ -187,6 +196,12 @@ impl RendererActorHandle {
         let _ = self.cmd_tx.send(RendererCommand::Shutdown);
         self.ipc_endpoint.close();
         if let Some(handle) = self.worker.take() {
+            // The bounded frame queue may be full while the worker is trying
+            // to publish its last frame. Drain until it can observe Shutdown.
+            while !handle.is_finished() {
+                while self.result_rx.try_recv().is_ok() {}
+                std::thread::sleep(Duration::from_millis(1));
+            }
             let _ = handle.join();
         }
     }

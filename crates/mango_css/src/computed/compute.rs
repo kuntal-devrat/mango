@@ -102,31 +102,51 @@ pub fn compute_style_with_shadow_and_part_indexes(
         style.line_height = parent.line_height;
         style.text_align = parent.text_align;
         style.text_transform = parent.text_transform;
-        style.letter_spacing = parent.letter_spacing;
-        style.word_spacing = parent.word_spacing;
-        style.text_indent = parent.text_indent;
         style.direction = parent.direction;
         style.visibility = parent.visibility;
         style.white_space = parent.white_space;
         style.list_style_type = parent.list_style_type;
         style.list_style_position = parent.list_style_position;
         style.cursor = parent.cursor;
-        style.border_collapse = parent.border_collapse;
-        style.border_spacing = parent.border_spacing;
-        style.caption_side = parent.caption_side;
         style.writing_mode = parent.writing_mode;
-        style.scrollbar_width = parent.scrollbar_width;
-        style.scrollbar_color = parent.scrollbar_color;
-        style.word_break = parent.word_break;
-        style.overflow_wrap = parent.overflow_wrap;
-        style.hyphens = parent.hyphens;
-        style.text_emphasis_style = parent.text_emphasis_style.clone();
-        style.text_emphasis_color = parent.text_emphasis_color;
-        style.font_feature_settings = parent.font_feature_settings.clone();
-        style.font_variation_settings = parent.font_variation_settings.clone();
-        style.accent_color = parent.accent_color;
-        style.quotes = parent.quotes.clone();
-        style.text_wrap = parent.text_wrap;
+
+        if let Some(parent_text) = &parent.rare_text {
+            let rare = style.rare_text_mut();
+            rare.letter_spacing = parent_text.letter_spacing;
+            rare.word_spacing = parent_text.word_spacing;
+            rare.text_indent = parent_text.text_indent;
+            rare.word_break = parent_text.word_break;
+            rare.overflow_wrap = parent_text.overflow_wrap;
+            rare.hyphens = parent_text.hyphens;
+            rare.text_emphasis_style = parent_text.text_emphasis_style.clone();
+            rare.text_emphasis_color = parent_text.text_emphasis_color;
+            rare.font_feature_settings = parent_text.font_feature_settings.clone();
+            rare.font_variation_settings = parent_text.font_variation_settings.clone();
+            rare.quotes = parent_text.quotes.clone();
+            rare.text_wrap = parent_text.text_wrap;
+        }
+
+        if let Some(parent_layout) = &parent.rare_layout {
+            if parent_layout.border_collapse != crate::values::BorderCollapse::Separate
+                || parent_layout.border_spacing != 0.0
+                || parent_layout.caption_side != crate::values::CaptionSide::Top
+                || parent_layout.scrollbar_width != crate::values::ScrollbarWidth::Auto
+                || parent_layout.scrollbar_color.is_some()
+            {
+                let rare = style.rare_layout_mut();
+                rare.border_collapse = parent_layout.border_collapse;
+                rare.border_spacing = parent_layout.border_spacing;
+                rare.caption_side = parent_layout.caption_side;
+                rare.scrollbar_width = parent_layout.scrollbar_width;
+                rare.scrollbar_color = parent_layout.scrollbar_color;
+            }
+        }
+
+        if let Some(parent_box) = &parent.rare_box {
+            if parent_box.accent_color.is_some() {
+                style.rare_box_mut().accent_color = parent_box.accent_color;
+            }
+        }
     }
 
     // Collect custom properties defined directly on this element
@@ -195,37 +215,56 @@ pub fn compute_style_with_shadow_and_part_indexes(
     }
 
     // Pre-resolve custom property var(--*) references in cascaded declarations.
-    let mut resolved_cascaded: HashMap<String, Value> = HashMap::with_capacity(cascaded.len());
+    //
+    // Almost no declaration on a typical page is a custom property or references
+    // var(), so the resolved map would be an exact copy of the cascade result.
+    // Copying it duplicated every declaration (string key plus value clone) for
+    // every element; when nothing needs resolving the cascade map is reused
+    // instead. Anything that *does* contain custom properties still goes through
+    // the resolving copy below.
+    let mut cascaded = cascaded;
+    let needs_var_pass = cascaded
+        .iter()
+        .any(|(prop, val)| prop.starts_with("--") || value_has_vars(val));
     let mut visited = HashSet::new();
-    for (prop, val) in &cascaded {
-        if prop.starts_with("--") {
-            resolved_cascaded.insert(prop.clone(), val.clone());
-            continue;
-        }
-        if !value_has_vars(val) {
-            resolved_cascaded.insert(prop.clone(), val.clone());
-        } else {
-            visited.clear();
-            let resolved = if style.local_custom_properties.is_empty() {
-                resolve_value_vars(val, &style.custom_properties, &mut visited)
+    let mut resolved_cascaded: HashMap<String, Value> = if needs_var_pass {
+        let mut resolved: HashMap<String, Value> = HashMap::with_capacity(cascaded.len());
+        for (prop, val) in &cascaded {
+            if prop.starts_with("--") {
+                resolved.insert(prop.clone(), val.clone());
+                continue;
+            }
+            if !value_has_vars(val) {
+                resolved.insert(prop.clone(), val.clone());
             } else {
-                resolve_value_vars_with_local(
-                    val,
-                    &style.local_custom_properties,
-                    &style.custom_properties,
-                    &mut visited,
-                )
-            };
-            if let Some(resolved_val) = resolved {
-                resolved_cascaded.insert(prop.clone(), resolved_val);
-            } else {
-                // CSS Custom Properties Level 1 § 3.2: If a custom property cannot be resolved
-                // (e.g. references an unset variable without a fallback, or has a cycle),
-                // the declaration is invalid at computed-value time, which resolves as 'unset'.
-                resolved_cascaded.insert(prop.clone(), Value::Keyword("unset".to_string()));
+                visited.clear();
+                let resolved_val = if style.local_custom_properties.is_empty() {
+                    resolve_value_vars(val, &style.custom_properties, &mut visited)
+                } else {
+                    resolve_value_vars_with_local(
+                        val,
+                        &style.local_custom_properties,
+                        &style.custom_properties,
+                        &mut visited,
+                    )
+                };
+                if let Some(resolved_val) = resolved_val {
+                    resolved.insert(prop.clone(), resolved_val);
+                } else {
+                    // CSS Custom Properties Level 1 § 3.2: If a custom property cannot be resolved
+                    // (e.g. references an unset variable without a fallback, or has a cycle),
+                    // the declaration is invalid at computed-value time, which resolves as 'unset'.
+                    resolved.insert(prop.clone(), Value::Keyword("unset".to_string()));
+                }
             }
         }
-    }
+        resolved
+    } else {
+        // Left empty on purpose: the custom-property re-resolution pass further
+        // below only acts on declarations this branch has proven absent, so an
+        // empty map is equivalent to iterating the original entries.
+        std::mem::take(&mut cascaded)
+    };
 
     expand_deferred_shorthands(&mut resolved_cascaded);
 
@@ -233,7 +272,7 @@ pub fn compute_style_with_shadow_and_part_indexes(
 
     // Apply keyframe animation styles
     // Per CSS Cascade 4 § 3, animation declarations are overridden by !important author declarations.
-    let animations = style.animations.clone();
+    let animations = style.animations().to_vec();
     let mut animated_custom_props = false;
     for anim in &animations {
         let anim_name = &anim.name;
@@ -241,17 +280,28 @@ pub fn compute_style_with_shadow_and_part_indexes(
             continue;
         }
         let progress = if anim.duration_ms > 0.0 && anim.delay_ms < 0.0 {
-            (-anim.delay_ms / anim.duration_ms).clamp(0.0, 1.0)
+            let normalized_time = (-anim.delay_ms / anim.duration_ms).clamp(0.0, 1.0);
+            anim.timing.sample(normalized_time)
         } else {
             0.0
         };
         let decls_opt = if let Some(kf_reg) = author_index.keyframe_rules.get(anim_name) {
             let kf = crate::animation::Keyframes::from_rule(&kf_reg.keyframes);
-            Some(kf.sample_with_underlying(progress, Some(&resolved_cascaded)))
+            Some(kf.sample_with_composition(
+                progress,
+                Some(&resolved_cascaded),
+                anim.composition,
+                parent_style,
+            ))
         } else if let Some(shadow) = shadow_index {
             shadow.keyframe_rules.get(anim_name).map(|kf_reg| {
                 let kf = crate::animation::Keyframes::from_rule(&kf_reg.keyframes);
-                kf.sample_with_underlying(progress, Some(&resolved_cascaded))
+                kf.sample_with_composition(
+                    progress,
+                    Some(&resolved_cascaded),
+                    anim.composition,
+                    parent_style,
+                )
             })
         } else {
             None
@@ -362,23 +412,19 @@ pub fn compute_pseudo_style_with_shadow_index(
         line_height: host_style.line_height,
         text_align: host_style.text_align,
         text_transform: host_style.text_transform,
-        letter_spacing: host_style.letter_spacing,
-        word_spacing: host_style.word_spacing,
-        text_indent: host_style.text_indent,
         visibility: host_style.visibility,
         white_space: host_style.white_space,
         cursor: host_style.cursor,
-        word_break: host_style.word_break,
-        overflow_wrap: host_style.overflow_wrap,
-        hyphens: host_style.hyphens,
-        text_emphasis_style: host_style.text_emphasis_style.clone(),
-        text_emphasis_color: host_style.text_emphasis_color,
-        font_feature_settings: host_style.font_feature_settings.clone(),
-        font_variation_settings: host_style.font_variation_settings.clone(),
-        accent_color: host_style.accent_color,
-        quotes: host_style.quotes.clone(),
         custom_properties: Arc::clone(&host_style.custom_properties),
         display: Display::Inline,
+        rare_text: host_style.rare_text.as_ref().map(|t| {
+            let mut text = (**t).clone();
+            text.counter_reset.clear();
+            text.counter_increment.clear();
+            text.content = None;
+            text.content_items = None;
+            Arc::new(text)
+        }),
         ..Default::default()
     };
 
@@ -477,7 +523,7 @@ fn expand_deferred_shorthands(resolved_cascaded: &mut HashMap<String, Value>) {
     for (prop, val) in shorthand_props {
         let decl = crate::properties::Declaration::new(prop, val, false);
         for expanded in decl.expand_shorthand() {
-            resolved_cascaded.insert(expanded.name, expanded.value);
+            resolved_cascaded.insert(expanded.name.to_string(), expanded.value);
         }
     }
 }

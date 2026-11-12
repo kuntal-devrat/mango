@@ -148,6 +148,19 @@ pub struct ScopeDef<'a> {
     pub scoping_element: Option<mango_html::dom::NodeId>,
 }
 
+/// Expands a list of CSS declarations into longhands for fast matching.
+pub fn expand_rule_declarations(declarations: &[Declaration]) -> Arc<[Declaration]> {
+    let mut expanded = Vec::with_capacity(declarations.len());
+    for decl in declarations {
+        if decl.is_shorthand() {
+            expanded.extend(decl.expand_shorthand_ref());
+        } else {
+            expanded.push(decl.clone());
+        }
+    }
+    Arc::from(expanded)
+}
+
 /// An indexed style rule for accelerated lookup.
 #[derive(Debug, Clone)]
 pub struct IndexedRule<'a> {
@@ -156,6 +169,7 @@ pub struct IndexedRule<'a> {
     pub source_order: usize,
     pub layer_path: Arc<[u32]>,
     pub scope_chain: Arc<[ScopeDef<'a>]>,
+    pub expanded_declarations: Arc<[Declaration]>,
 }
 
 /// A registered CSS property declaration (from `@property`).
@@ -186,6 +200,9 @@ pub struct IndexedContainerRule<'a> {
     pub style_rule: &'a StyleRule,
     pub origin: Origin,
     pub source_order: usize,
+    pub expanded_declarations: Arc<[Declaration]>,
+    pub layer_path: Arc<[u32]>,
+    pub scope_chain: Arc<[ScopeDef<'a>]>,
 }
 
 /// A candidate key selector extracted from compound or :is()/:where() selectors.

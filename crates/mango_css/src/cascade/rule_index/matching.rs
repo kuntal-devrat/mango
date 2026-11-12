@@ -13,11 +13,18 @@ pub(crate) use super::container::find_container_size_for_node;
 use super::index::RuleIndex;
 pub(crate) use super::scope::*;
 
-static EMPTY_LAYER_PATH: std::sync::LazyLock<std::sync::Arc<[u32]>> =
-    std::sync::LazyLock::new(|| std::sync::Arc::from([]));
+#[inline]
+fn get_case_insensitive<'a, V>(map: &'a HashMap<String, V>, key: &str) -> Option<&'a V> {
+    if key.bytes().any(|b| b.is_ascii_uppercase()) {
+        map.get(&key.to_ascii_lowercase())
+    } else {
+        map.get(key)
+    }
+}
 
 pub(crate) fn apply_style_rule(
     style_rule: &StyleRule,
+    expanded_declarations: &[crate::properties::Declaration],
     node_id: NodeId,
     doc: &Document,
     origin: Origin,
@@ -117,39 +124,20 @@ pub(crate) fn apply_style_rule(
     if let Some(specificity) = max_specificity {
         let is_visited_only = !non_visited_match;
         let mut decl_idx = 0;
-        for decl in &style_rule.declarations {
-            if decl.is_shorthand() {
-                for expanded in decl.expand_shorthand_ref() {
-                    // CSS Selectors 4 § 4.1: Styling of :visited is restricted to color properties only.
-                    if is_visited_only && !is_allowed_visited_property(&expanded.name) {
-                        continue;
-                    }
-                    decl_idx += 1;
-                    out.push(MatchedDeclaration {
-                        declaration: expanded,
-                        specificity,
-                        origin,
-                        source_order: rule_source_order * 1000 + decl_idx,
-                        layer_path: std::sync::Arc::clone(layer_path),
-                        rule_id: rule_source_order,
-                        scope_proximity,
-                    });
-                }
-            } else {
-                if is_visited_only && !is_allowed_visited_property(&decl.name) {
-                    continue;
-                }
-                decl_idx += 1;
-                out.push(MatchedDeclaration {
-                    declaration: decl.clone(),
-                    specificity,
-                    origin,
-                    source_order: rule_source_order * 1000 + decl_idx,
-                    layer_path: std::sync::Arc::clone(layer_path),
-                    rule_id: rule_source_order,
-                    scope_proximity,
-                });
+        for decl in expanded_declarations {
+            if is_visited_only && !is_allowed_visited_property(&decl.name) {
+                continue;
             }
+            decl_idx += 1;
+            out.push(MatchedDeclaration {
+                declaration: decl.clone(),
+                specificity,
+                origin,
+                source_order: rule_source_order * 1000 + decl_idx,
+                layer_path: std::sync::Arc::clone(layer_path),
+                rule_id: rule_source_order,
+                scope_proximity,
+            });
         }
     }
 }
@@ -182,28 +170,60 @@ fn is_allowed_visited_property(prop: &str) -> bool {
     )
 }
 
+thread_local! {
+    static SEEN_RULES_POOL: std::cell::RefCell<HashSet<usize>> =
+        std::cell::RefCell::new(HashSet::with_capacity(128));
+}
+
+fn with_seen_rules<R>(f: impl FnOnce(&mut HashSet<usize>) -> R) -> R {
+    SEEN_RULES_POOL.with(|cell| {
+        if let Ok(mut set) = cell.try_borrow_mut() {
+            set.clear();
+            f(&mut *set)
+        } else {
+            let mut fallback = HashSet::with_capacity(32);
+            f(&mut fallback)
+        }
+    })
+}
+
 pub(crate) fn collect_matches_for_node<'a>(
     index: &RuleIndex<'a>,
     node_id: NodeId,
     doc: &Document,
     elem: &ElementData,
-    _source_order: &mut usize,
+    source_order: &mut usize,
     out: &mut Vec<MatchedDeclaration>,
 ) {
-    let mut seen_rules: HashSet<usize> = HashSet::with_capacity(32);
+    collect_matches_for_node_with_filter(index, node_id, doc, elem, source_order, None, out);
+}
 
-    // Fast BloomFilter of ancestors for O(1) early rejection of ancestor selectors
-    let mut bloom = selectors::bloom::BloomFilter::default();
-    let mut cur = doc.get(node_id).and_then(|n| n.parent);
-    while let Some(pid) = cur {
-        let p_elem = crate::selectors::servo::MangoElement { node_id: pid, doc };
-        selectors::Element::add_element_unique_hashes(&p_elem, &mut bloom);
-        cur = doc
-            .get(pid)
-            .and_then(|n| n.parent)
-            .or_else(|| doc.get_host_for_shadow_root(pid));
-    }
-    let filter = Some(&bloom);
+pub(crate) fn collect_matches_for_node_with_filter<'a>(
+    index: &RuleIndex<'a>,
+    node_id: NodeId,
+    doc: &Document,
+    elem: &ElementData,
+    _source_order: &mut usize,
+    explicit_filter: Option<&selectors::bloom::BloomFilter>,
+    out: &mut Vec<MatchedDeclaration>,
+) {
+    with_seen_rules(|seen_rules| {
+        let mut local_bloom;
+        let filter = if let Some(f) = explicit_filter {
+            Some(f)
+        } else {
+            local_bloom = selectors::bloom::BloomFilter::default();
+            let mut cur = doc.get(node_id).and_then(|n| n.parent);
+            while let Some(pid) = cur {
+                let p_elem = crate::selectors::servo::MangoElement { node_id: pid, doc };
+                selectors::Element::add_element_unique_hashes(&p_elem, &mut local_bloom);
+                cur = doc
+                    .get(pid)
+                    .and_then(|n| n.parent)
+                    .or_else(|| doc.get_host_for_shadow_root(pid));
+            }
+            Some(&local_bloom)
+        };
 
     // 0. Root rules (only for <html>)
     if elem.tag_name.eq_ignore_ascii_case("html") {
@@ -211,6 +231,7 @@ pub(crate) fn collect_matches_for_node<'a>(
             if seen_rules.insert(cand.source_order) {
                 apply_style_rule(
                     cand.style_rule,
+                    &cand.expanded_declarations,
                     node_id,
                     doc,
                     cand.origin,
@@ -229,6 +250,7 @@ pub(crate) fn collect_matches_for_node<'a>(
         if seen_rules.insert(cand.source_order) {
             apply_style_rule(
                 cand.style_rule,
+                &cand.expanded_declarations,
                 node_id,
                 doc,
                 cand.origin,
@@ -242,12 +264,12 @@ pub(crate) fn collect_matches_for_node<'a>(
     }
 
     // 2. Tag name bucket
-    let tag_lower = elem.tag_name.to_ascii_lowercase();
-    if let Some(rules) = index.tag_rules.get(&tag_lower) {
+    if let Some(rules) = get_case_insensitive(&index.tag_rules, &elem.tag_name) {
         for cand in rules {
             if seen_rules.insert(cand.source_order) {
                 apply_style_rule(
                     cand.style_rule,
+                    &cand.expanded_declarations,
                     node_id,
                     doc,
                     cand.origin,
@@ -269,6 +291,7 @@ pub(crate) fn collect_matches_for_node<'a>(
             if seen_rules.insert(cand.source_order) {
                 apply_style_rule(
                     cand.style_rule,
+                    &cand.expanded_declarations,
                     node_id,
                     doc,
                     cand.origin,
@@ -289,6 +312,7 @@ pub(crate) fn collect_matches_for_node<'a>(
                 if seen_rules.insert(cand.source_order) {
                     apply_style_rule(
                         cand.style_rule,
+                        &cand.expanded_declarations,
                         node_id,
                         doc,
                         cand.origin,
@@ -305,12 +329,12 @@ pub(crate) fn collect_matches_for_node<'a>(
 
     // 4.5 Attribute buckets
     for (attr_name, _) in &elem.attributes {
-        let attr_lower = attr_name.to_ascii_lowercase();
-        if let Some(rules) = index.attr_rules.get(&attr_lower) {
+        if let Some(rules) = get_case_insensitive(&index.attr_rules, attr_name) {
             for cand in rules {
                 if seen_rules.insert(cand.source_order) {
                     apply_style_rule(
                         cand.style_rule,
+                        &cand.expanded_declarations,
                         node_id,
                         doc,
                         cand.origin,
@@ -326,31 +350,41 @@ pub(crate) fn collect_matches_for_node<'a>(
     }
 
     // 5. Container rules
-    let mut cached_container_sizes: HashMap<Option<String>, Option<(f32, f32)>> = HashMap::new();
-    for cand in &index.container_rules {
-        if seen_rules.insert(cand.source_order) {
-            let size = *cached_container_sizes
-                .entry(cand.name.clone())
-                .or_insert_with(|| {
-                    index.find_container_size_for_node(node_id, doc, cand.name.as_deref())
-                });
-            if let Some((cw, ch)) = size
-                && matches_container_query(&cand.query, cw, ch)
-            {
-                apply_style_rule(
-                    cand.style_rule,
-                    node_id,
-                    doc,
-                    cand.origin,
-                    &EMPTY_LAYER_PATH,
-                    &[],
-                    cand.source_order,
-                    filter,
-                    out,
-                );
+    if !index.container_rules.is_empty() {
+        let mut cached_container_sizes: smallvec::SmallVec<[(Option<&str>, Option<(f32, f32)>); 4]> =
+            smallvec::SmallVec::new();
+        for cand in &index.container_rules {
+            if seen_rules.insert(cand.source_order) {
+                let cand_name = cand.name.as_deref();
+                let size = if let Some((_, sz)) =
+                    cached_container_sizes.iter().find(|(name, _)| *name == cand_name)
+                {
+                    *sz
+                } else {
+                    let sz = index.find_container_size_for_node(node_id, doc, cand_name);
+                    cached_container_sizes.push((cand_name, sz));
+                    sz
+                };
+                if let Some((cw, ch)) = size
+                    && matches_container_query(&cand.query, cw, ch)
+                {
+                    apply_style_rule(
+                        cand.style_rule,
+                        &cand.expanded_declarations,
+                        node_id,
+                        doc,
+                        cand.origin,
+                        &cand.layer_path,
+                        &cand.scope_chain,
+                        cand.source_order,
+                        filter,
+                        out,
+                    );
+                }
             }
         }
     }
+    });
 }
 
 pub(crate) fn collect_part_matches_for_node<'a>(
@@ -360,34 +394,36 @@ pub(crate) fn collect_part_matches_for_node<'a>(
     source_order: &mut usize,
     out: &mut Vec<MatchedDeclaration>,
 ) {
-    let mut seen_rules = HashSet::with_capacity(16);
-    for cand in &index.universal_rules {
-        let is_part_rule = cand.style_rule.selectors.selectors.iter().any(|s| {
-            let subject = if let Some((_, compound)) = s.tail.last() {
-                compound
-            } else {
-                &s.head
-            };
-            subject.has_part_pseudo()
-        });
-        if !is_part_rule {
-            continue;
+    with_seen_rules(|seen_rules| {
+        for cand in &index.universal_rules {
+            let is_part_rule = cand.style_rule.selectors.selectors.iter().any(|s| {
+                let subject = if let Some((_, compound)) = s.tail.last() {
+                    compound
+                } else {
+                    &s.head
+                };
+                subject.has_part_pseudo()
+            });
+            if !is_part_rule {
+                continue;
+            }
+            if !seen_rules.insert(cand.source_order) {
+                continue;
+            }
+            apply_style_rule(
+                cand.style_rule,
+                &cand.expanded_declarations,
+                node_id,
+                doc,
+                cand.origin,
+                &cand.layer_path,
+                &cand.scope_chain,
+                *source_order + cand.source_order,
+                None,
+                out,
+            );
         }
-        if !seen_rules.insert(cand.source_order) {
-            continue;
-        }
-        apply_style_rule(
-            cand.style_rule,
-            node_id,
-            doc,
-            cand.origin,
-            &cand.layer_path,
-            &cand.scope_chain,
-            *source_order + cand.source_order,
-            None,
-            out,
-        );
-    }
+    });
 }
 
 pub(crate) fn collect_pseudo_matches_for_node<'a>(
@@ -398,8 +434,14 @@ pub(crate) fn collect_pseudo_matches_for_node<'a>(
     _source_order: &mut usize,
     out: &mut Vec<MatchedDeclaration>,
 ) {
-    let pseudo_lower = pseudo.to_ascii_lowercase();
-    let Some(bucket) = index.pseudo_rules.get(&pseudo_lower) else {
+    let pseudo_lower;
+    let pseudo_name: &str = if pseudo.bytes().any(|b| b.is_ascii_uppercase()) {
+        pseudo_lower = pseudo.to_ascii_lowercase();
+        &pseudo_lower
+    } else {
+        pseudo
+    };
+    let Some(bucket) = index.pseudo_rules.get(pseudo_name) else {
         return;
     };
 
@@ -410,170 +452,41 @@ pub(crate) fn collect_pseudo_matches_for_node<'a>(
         return;
     };
 
-    let mut seen_rules: HashSet<usize> = HashSet::new();
-
-    let mut check_cand = |cand: &IndexedRule<'a>, out: &mut Vec<MatchedDeclaration>| {
-        if !seen_rules.insert(cand.source_order) {
-            return;
-        }
-        if let Some(host_id) = crate::selectors::current_host_element() {
-            if host_id.raw() == node_id.raw()
-                && !cand
-                    .style_rule
-                    .selectors
-                    .selectors
-                    .iter()
-                    .any(selector_targets_host)
-            {
+    with_seen_rules(|seen_rules| {
+        let mut check_cand = |cand: &IndexedRule<'a>, out: &mut Vec<MatchedDeclaration>| {
+            if !seen_rules.insert(cand.source_order) {
                 return;
             }
-        }
-        let winning_root = if !cand.scope_chain.is_empty() {
-            if let Some(root_node) = match_scope_chain(
-                &cand.scope_chain,
-                node_id,
-                doc,
-                cand.style_rule,
-                Some(&pseudo_lower),
-            ) {
-                Some(root_node)
-            } else {
-                return;
-            }
-        } else {
-            None
-        };
-        if let Some(root) = winning_root {
-            crate::selectors::set_current_scope_root(Some(root));
-        }
-        let mut max_specificity: Option<Specificity> = None;
-        for complex_sel in &cand.style_rule.selectors.selectors {
-            if complex_sel.matches_pseudo_element(node_id, doc, pseudo) {
-                let spec = Specificity::of(complex_sel);
-                max_specificity = Some(match max_specificity {
-                    Some(current) => current.max(spec),
-                    None => spec,
-                });
-            }
-        }
-        if winning_root.is_some() {
-            crate::selectors::set_current_scope_root(None);
-        }
-        if let Some(specificity) = max_specificity {
-            let scope_proximity = winning_root.map(|root| {
-                let mut depth = 0u32;
-                let mut cur = Some(node_id);
-                while let Some(elem) = cur {
-                    if elem.raw() == root.raw() {
-                        break;
-                    }
-                    depth += 1;
-                    cur = doc.get(elem).and_then(|n| n.parent);
+            if let Some(host_id) = crate::selectors::current_host_element() {
+                if host_id.raw() == node_id.raw()
+                    && !cand
+                        .style_rule
+                        .selectors
+                        .selectors
+                        .iter()
+                        .any(selector_targets_host)
+                {
+                    return;
                 }
-                depth
-            });
-            let mut decl_idx = 0;
-            for decl in &cand.style_rule.declarations {
-                if decl.is_shorthand() {
-                    for expanded in decl.expand_shorthand_ref() {
-                        decl_idx += 1;
-                        out.push(MatchedDeclaration {
-                            declaration: expanded,
-                            specificity,
-                            origin: cand.origin,
-                            source_order: cand.source_order * 1000 + decl_idx,
-                            layer_path: cand.layer_path.clone(),
-                            rule_id: cand.source_order,
-                            scope_proximity,
-                        });
-                    }
+            }
+            let winning_root = if !cand.scope_chain.is_empty() {
+                if let Some(root_node) = match_scope_chain(
+                    &cand.scope_chain,
+                    node_id,
+                    doc,
+                    cand.style_rule,
+                    Some(pseudo_name),
+                ) {
+                    Some(root_node)
                 } else {
-                    decl_idx += 1;
-                    out.push(MatchedDeclaration {
-                        declaration: decl.clone(),
-                        specificity,
-                        origin: cand.origin,
-                        source_order: cand.source_order * 1000 + decl_idx,
-                        layer_path: cand.layer_path.clone(),
-                        rule_id: cand.source_order,
-                        scope_proximity,
-                    });
+                    return;
                 }
+            } else {
+                None
+            };
+            if let Some(root) = winning_root {
+                crate::selectors::set_current_scope_root(Some(root));
             }
-        }
-    };
-
-    // 0. Root pseudo rules (only for <html>)
-    if elem.tag_name.eq_ignore_ascii_case("html") {
-        for cand in &bucket.root_rules {
-            check_cand(cand, out);
-        }
-    }
-
-    // 1. Universal pseudo rules
-    for cand in &bucket.universal_rules {
-        check_cand(cand, out);
-    }
-
-    // 2. Tag bucket
-    let tag_lower = elem.tag_name.to_ascii_lowercase();
-    if let Some(rules) = bucket.tag_rules.get(&tag_lower) {
-        for cand in rules {
-            check_cand(cand, out);
-        }
-    }
-
-    // 3. ID bucket
-    if let Some(id) = elem.id()
-        && let Some(rules) = bucket.id_rules.get(id)
-    {
-        for cand in rules {
-            check_cand(cand, out);
-        }
-    }
-
-    // 4. Class buckets
-    for cls in elem.classes() {
-        if let Some(rules) = bucket.class_rules.get(cls) {
-            for cand in rules {
-                check_cand(cand, out);
-            }
-        }
-    }
-
-    // 5. Attribute buckets
-    for (attr_name, _) in &elem.attributes {
-        let attr_lower = attr_name.to_ascii_lowercase();
-        if let Some(rules) = bucket.attr_rules.get(&attr_lower) {
-            for cand in rules {
-                check_cand(cand, out);
-            }
-        }
-    }
-
-    // Container rules targeting pseudo-elements
-    let mut cached_container_sizes: HashMap<Option<String>, Option<(f32, f32)>> = HashMap::new();
-    for cand in &index.container_rules {
-        if !seen_rules.insert(cand.source_order) {
-            continue;
-        }
-        let has_pseudo = cand
-            .style_rule
-            .selectors
-            .selectors
-            .iter()
-            .any(|s| s.matches_pseudo_element(node_id, doc, pseudo));
-        if !has_pseudo {
-            continue;
-        }
-        let size = *cached_container_sizes
-            .entry(cand.name.clone())
-            .or_insert_with(|| {
-                index.find_container_size_for_node(node_id, doc, cand.name.as_deref())
-            });
-        if let Some((cw, ch)) = size
-            && matches_container_query(&cand.query, cw, ch)
-        {
             let mut max_specificity: Option<Specificity> = None;
             for complex_sel in &cand.style_rule.selectors.selectors {
                 if complex_sel.matches_pseudo_element(node_id, doc, pseudo) {
@@ -584,36 +497,141 @@ pub(crate) fn collect_pseudo_matches_for_node<'a>(
                     });
                 }
             }
+            if winning_root.is_some() {
+                crate::selectors::set_current_scope_root(None);
+            }
             if let Some(specificity) = max_specificity {
+                let scope_proximity = winning_root.map(|root| {
+                    let mut depth = 0u32;
+                    let mut cur = Some(node_id);
+                    while let Some(elem) = cur {
+                        if elem.raw() == root.raw() {
+                            break;
+                        }
+                        depth += 1;
+                        cur = doc.get(elem).and_then(|n| n.parent);
+                    }
+                    depth
+                });
                 let mut decl_idx = 0;
-                for decl in &cand.style_rule.declarations {
-                    if decl.is_shorthand() {
-                        for expanded in decl.expand_shorthand_ref() {
+                for decl in cand.expanded_declarations.iter() {
+                    decl_idx += 1;
+                    out.push(MatchedDeclaration {
+                        declaration: decl.clone(),
+                        specificity,
+                        origin: cand.origin,
+                        source_order: cand.source_order * 1000 + decl_idx,
+                        layer_path: std::sync::Arc::clone(&cand.layer_path),
+                        rule_id: cand.source_order,
+                        scope_proximity,
+                    });
+                }
+            }
+        };
+
+        // 0. Root pseudo rules (only for <html>)
+        if elem.tag_name.eq_ignore_ascii_case("html") {
+            for cand in &bucket.root_rules {
+                check_cand(cand, out);
+            }
+        }
+
+        // 1. Universal pseudo rules
+        for cand in &bucket.universal_rules {
+            check_cand(cand, out);
+        }
+
+        // 2. Tag bucket
+        if let Some(rules) = get_case_insensitive(&bucket.tag_rules, &elem.tag_name) {
+            for cand in rules {
+                check_cand(cand, out);
+            }
+        }
+
+        // 3. ID bucket
+        if let Some(id) = elem.id()
+            && let Some(rules) = bucket.id_rules.get(id)
+        {
+            for cand in rules {
+                check_cand(cand, out);
+            }
+        }
+
+        // 4. Class buckets
+        for cls in elem.classes() {
+            if let Some(rules) = bucket.class_rules.get(cls) {
+                for cand in rules {
+                    check_cand(cand, out);
+                }
+            }
+        }
+
+        // 5. Attribute buckets
+        for (attr_name, _) in &elem.attributes {
+            if let Some(rules) = get_case_insensitive(&bucket.attr_rules, attr_name) {
+                for cand in rules {
+                    check_cand(cand, out);
+                }
+            }
+        }
+
+        // Container rules targeting pseudo-elements
+        if !index.container_rules.is_empty() {
+            let mut cached_container_sizes: smallvec::SmallVec<[(Option<&str>, Option<(f32, f32)>); 4]> =
+                smallvec::SmallVec::new();
+            for cand in &index.container_rules {
+                if !seen_rules.insert(cand.source_order) {
+                    continue;
+                }
+                let has_pseudo = cand
+                    .style_rule
+                    .selectors
+                    .selectors
+                    .iter()
+                    .any(|s| s.matches_pseudo_element(node_id, doc, pseudo));
+                if !has_pseudo {
+                    continue;
+                }
+                let cand_name = cand.name.as_deref();
+                let size = if let Some((_, sz)) =
+                    cached_container_sizes.iter().find(|(name, _)| *name == cand_name)
+                {
+                    *sz
+                } else {
+                    let sz = index.find_container_size_for_node(node_id, doc, cand_name);
+                    cached_container_sizes.push((cand_name, sz));
+                    sz
+                };
+                if let Some((cw, ch)) = size
+                    && matches_container_query(&cand.query, cw, ch)
+                {
+                    let mut max_specificity: Option<Specificity> = None;
+                    for complex_sel in &cand.style_rule.selectors.selectors {
+                        if complex_sel.matches_pseudo_element(node_id, doc, pseudo) {
+                            let spec = Specificity::of(complex_sel);
+                            max_specificity = Some(match max_specificity {
+                                Some(current) => current.max(spec),
+                                None => spec,
+                            });
+                        }
+                    }
+                    if let Some(specificity) = max_specificity {
+                        let mut decl_idx = 0;
+                        for decl in cand.expanded_declarations.iter() {
                             decl_idx += 1;
                             out.push(MatchedDeclaration {
-                                declaration: expanded,
+                                declaration: decl.clone(),
                                 specificity,
                                 origin: cand.origin,
                                 source_order: cand.source_order * 1000 + decl_idx,
-                                layer_path: std::sync::Arc::from([]),
+                                layer_path: std::sync::Arc::clone(&cand.layer_path),
                                 rule_id: cand.source_order,
                                 scope_proximity: None,
                             });
                         }
-                    } else {
-                        decl_idx += 1;
-                        out.push(MatchedDeclaration {
-                            declaration: decl.clone(),
-                            specificity,
-                            origin: cand.origin,
-                            source_order: cand.source_order * 1000 + decl_idx,
-                            layer_path: std::sync::Arc::from([]),
-                            rule_id: cand.source_order,
-                            scope_proximity: None,
-                        });
                     }
                 }
             }
         }
-    }
+    });
 }

@@ -262,7 +262,8 @@
         if (node._childNodes) {
             removeIdx = node._childNodes.indexOf(child);
         }
-        if (removeIdx === -1 && typeof _getNodeIndex === 'function') {
+        var hasActiveRanges = typeof globalThis !== 'undefined' && globalThis._liveRanges && globalThis._liveRanges.size > 0;
+        if (removeIdx === -1 && hasActiveRanges && typeof _getNodeIndex === 'function') {
             removeIdx = _getNodeIndex(child);
         }
         if (typeof globalThis !== 'undefined' && typeof globalThis._notifyNodeIteratorsPreRemove === 'function') {
@@ -283,7 +284,8 @@
         } else {
             if (hasId) {
                 _removeChild(node._nodeId, childId);
-            } else if (node._childNodes && removeIdx !== -1) {
+            }
+            if (node._childNodes && removeIdx !== -1) {
                 node._childNodes.splice(removeIdx, 1);
             }
         }
@@ -626,13 +628,6 @@
                     addedNodes: (strVal !== "" && node.firstChild) ? [node.firstChild] : [],
                     removedNodes: oldKids
                 });
-                if (strVal !== "") {
-                    globalThis._reportDOMMutation({
-                        type: 'characterData',
-                        target: (node.firstChild || node),
-                        oldValue: null
-                    });
-                }
             }
             return;
         }
@@ -641,6 +636,71 @@
     globalThis._defaultAppendChild = _defaultAppendChild; globalThis._defaultRemoveChild = _defaultRemoveChild;
     globalThis._defaultInsertBefore = _defaultInsertBefore; globalThis._defaultReplaceChild = _defaultReplaceChild;
     globalThis._defaultGetTextContent = _defaultGetTextContent; globalThis._defaultSetTextContent = _defaultSetTextContent;
+    function _moveBefore(node, child) {
+        if (arguments.length < 2) {
+            throw new TypeError("Failed to execute 'moveBefore': 2 arguments required, but only " + arguments.length + " present.");
+        }
+        if (!_isNodeLike(node)) {
+            throw new TypeError("Failed to execute 'moveBefore': parameter 1 is not of type 'Node'.");
+        }
+        if (child !== null && child !== undefined && !_isNodeLike(child)) {
+            throw new TypeError("Failed to execute 'moveBefore': parameter 2 is not of type 'Node'.");
+        }
+        if (child === undefined) child = null;
+
+        var parent = this;
+        var pNt = parent.nodeType;
+        if (pNt !== 1 && pNt !== 9 && pNt !== 11) {
+            throw new DOMException("Parent is not a Document, DocumentFragment, or Element node.", "HierarchyRequestError");
+        }
+
+        var cNt = node.nodeType;
+        if (cNt === undefined && node._nodeId !== undefined && typeof _getNodeType === 'function') {
+            cNt = _getNodeType(node._nodeId);
+        }
+        if (cNt !== 1 && cNt !== 3 && cNt !== 4 && cNt !== 7 && cNt !== 8) {
+            throw new DOMException("The node to be moved is not an Element or CharacterData.", "HierarchyRequestError");
+        }
+
+        var parentRoot = (typeof parent.getRootNode === 'function') ? parent.getRootNode({ composed: true }) : parent;
+        var nodeRoot = (typeof node.getRootNode === 'function') ? node.getRootNode({ composed: true }) : node;
+        if (parentRoot !== nodeRoot) {
+            throw new DOMException("The new parent and the node to be moved must share the same root node.", "HierarchyRequestError");
+        }
+
+        if (_isHostInclusiveAncestor(node, parent)) {
+            throw new DOMException("The new child element contains the parent.", "HierarchyRequestError");
+        }
+
+        if (child !== null && !_isChildOf(parent, child)) {
+            throw new DOMException("The node before which the new node is to be inserted is not a child of this node.", "NotFoundError");
+        }
+
+        if (pNt === 9) {
+            if (cNt === 1 && parent.documentElement && parent.documentElement !== node) {
+                throw new DOMException("Document cannot have more than one element.", "HierarchyRequestError");
+            }
+            if (cNt === 3 || cNt === 4) {
+                throw new DOMException("Text nodes cannot be children of a Document.", "HierarchyRequestError");
+            }
+        }
+
+        if (child === node) {
+            return;
+        }
+
+        var preservedAnimations = node._animations;
+        var preservedTransitions = node._activeTransitions;
+        var preservedPseudo = node._pseudoActiveTransitions;
+        _ensurePreInsertionValidity(parent, node, child);
+        _defaultInsertBefore(parent, node, child);
+        if (preservedAnimations) node._animations = preservedAnimations;
+        if (preservedTransitions) node._activeTransitions = preservedTransitions;
+        if (preservedPseudo) node._pseudoActiveTransitions = preservedPseudo;
+        return;
+    }
+    globalThis._moveBefore = _moveBefore;
+
     if (typeof globalThis !== 'undefined' && globalThis.Node && globalThis.Node.prototype) {
         globalThis.Node.prototype.appendChild = function(child) {
             if (arguments.length < 1) throw new TypeError("Failed to execute 'appendChild' on 'Node': 1 argument required");
@@ -651,27 +711,97 @@
             if (arguments.length < 2) throw new TypeError("Failed to execute 'insertBefore' on 'Node': 2 arguments required");
             return _defaultInsertBefore(this, newChild, refChild);
         };
-        globalThis.Node.prototype.moveBefore = function(node, child) {
-            if (arguments.length < 2) throw new TypeError("Failed to execute 'moveBefore' on 'Node': 2 arguments required");
-            return _defaultInsertBefore(this, node, child);
-        };
         globalThis.Node.prototype.replaceChild = function(newChild, oldChild) {
             if (arguments.length < 2) throw new TypeError("Failed to execute 'replaceChild' on 'Node': 2 arguments required");
             return _defaultReplaceChild(this, newChild, oldChild);
         };
         globalThis.Node.prototype.cloneNode = function(deep) {
-            if (this && this._nodeId !== undefined && typeof _cloneNode === 'function') {
-                var cloneId = _cloneNode(this._nodeId, !!deep); return cloneId ? _wrapElement(cloneId) : null;
+            var markClonedScripts = function(root) {
+                if (!root) return;
+                var tag = (root.tagName || '').toLowerCase();
+                if (tag === 'script') {
+                    root._dynamicallyInserted = true;
+                    root._parserInserted = false;
+                    root._alreadyStarted = false;
+                }
+                if (root.querySelectorAll) {
+                    var scs = root.querySelectorAll('script');
+                    for (var i = 0; i < scs.length; i++) {
+                        scs[i]._dynamicallyInserted = true;
+                        scs[i]._parserInserted = false;
+                        scs[i]._alreadyStarted = false;
+                    }
+                }
+            };
+            if (this && this._nodeId !== undefined && this._nodeId > 0 && typeof _cloneNode === 'function') {
+                var cloneId = _cloneNode(this._nodeId, !!deep);
+                var wrapper = cloneId ? _wrapElement(cloneId) : null;
+                if (wrapper) {
+                    markClonedScripts(wrapper);
+                    if (this._prefix !== undefined) { wrapper._prefix = this._prefix; wrapper.prefix = this._prefix; }
+                    var curNs = this.namespaceURI || this._namespaceURI;
+                    if (curNs) { wrapper._namespaceURI = curNs; wrapper.namespaceURI = curNs; }
+                    if (this._localName !== undefined) { wrapper._localName = this._localName; wrapper.localName = this._localName; }
+                    if (this._qualifiedName !== undefined) wrapper._qualifiedName = this._qualifiedName;
+                    delete wrapper.tagName;
+                    delete wrapper.nodeName;
+                }
+                return wrapper;
             }
-            return this;
+            if (this && this.nodeType === 10) {
+                var impl = (this.ownerDocument && this.ownerDocument.implementation) || (typeof document !== 'undefined' && document.implementation);
+                if (impl && impl.createDocumentType) {
+                    var c = impl.createDocumentType(this.name || '', this.publicId || '', this.systemId || '');
+                    c._ownerDocument = this._ownerDocument || this.ownerDocument;
+                    return c;
+                }
+            }
+            var copy = Object.create(Object.getPrototypeOf(this));
+            var descs = Object.getOwnPropertyDescriptors(this);
+            for (var name in descs) {
+                Object.defineProperty(copy, name, descs[name]);
+            }
+            copy._parentNode = null; copy.parentNode = null;
+            markClonedScripts(copy);
+            if (copy._childNodes) {
+                copy._childNodes = deep ? (this._childNodes || []).map(function(c) {
+                    var cl = c && c.cloneNode ? c.cloneNode(true) : c;
+                    if (cl) {
+                        markClonedScripts(cl);
+                        cl._parentNode = copy;
+                        cl.parentNode = copy;
+                        var cloneDoc = (copy.nodeType === 9) ? copy : (copy.ownerDocument || copy._ownerDocument || (typeof document !== 'undefined' ? document : null));
+                        cl._ownerDocument = cloneDoc;
+                        cl.ownerDocument = cloneDoc;
+                    }
+                    return cl;
+                }) : [];
+                if (!deep && copy.nodeType === 9) {
+                    copy._documentElement = null; copy.documentElement = null;
+                    copy._doctype = null; copy.doctype = null;
+                    copy.title = ""; copy._title = "";
+                } else if (deep && copy.nodeType === 9) {
+                    for (var ci = 0; ci < copy._childNodes.length; ci++) {
+                        var ch = copy._childNodes[ci];
+                        if (ch.nodeType === 1 && !copy._documentElement) { copy._documentElement = ch; copy.documentElement = ch; }
+                        else if (ch.nodeType === 10 && !copy._doctype) { copy._doctype = ch; copy.doctype = ch; }
+                    }
+                }
+            }
+            return copy;
         };
-        ['appendChild', 'insertBefore', 'moveBefore', 'removeChild', 'replaceChild', 'cloneNode', 'contains'].forEach(function(m) {
+        ['appendChild', 'insertBefore', 'removeChild', 'replaceChild', 'cloneNode', 'contains'].forEach(function(m) {
             var np = '__shady_native_' + m;
             [globalThis.Node, globalThis.Element, globalThis.Document, globalThis.DocumentFragment].forEach(function(cls) {
                 if (cls && cls.prototype && !cls.prototype[np]) {
                     Object.defineProperty(cls.prototype, np, { value: function() { return this[m].apply(this, arguments); }, writable: true, configurable: true });
                 }
             });
+        });
+        [globalThis.Element, globalThis.Document, globalThis.DocumentFragment].forEach(function(cls) {
+            if (cls && cls.prototype && !cls.prototype['__shady_native_moveBefore']) {
+                Object.defineProperty(cls.prototype, '__shady_native_moveBefore', { value: function() { return this.moveBefore.apply(this, arguments); }, writable: true, configurable: true });
+            }
         });
     }
 

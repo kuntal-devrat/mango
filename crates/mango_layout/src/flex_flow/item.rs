@@ -32,7 +32,7 @@ pub fn layout_flex_item(
                 mango_render::FontWeight::Regular
             };
             let family = mango_render::FontFamily::from_css_name(&s.font_family);
-            let spacing = s.letter_spacing.to_px(s.font_size, s.root_font_size, 0.0);
+            let spacing = s.letter_spacing().to_px(s.font_size, s.root_font_size, 0.0);
             (weight, family, spacing)
         } else {
             (
@@ -124,8 +124,8 @@ fn find_first_baseline_ascent_internal(box_: &LayoutBox, default_fs: f32) -> Opt
 
     if matches!(
         box_.tag_name.as_deref(),
-        Some("input" | "button" | "select" | "textarea")
-    ) {
+        Some("input" | "select" | "textarea")
+    ) || (box_.tag_name.as_deref() == Some("button") && box_.children.is_empty()) {
         let fs = box_
             .style
             .as_ref()
@@ -139,6 +139,15 @@ fn find_first_baseline_ascent_internal(box_: &LayoutBox, default_fs: f32) -> Opt
             0.0
         };
         return Some(half_leading + fs * 0.8);
+    }
+
+    if box_.box_type.is_replaced() {
+        return Some(
+            box_.dimensions.content.height()
+                + box_.dimensions.padding.bottom
+                + box_.dimensions.border.bottom
+                + box_.dimensions.margin.bottom,
+        );
     }
 
     let is_fieldset = box_.tag_name.as_deref() == Some("fieldset");
@@ -170,7 +179,7 @@ fn find_first_baseline_ascent_internal(box_: &LayoutBox, default_fs: f32) -> Opt
             if is_oof {
                 0
             } else {
-                c.style.as_ref().map(|s| s.order).unwrap_or(0)
+                c.style.as_ref().map(|s| s.order()).unwrap_or(0)
             }
         });
     }
@@ -205,6 +214,21 @@ fn find_first_baseline_ascent_internal(box_: &LayoutBox, default_fs: f32) -> Opt
             }
         }
     }
+    if box_.tag_name.as_deref() == Some("button") {
+        let fs = box_
+            .style
+            .as_ref()
+            .map(|s| s.font_size)
+            .unwrap_or(default_fs);
+        let natural_h = fs * 1.2;
+        let content_h = box_.dimensions.content.height();
+        let half_leading = if content_h > natural_h {
+            (content_h - natural_h) / 2.0
+        } else {
+            0.0
+        };
+        return Some(half_leading + fs * 0.8);
+    }
     None
 }
 
@@ -234,8 +258,8 @@ fn find_last_baseline_ascent_internal(box_: &LayoutBox, default_fs: f32) -> Opti
 
     if matches!(
         box_.tag_name.as_deref(),
-        Some("input" | "button" | "select" | "textarea")
-    ) {
+        Some("input" | "select" | "textarea")
+    ) || (box_.tag_name.as_deref() == Some("button") && box_.children.is_empty()) {
         let fs = box_
             .style
             .as_ref()
@@ -249,6 +273,15 @@ fn find_last_baseline_ascent_internal(box_: &LayoutBox, default_fs: f32) -> Opti
             0.0
         };
         return Some(half_leading + fs * 0.8);
+    }
+
+    if box_.box_type.is_replaced() {
+        return Some(
+            box_.dimensions.content.height()
+                + box_.dimensions.padding.bottom
+                + box_.dimensions.border.bottom
+                + box_.dimensions.margin.bottom,
+        );
     }
 
     let is_fieldset = box_.tag_name.as_deref() == Some("fieldset");
@@ -280,7 +313,7 @@ fn find_last_baseline_ascent_internal(box_: &LayoutBox, default_fs: f32) -> Opti
             if is_oof {
                 0
             } else {
-                c.style.as_ref().map(|s| s.order).unwrap_or(0)
+                c.style.as_ref().map(|s| s.order()).unwrap_or(0)
             }
         });
     }
@@ -314,6 +347,21 @@ fn find_last_baseline_ascent_internal(box_: &LayoutBox, default_fs: f32) -> Opti
                 return Some(offset + child_ascent);
             }
         }
+    }
+    if box_.tag_name.as_deref() == Some("button") {
+        let fs = box_
+            .style
+            .as_ref()
+            .map(|s| s.font_size)
+            .unwrap_or(default_fs);
+        let natural_h = fs * 1.2;
+        let content_h = box_.dimensions.content.height();
+        let half_leading = if content_h > natural_h {
+            (content_h - natural_h) / 2.0
+        } else {
+            0.0
+        };
+        return Some(half_leading + fs * 0.8);
     }
     None
 }

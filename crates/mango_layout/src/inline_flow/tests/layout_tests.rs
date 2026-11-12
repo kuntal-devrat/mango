@@ -168,7 +168,7 @@ fn test_letter_spacing_expands_text_width() {
 
     let mut spaced_style = ComputedStyle::default();
     spaced_style.font_size = 16.0;
-    spaced_style.letter_spacing = mango_css::values::Length::Px(5.0);
+    spaced_style.rare_text_mut().letter_spacing = mango_css::values::Length::Px(5.0);
 
     let text1 = LayoutBox::new(
         BoxType::TextNode("SPACED".to_string()),
@@ -199,7 +199,7 @@ fn test_letter_spacing_expands_text_width() {
 #[test]
 fn test_text_indent_offsets_first_line() {
     let mut container_style = ComputedStyle::default();
-    container_style.text_indent = mango_css::values::Length::Px(40.0);
+    container_style.rare_text_mut().text_indent = mango_css::values::Length::Px(40.0);
     let mut container = LayoutBox::new(BoxType::BlockNode, Some(container_style.into()));
     container.dimensions.content = Rect::new(0.0, 0.0, 200.0, 0.0);
 
@@ -346,7 +346,7 @@ fn test_word_break_break_all() {
 
     let mut child_style = ComputedStyle::default();
     child_style.font_size = 16.0;
-    child_style.word_break = mango_css::values::WordBreak::BreakAll;
+    child_style.rare_text_mut().word_break = mango_css::values::WordBreak::BreakAll;
 
     let text = LayoutBox::new(
         BoxType::TextNode("Supercalifragilisticexpialidocious".to_string()),
@@ -370,7 +370,7 @@ fn test_overflow_wrap_break_word() {
 
     let mut child_style = ComputedStyle::default();
     child_style.font_size = 16.0;
-    child_style.overflow_wrap = mango_css::values::OverflowWrap::BreakWord;
+    child_style.rare_text_mut().overflow_wrap = mango_css::values::OverflowWrap::BreakWord;
 
     let text = LayoutBox::new(
         BoxType::TextNode("Incomprehensibilities".to_string()),
@@ -394,7 +394,7 @@ fn test_hyphens_auto() {
 
     let mut child_style = ComputedStyle::default();
     child_style.font_size = 16.0;
-    child_style.hyphens = mango_css::values::Hyphens::Auto;
+    child_style.rare_text_mut().hyphens = mango_css::values::Hyphens::Auto;
 
     let text = LayoutBox::new(
         BoxType::TextNode("Internationalization".to_string()),
@@ -424,7 +424,7 @@ fn test_soft_hyphen() {
 
     let mut child_style = ComputedStyle::default();
     child_style.font_size = 16.0;
-    child_style.hyphens = mango_css::values::Hyphens::Manual;
+    child_style.rare_text_mut().hyphens = mango_css::values::Hyphens::Manual;
 
     let text = LayoutBox::new(
         BoxType::TextNode("hy\u{00AD}phen\u{00AD}ation".to_string()),
@@ -450,13 +450,13 @@ fn test_soft_hyphen() {
 #[test]
 fn test_line_clamp() {
     let mut container_style = ComputedStyle::default();
-    container_style.line_clamp = mango_css::values::LineClamp::Lines(2);
+    container_style.rare_text_mut().line_clamp = mango_css::values::LineClamp::Lines(2);
     let mut container = LayoutBox::new(BoxType::BlockNode, Some(container_style.into()));
     container.dimensions.content = Rect::new(0.0, 0.0, 100.0, 0.0);
 
     let mut child_style = ComputedStyle::default();
     child_style.font_size = 16.0;
-    child_style.line_clamp = mango_css::values::LineClamp::Lines(2);
+    child_style.rare_text_mut().line_clamp = mango_css::values::LineClamp::Lines(2);
 
     let text = LayoutBox::new(
         BoxType::TextNode("Line one text that wraps easily. Line two text that continues. Line three text that should be clamped.".to_string()),

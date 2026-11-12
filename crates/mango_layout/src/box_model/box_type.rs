@@ -1,4 +1,5 @@
 use super::iframe::IFrameSandbox;
+use std::sync::Arc;
 
 /// The structural category of a layout box.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,7 +19,7 @@ pub enum BoxType {
         intrinsic_width: f32,
         intrinsic_height: f32,
         /// Pixel data in `0xRRGGBB` format, row-major.
-        pixels: Vec<u32>,
+        pixels: Arc<[u32]>,
     },
     /// An embedded `<iframe>` element representing a nested browsing context.
     IFrame {
@@ -41,7 +42,7 @@ pub enum BoxType {
         duration: f32,
         intrinsic_width: f32,
         intrinsic_height: f32,
-        poster_pixels: Option<Vec<u32>>,
+        poster_pixels: Option<Arc<[u32]>>,
         poster_width: u32,
         poster_height: u32,
     },

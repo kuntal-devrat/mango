@@ -177,3 +177,79 @@ fn test_multi_process_ipc_message_exchange() {
         .expect("browser receives ack");
     assert_eq!(ack_received, IpcMessage::InitAck { process_id: 42 });
 }
+
+#[test]
+fn test_label_activation_and_checked_pseudo_selector() {
+    let mut browser = BrowserChrome::new(1024, 768);
+    let html = r#"
+        <!DOCTYPE html>
+        <html>
+        <head>
+        <style>
+            label { display: block; width: 100px; height: 30px; }
+            #content { display: none; }
+            #toggle:checked ~ #content { display: block; }
+        </style>
+        </head>
+        <body>
+            <input type="checkbox" id="toggle">
+            <label id="toggle-label" for="toggle">Menu</label>
+            <div id="content">Dropdown Items</div>
+        </body>
+        </html>
+    "#;
+    browser.load_html(html.to_string(), "https://example.com/".to_string());
+
+    let root = browser.root_box().expect("root box");
+    fn find_box<'a>(
+        b: &'a mango_layout::box_tree::LayoutBox,
+        id: &str,
+    ) -> Option<&'a mango_layout::box_tree::LayoutBox> {
+        if b.get_attribute("id") == Some(id) {
+            return Some(b);
+        }
+        for child in &b.children {
+            if let Some(found) = find_box(child, id) {
+                return Some(found);
+            }
+        }
+        None
+    }
+    let label_box = find_box(root, "toggle-label").expect("found label box");
+    let bb = label_box.dimensions.border_box();
+    let lx = bb.x() + 10.0;
+    let ly = bb.y() + 81.0 + 10.0;
+
+    browser.handle_mouse_move(lx, ly);
+    browser.handle_mouse_click(
+        mango_platform::input::MouseButton::Left,
+        mango_platform::input::KeyState::Pressed,
+    );
+    browser.handle_mouse_click(
+        mango_platform::input::MouseButton::Left,
+        mango_platform::input::KeyState::Released,
+    );
+
+    let doc = browser.active_document();
+    let is_checked = doc
+        .find_element_by_id(doc.root(), "toggle")
+        .and_then(|node_id| {
+            doc.get(node_id).and_then(|node| match &node.data {
+                mango_html::dom::NodeData::Element(el) => Some(
+                    el.get_attribute("data-mango-checked") == Some("true")
+                        || el.get_attribute("checked").is_some(),
+                ),
+                _ => None,
+            })
+        })
+        .unwrap_or(false);
+
+    assert!(is_checked, "Checkbox must be checked after clicking label");
+
+    let root = browser.root_box().expect("root box after click");
+    let content_box = find_box(root, "content");
+    assert!(
+        content_box.is_some(),
+        "Dropdown content must be displayed when checkbox is checked via label click"
+    );
+}

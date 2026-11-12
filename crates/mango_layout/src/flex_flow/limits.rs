@@ -27,9 +27,9 @@ pub fn resolve_item_base_and_limits(
 ) -> (f32, f32, f32) {
     let child_style = child.style.clone().unwrap_or_default();
 
-    let is_basis_content = matches!(child_style.flex_basis, Length::Content)
-        || child_style.flex_basis.is_content()
-        || (child_style.flex_basis.is_auto()
+    let is_basis_content = matches!(child_style.flex_basis(), Length::Content)
+        || child_style.flex_basis().is_content()
+        || (child_style.flex_basis().is_auto()
             && (if is_row {
                 child_style.width == Length::Auto
             } else {
@@ -56,7 +56,7 @@ pub fn resolve_item_base_and_limits(
                     mango_render::FontWeight::Regular
                 };
                 let family = mango_render::FontFamily::from_css_name(&child_style.font_family);
-                let spacing = child_style.letter_spacing.to_px(
+                let spacing = child_style.letter_spacing().to_px(
                     child_style.font_size,
                     child_style.root_font_size,
                     0.0,
@@ -257,7 +257,7 @@ pub fn resolve_item_base_and_limits(
                     let ratio = if child.get_attribute("_mango_no_aspect_ratio").is_some() {
                         None
                     } else {
-                        child_style.aspect_ratio.filter(|&r| r > 0.0).or_else(|| {
+                        child_style.aspect_ratio().filter(|&r| r > 0.0).or_else(|| {
                             if *intrinsic_height > 0.0 {
                                 Some(*intrinsic_width / *intrinsic_height)
                             } else {
@@ -299,6 +299,27 @@ pub fn resolve_item_base_and_limits(
                 }
             };
             min_main = auto_min.min(max_main);
+        }
+
+        let is_table = child.tag_name.as_deref() == Some("table")
+            || matches!(
+                child_style.display,
+                mango_css::values::Display::Table
+            );
+        if is_table {
+            let mut memo = HashMap::new();
+            let (child_min, _) = crate::table_flow::measure_box_content_intrinsic_widths(
+                child,
+                c_fs,
+                mango_render::FontWeight::Regular,
+                mango_render::FontFamily::SansSerif,
+                &mut memo,
+            );
+            let table_min = (child_min - pad_main - border_main - margin_main.max(0.0)).max(0.0);
+            min_main = min_main.max(table_min);
+            if max_main < table_min {
+                max_main = table_min;
+            }
         }
     } else {
         if child_style.max_height != Length::Auto {
@@ -408,7 +429,7 @@ pub fn resolve_item_base_and_limits(
                     let ratio = if child.get_attribute("_mango_no_aspect_ratio").is_some() {
                         None
                     } else {
-                        child_style.aspect_ratio.filter(|&r| r > 0.0).or_else(|| {
+                        child_style.aspect_ratio().filter(|&r| r > 0.0).or_else(|| {
                             if *intrinsic_height > 0.0 {
                                 Some(*intrinsic_width / *intrinsic_height)
                             } else {
@@ -443,6 +464,27 @@ pub fn resolve_item_base_and_limits(
                 }
             };
             min_main = auto_min.min(max_main);
+        }
+
+        let is_table = child.tag_name.as_deref() == Some("table")
+            || matches!(
+                child_style.display,
+                mango_css::values::Display::Table
+            );
+        if is_table {
+            let measured_h = crate::flex_flow::sizing::measure_flex_child_intrinsic_height(
+                child,
+                cross_size,
+                c_fs,
+                c_root_fs,
+                container_height,
+            );
+            if measured_h > 0.0 {
+                min_main = min_main.max(measured_h);
+                if max_main < measured_h {
+                    max_main = measured_h;
+                }
+            }
         }
     }
 

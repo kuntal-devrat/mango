@@ -144,14 +144,32 @@
             var targetIdx = _historyIdx + delta;
             if (targetIdx >= 0 && targetIdx < _historyStack.length && targetIdx !== _historyIdx) {
                 var oldHref = _curHref;
-                var oldHash = _locParsed.hash;
+                var oldHash = _locParsed ? _locParsed.hash : '';
                 _historyIdx = targetIdx;
                 var entry = _historyStack[_historyIdx];
                 _updateLocationHref(entry.url, false, false);
-                if (typeof window !== 'undefined' && window.dispatchEvent && typeof PopStateEvent === 'function') {
-                    window.dispatchEvent(new PopStateEvent('popstate', {
-                        state: entry.state
-                    }));
+                var win = typeof window !== 'undefined' ? window : globalThis;
+                if (win) {
+                    var popEvt = (typeof PopStateEvent === 'function')
+                        ? new PopStateEvent('popstate', { state: entry.state })
+                        : { type: 'popstate', state: entry.state };
+                    if (typeof win.onpopstate === 'function') {
+                        try { win.onpopstate.call(win, popEvt); } catch(e) {}
+                    }
+                    if (typeof win.dispatchEvent === 'function') {
+                        try { win.dispatchEvent(popEvt); } catch(e) {}
+                    }
+                    if (_locParsed && _locParsed.hash !== oldHash) {
+                        var hashEvt = (typeof HashChangeEvent === 'function')
+                            ? new HashChangeEvent('hashchange', { oldURL: oldHref, newURL: _curHref })
+                            : { type: 'hashchange', oldURL: oldHref, newURL: _curHref };
+                        if (typeof win.onhashchange === 'function') {
+                            try { win.onhashchange.call(win, hashEvt); } catch(e) {}
+                        }
+                        if (typeof win.dispatchEvent === 'function') {
+                            try { win.dispatchEvent(hashEvt); } catch(e) {}
+                        }
+                    }
                 }
             }
         },
@@ -170,16 +188,27 @@
             }
             var clonedState = null;
             if (state !== undefined && state !== null) {
-                try {
-                    clonedState = JSON.parse(JSON.stringify(state));
-                } catch(e) {
-                    clonedState = state;
+                if (typeof structuredClone === 'function') {
+                    try {
+                        clonedState = structuredClone(state);
+                    } catch(e) {
+                        try { clonedState = JSON.parse(JSON.stringify(state)); } catch(e2) { clonedState = state; }
+                    }
+                } else {
+                    try {
+                        clonedState = JSON.parse(JSON.stringify(state));
+                    } catch(e) {
+                        clonedState = state;
+                    }
                 }
             }
             _historyStack.splice(_historyIdx + 1);
             _historyStack.push({ url: newUrl, state: clonedState });
             _historyIdx = _historyStack.length - 1;
             _updateLocationHref(newUrl, false, false);
+            if (title && typeof document !== 'undefined' && typeof title === 'string' && title.trim()) {
+                document.title = title;
+            }
         },
         replaceState: function(state, title, url) {
             var newUrl = _curHref;
@@ -196,14 +225,25 @@
             }
             var clonedState = null;
             if (state !== undefined && state !== null) {
-                try {
-                    clonedState = JSON.parse(JSON.stringify(state));
-                } catch(e) {
-                    clonedState = state;
+                if (typeof structuredClone === 'function') {
+                    try {
+                        clonedState = structuredClone(state);
+                    } catch(e) {
+                        try { clonedState = JSON.parse(JSON.stringify(state)); } catch(e2) { clonedState = state; }
+                    }
+                } else {
+                    try {
+                        clonedState = JSON.parse(JSON.stringify(state));
+                    } catch(e) {
+                        clonedState = state;
+                    }
                 }
             }
             _historyStack[_historyIdx] = { url: newUrl, state: clonedState };
             _updateLocationHref(newUrl, false, false);
+            if (title && typeof document !== 'undefined' && typeof title === 'string' && title.trim()) {
+                document.title = title;
+            }
         }
     };
 
@@ -554,62 +594,98 @@
     function EventTarget() {
         this._listeners = {};
     }
-    EventTarget.prototype = {
-        addEventListener: function(type, listener, opts) {
-            if (typeof globalThis._addDOMEventListener === 'function') {
-                globalThis._addDOMEventListener(this, type, listener, opts);
-            } else {
-                if (!listener) return;
-                var t = String(type);
-                if (!this._listeners) this._listeners = {};
-                if (!this._listeners[t]) this._listeners[t] = [];
-                var cap = false, onc = false;
-                if (typeof opts === 'boolean') cap = opts;
-                else if (opts && typeof opts === 'object') { cap = !!opts.capture; onc = !!opts.once; }
-                for (var i = 0; i < this._listeners[t].length; i++) {
-                    if (this._listeners[t][i].fn === listener && this._listeners[t][i].capture === cap) return;
-                }
-                this._listeners[t].push({ fn: listener, capture: cap, once: onc });
+    EventTarget.prototype.addEventListener = function(type, listener, opts) {
+        var target = (this === null || this === undefined) ? globalThis : this;
+        if (typeof globalThis._addDOMEventListener === 'function') {
+            globalThis._addDOMEventListener(target, type, listener, opts);
+        } else {
+            if (!listener) return;
+            var t = String(type);
+            if (!target._listeners) target._listeners = {};
+            if (!target._listeners[t]) target._listeners[t] = [];
+            var cap = false, onc = false;
+            if (typeof opts === 'boolean') cap = opts;
+            else if (opts && typeof opts === 'object') { cap = !!opts.capture; onc = !!opts.once; }
+            for (var i = 0; i < target._listeners[t].length; i++) {
+                if (target._listeners[t][i].fn === listener && target._listeners[t][i].capture === cap) return;
             }
-        },
-        removeEventListener: function(type, listener, opts) {
-            if (typeof globalThis._removeDOMEventListener === 'function') {
-                globalThis._removeDOMEventListener(this, type, listener, opts);
-            } else {
-                if (!this._listeners) return;
-                var t = String(type);
-                if (!this._listeners[t]) return;
-                var cap = false;
-                if (typeof opts === 'boolean') cap = opts;
-                else if (opts && typeof opts === 'object') cap = !!opts.capture;
-                this._listeners[t] = this._listeners[t].filter(function(item) {
-                    return !(item.fn === listener && item.capture === cap);
-                });
-            }
-        },
-        dispatchEvent: function(evt) {
-            if (typeof globalThis._dispatchDOMEvent === 'function') {
-                return globalThis._dispatchDOMEvent(this, evt);
-            } else {
-                if (!evt) return true;
-                var t = String(evt.type || evt);
-                var handler = 'on' + t;
-                if (typeof this[handler] === 'function') {
-                    try { this[handler].call(this, evt); } catch(e) {}
-                }
-                if (!this._listeners || !this._listeners[t]) return true;
-                var list = this._listeners[t].slice();
-                for (var i = 0; i < list.length; i++) {
-                    var item = list[i];
-                    if (item.once) this.removeEventListener(t, item.fn, { capture: item.capture });
-                    try {
-                        if (typeof item.fn === 'function') item.fn.call(this, evt);
-                        else if (item.fn && typeof item.fn.handleEvent === 'function') item.fn.handleEvent(evt);
-                    } catch(e) {}
-                }
-                return true;
-            }
+            target._listeners[t].push({ fn: listener, capture: cap, once: onc });
         }
     };
+    EventTarget.prototype.removeEventListener = function(type, listener, opts) {
+        var target = (this === null || this === undefined) ? globalThis : this;
+        if (typeof globalThis._removeDOMEventListener === 'function') {
+            globalThis._removeDOMEventListener(target, type, listener, opts);
+        } else {
+            if (!target || !target._listeners) return;
+            var t = String(type);
+            if (!target._listeners[t]) return;
+            var cap = false;
+            if (typeof opts === 'boolean') cap = opts;
+            else if (opts && typeof opts === 'object') cap = !!opts.capture;
+            target._listeners[t] = target._listeners[t].filter(function(item) {
+                return !(item.fn === listener && item.capture === cap);
+            });
+        }
+    };
+    EventTarget.prototype.dispatchEvent = function(evt) {
+        var target = (this === null || this === undefined) ? globalThis : this;
+        if (typeof globalThis._dispatchDOMEvent === 'function') {
+            return globalThis._dispatchDOMEvent(target, evt);
+        } else {
+            if (!evt) return true;
+            var t = String(evt.type || evt);
+            var handler = 'on' + t;
+            if (typeof target[handler] === 'function') {
+                try { target[handler].call(target, evt); } catch(e) {}
+            }
+            if (!target._listeners || !target._listeners[t]) return true;
+            var list = target._listeners[t].slice();
+            for (var i = 0; i < list.length; i++) {
+                var item = list[i];
+                if (item.once) target.removeEventListener(t, item.fn, { capture: item.capture });
+                try {
+                    if (typeof item.fn === 'function') item.fn.call(target, evt);
+                    else if (item.fn && typeof item.fn.handleEvent === 'function') item.fn.handleEvent(evt);
+                } catch(e) {}
+            }
+            return true;
+        }
+    };
+    EventTarget.prototype.constructor = EventTarget;
+    if (!EventTarget.prototype.closest) {
+        Object.defineProperty(EventTarget.prototype, 'closest', {
+            value: function(sel) {
+                if (arguments.length === 0 || sel === undefined) {
+                    throw new TypeError("Failed to execute 'closest': 1 argument required, but only 0 present.");
+                }
+                if (typeof this.matches === 'function' && this.matches(sel)) {
+                    return this;
+                }
+                if (this.parentElement && typeof this.parentElement.closest === 'function') {
+                    return this.parentElement.closest(sel);
+                }
+                return null;
+            },
+            writable: true,
+            configurable: true,
+            enumerable: false,
+        });
+    }
     globalThis.EventTarget = EventTarget;
+
+    function Window() {
+        throw new TypeError("Illegal constructor");
+    }
+    Window.prototype = Object.create(EventTarget.prototype);
+    Window.prototype.constructor = Window;
+    globalThis.Window = Window;
+    try {
+        Object.setPrototypeOf(globalThis, Window.prototype);
+    } catch(e) {}
+    if (globalThis.VisualViewport && globalThis.VisualViewport.prototype) {
+        try {
+            Object.setPrototypeOf(globalThis.VisualViewport.prototype, EventTarget.prototype);
+        } catch(e) {}
+    }
 

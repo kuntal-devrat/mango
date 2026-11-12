@@ -132,6 +132,41 @@ impl<T> Id<T> {
                 || other.generation == 0
                 || self.generation == other.generation)
     }
+
+    /// Packs this ID into a 64-bit integer `(index << 32) | generation`.
+    #[inline]
+    pub fn to_bits(self) -> u64 {
+        ((self.index as u64) << 32) | (self.generation as u64)
+    }
+
+    /// Unpacks an ID from a 64-bit integer created with [`to_bits`](Self::to_bits).
+    #[inline]
+    pub fn from_bits(bits: u64) -> Self {
+        Self {
+            index: (bits >> 32) as u32,
+            generation: (bits & 0xFFFF_FFFF) as u32,
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<T> serde::Serialize for Id<T> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        (self.index, self.generation).serialize(serializer)
+    }
+}
+
+impl<'de, T> serde::Deserialize<'de> for Id<T> {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let (index, generation) = <(u32, u32)>::deserialize(deserializer)?;
+        Ok(Self::from_raw_parts(index, generation))
+    }
 }
 
 impl<T> fmt::Display for Id<T> {
@@ -267,6 +302,9 @@ impl<T> Arena<T> {
     /// Frees an active slot unless its generation has reached `max_generation`.
     ///
     /// Retired slots keep their value cleared and are deliberately kept out of
+    /// Frees an active slot unless its generation has reached `max_generation`.
+    ///
+    /// Retired slots keep their value cleared and are deliberately kept out of
     /// the free list. This is used to preserve the validity of packed handles
     /// whose generation field is narrower than the arena's `u32` generation.
     pub fn free_raw_below_generation(&mut self, index: u32, max_generation: u32) -> Option<T> {
@@ -275,6 +313,20 @@ impl<T> Arena<T> {
         self.active_count = self.active_count.saturating_sub(1);
         if slot.generation < max_generation {
             self.free_list.push(index);
+        }
+        Some(value)
+    }
+
+    /// Frees an active slot unless its generation has reached `max_generation`, validating generation.
+    pub fn free_below_generation(&mut self, id: Id<T>, max_generation: u32) -> Option<T> {
+        let slot = self.items.get_mut(id.index as usize)?;
+        if id.generation == 0 || slot.generation != id.generation {
+            return None;
+        }
+        let value = slot.value.take()?;
+        self.active_count = self.active_count.saturating_sub(1);
+        if slot.generation < max_generation {
+            self.free_list.push(id.index);
         }
         Some(value)
     }
@@ -288,6 +340,12 @@ impl<T> Arena<T> {
             generation: slot.generation,
             _marker: std::marker::PhantomData,
         })
+    }
+
+    /// Returns the generation of the slot at `index`, whether active or vacant.
+    #[inline]
+    pub fn slot_generation(&self, index: u32) -> Option<u32> {
+        self.items.get(index as usize).map(|slot| slot.generation)
     }
 
     /// Returns `true` if the item at the given id is currently active (not freed or superseded).
@@ -370,6 +428,30 @@ impl<T> Arena<T> {
         }
     }
 
+    /// Returns a reference to the item at a raw slot index, ignoring generation.
+    #[inline]
+    pub fn get_raw(&self, index: u32) -> Option<&T> {
+        self.items.get(index as usize)?.value.as_ref()
+    }
+
+    /// Returns a mutable reference to the item at a raw slot index, ignoring generation.
+    #[inline]
+    pub fn get_raw_mut(&mut self, index: u32) -> Option<&mut T> {
+        self.items.get_mut(index as usize)?.value.as_mut()
+    }
+
+    /// Returns immutable references to two distinct items simultaneously.
+    ///
+    /// Returns `None` if `a == b`, if either ID is out of bounds, freed, or stale.
+    pub fn get2(&self, a: Id<T>, b: Id<T>) -> Option<(&T, &T)> {
+        if a.index == b.index {
+            return None;
+        }
+        let val_a = self.get(a)?;
+        let val_b = self.get(b)?;
+        Some((val_a, val_b))
+    }
+
     /// Returns mutable references to two distinct items simultaneously.
     ///
     /// Returns `None` if `a == b`, if either ID is out of bounds, freed, or stale.
@@ -406,32 +488,44 @@ impl<T> Arena<T> {
     }
 
     /// Returns an iterator over all active items with their generational ids.
-    pub fn iter(&self) -> impl Iterator<Item = (Id<T>, &T)> {
-        self.items.iter().enumerate().filter_map(|(i, slot)| {
-            slot.value
-                .as_ref()
-                .map(|v| (Id::from_raw_parts(i as u32, slot.generation), v))
-        })
+    #[inline]
+    pub fn iter(&self) -> Iter<'_, T> {
+        Iter {
+            slots: &self.items,
+            front: 0,
+            back: self.items.len(),
+            remaining: self.active_count,
+        }
     }
 
     /// Returns a mutable iterator over all active items with their generational ids.
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = (Id<T>, &mut T)> {
-        self.items.iter_mut().enumerate().filter_map(|(i, slot)| {
-            let generation = slot.generation;
-            slot.value
-                .as_mut()
-                .map(|v| (Id::from_raw_parts(i as u32, generation), v))
-        })
+    #[inline]
+    pub fn iter_mut(&mut self) -> IterMut<'_, T> {
+        let remaining = self.active_count;
+        IterMut {
+            iter: self.items.iter_mut().enumerate(),
+            remaining,
+        }
     }
 
     /// Returns an iterator over references to all active values.
-    pub fn values(&self) -> impl Iterator<Item = &T> {
-        self.items.iter().filter_map(|slot| slot.value.as_ref())
+    #[inline]
+    pub fn values(&self) -> Values<'_, T> {
+        Values { iter: self.iter() }
     }
 
     /// Returns an iterator over mutable references to all active values.
-    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
-        self.items.iter_mut().filter_map(|slot| slot.value.as_mut())
+    #[inline]
+    pub fn values_mut(&mut self) -> ValuesMut<'_, T> {
+        ValuesMut {
+            iter: self.iter_mut(),
+        }
+    }
+
+    /// Returns an iterator over active [`Id`] handles without accessing values.
+    #[inline]
+    pub fn ids(&self) -> Ids<'_, T> {
+        Ids { iter: self.iter() }
     }
 
     /// Removes all items from the arena, resetting it to an empty state.
@@ -451,6 +545,20 @@ impl<T> Arena<T> {
             self.free_list.push(i as u32);
         }
         self.active_count = 0;
+    }
+
+    /// Clears the arena and returns an iterator draining all active elements.
+    pub fn drain(&mut self) -> Drain<'_, T> {
+        let remaining = self.active_count;
+        self.active_count = 0;
+        self.free_list.clear();
+        for i in (0..self.items.len()).rev() {
+            self.free_list.push(i as u32);
+        }
+        Drain {
+            iter: self.items.iter_mut().enumerate(),
+            remaining,
+        }
     }
 
     /// Retains only the items for which the predicate returns `true`.
@@ -476,11 +584,52 @@ impl<T> Arena<T> {
             }
         }
     }
+
+    /// Retains only the items for which the predicate returns `true`, allowing in-place mutation.
+    pub fn retain_mut<F>(&mut self, mut predicate: F)
+    where
+        F: FnMut(Id<T>, &mut T) -> bool,
+    {
+        for i in 0..self.items.len() {
+            let slot = &mut self.items[i];
+            let dominated = if let Some(ref mut val) = slot.value {
+                let id = Id::from_raw_parts(i as u32, slot.generation);
+                !predicate(id, val)
+            } else {
+                false
+            };
+            if dominated {
+                self.items[i].value = None;
+                self.free_list.push(i as u32);
+                self.active_count = self.active_count.saturating_sub(1);
+            }
+        }
+    }
 }
 
 impl<T> Default for Arena<T> {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl<T> FromIterator<T> for Arena<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        let iter = iter.into_iter();
+        let (lower, _) = iter.size_hint();
+        let mut arena = Self::with_capacity(lower);
+        for item in iter {
+            arena.alloc(item);
+        }
+        arena
+    }
+}
+
+impl<T> Extend<T> for Arena<T> {
+    fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
+        for item in iter {
+            self.alloc(item);
+        }
     }
 }
 
@@ -495,6 +644,17 @@ impl<T> Index<Id<T>> for Arena<T> {
     }
 }
 
+impl<T> Index<&Id<T>> for Arena<T> {
+    type Output = T;
+
+    #[inline]
+    #[track_caller]
+    fn index(&self, id: &Id<T>) -> &T {
+        self.get(*id)
+            .expect("Attempted to index a freed, stale, or unallocated Arena slot")
+    }
+}
+
 impl<T> IndexMut<Id<T>> for Arena<T> {
     #[inline]
     #[track_caller]
@@ -504,23 +664,361 @@ impl<T> IndexMut<Id<T>> for Arena<T> {
     }
 }
 
+impl<T> IndexMut<&Id<T>> for Arena<T> {
+    #[inline]
+    #[track_caller]
+    fn index_mut(&mut self, id: &Id<T>) -> &mut T {
+        self.get_mut(*id)
+            .expect("Attempted to index a freed, stale, or unallocated Arena slot")
+    }
+}
+
 impl<'a, T> IntoIterator for &'a Arena<T> {
     type Item = (Id<T>, &'a T);
-    type IntoIter = Box<dyn Iterator<Item = Self::Item> + 'a>;
+    type IntoIter = Iter<'a, T>;
 
+    #[inline]
     fn into_iter(self) -> Self::IntoIter {
-        Box::new(self.iter())
+        self.iter()
     }
 }
 
 impl<'a, T> IntoIterator for &'a mut Arena<T> {
     type Item = (Id<T>, &'a mut T);
-    type IntoIter = Box<dyn Iterator<Item = Self::Item> + 'a>;
+    type IntoIter = IterMut<'a, T>;
 
+    #[inline]
     fn into_iter(self) -> Self::IntoIter {
-        Box::new(self.iter_mut())
+        self.iter_mut()
     }
 }
+
+impl<T> IntoIterator for Arena<T> {
+    type Item = (Id<T>, T);
+    type IntoIter = IntoIter<T>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        let remaining = self.active_count;
+        IntoIter {
+            iter: self.items.into_iter().enumerate(),
+            remaining,
+        }
+    }
+}
+
+/// An iterator over the active items and IDs in an [`Arena`].
+#[derive(Clone, Debug)]
+pub struct Iter<'a, T> {
+    slots: &'a [Slot<T>],
+    front: usize,
+    back: usize,
+    remaining: usize,
+}
+
+impl<'a, T> Iterator for Iter<'a, T> {
+    type Item = (Id<T>, &'a T);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        while self.front < self.back {
+            let idx = self.front;
+            self.front += 1;
+            let slot = &self.slots[idx];
+            if let Some(ref val) = slot.value {
+                self.remaining = self.remaining.saturating_sub(1);
+                return Some((Id::from_raw_parts(idx as u32, slot.generation), val));
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.remaining, Some(self.remaining))
+    }
+}
+
+impl<'a, T> DoubleEndedIterator for Iter<'a, T> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        while self.back > self.front {
+            self.back -= 1;
+            let slot = &self.slots[self.back];
+            if let Some(ref val) = slot.value {
+                self.remaining = self.remaining.saturating_sub(1);
+                return Some((Id::from_raw_parts(self.back as u32, slot.generation), val));
+            }
+        }
+        None
+    }
+}
+
+impl<'a, T> ExactSizeIterator for Iter<'a, T> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.remaining
+    }
+}
+
+impl<'a, T> std::iter::FusedIterator for Iter<'a, T> {}
+
+/// A mutable iterator over the active items and IDs in an [`Arena`].
+pub struct IterMut<'a, T> {
+    iter: std::iter::Enumerate<std::slice::IterMut<'a, Slot<T>>>,
+    remaining: usize,
+}
+
+impl<'a, T> Iterator for IterMut<'a, T> {
+    type Item = (Id<T>, &'a mut T);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        for (idx, slot) in self.iter.by_ref() {
+            let generation = slot.generation;
+            if let Some(ref mut val) = slot.value {
+                self.remaining = self.remaining.saturating_sub(1);
+                return Some((Id::from_raw_parts(idx as u32, generation), val));
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.remaining, Some(self.remaining))
+    }
+}
+
+impl<'a, T> DoubleEndedIterator for IterMut<'a, T> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        while let Some((idx, slot)) = self.iter.next_back() {
+            let generation = slot.generation;
+            if let Some(ref mut val) = slot.value {
+                self.remaining = self.remaining.saturating_sub(1);
+                return Some((Id::from_raw_parts(idx as u32, generation), val));
+            }
+        }
+        None
+    }
+}
+
+impl<'a, T> ExactSizeIterator for IterMut<'a, T> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.remaining
+    }
+}
+
+impl<'a, T> std::iter::FusedIterator for IterMut<'a, T> {}
+
+/// An owning iterator over the active items and IDs in an [`Arena`].
+pub struct IntoIter<T> {
+    iter: std::iter::Enumerate<std::vec::IntoIter<Slot<T>>>,
+    remaining: usize,
+}
+
+impl<T> Iterator for IntoIter<T> {
+    type Item = (Id<T>, T);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        for (idx, mut slot) in self.iter.by_ref() {
+            let generation = slot.generation;
+            if let Some(val) = slot.value.take() {
+                self.remaining = self.remaining.saturating_sub(1);
+                return Some((Id::from_raw_parts(idx as u32, generation), val));
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.remaining, Some(self.remaining))
+    }
+}
+
+impl<T> DoubleEndedIterator for IntoIter<T> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        while let Some((idx, mut slot)) = self.iter.next_back() {
+            let generation = slot.generation;
+            if let Some(val) = slot.value.take() {
+                self.remaining = self.remaining.saturating_sub(1);
+                return Some((Id::from_raw_parts(idx as u32, generation), val));
+            }
+        }
+        None
+    }
+}
+
+impl<T> ExactSizeIterator for IntoIter<T> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.remaining
+    }
+}
+
+impl<T> std::iter::FusedIterator for IntoIter<T> {}
+
+/// An iterator over references to values in an [`Arena`].
+#[derive(Clone, Debug)]
+pub struct Values<'a, T> {
+    iter: Iter<'a, T>,
+}
+
+impl<'a, T> Iterator for Values<'a, T> {
+    type Item = &'a T;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.iter.next().map(|(_, v)| v)
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.iter.size_hint()
+    }
+}
+
+impl<'a, T> DoubleEndedIterator for Values<'a, T> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.iter.next_back().map(|(_, v)| v)
+    }
+}
+
+impl<'a, T> ExactSizeIterator for Values<'a, T> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.iter.len()
+    }
+}
+
+impl<'a, T> std::iter::FusedIterator for Values<'a, T> {}
+
+/// An iterator over mutable references to values in an [`Arena`].
+pub struct ValuesMut<'a, T> {
+    iter: IterMut<'a, T>,
+}
+
+impl<'a, T> Iterator for ValuesMut<'a, T> {
+    type Item = &'a mut T;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.iter.next().map(|(_, v)| v)
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.iter.size_hint()
+    }
+}
+
+impl<'a, T> DoubleEndedIterator for ValuesMut<'a, T> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.iter.next_back().map(|(_, v)| v)
+    }
+}
+
+impl<'a, T> ExactSizeIterator for ValuesMut<'a, T> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.iter.len()
+    }
+}
+
+impl<'a, T> std::iter::FusedIterator for ValuesMut<'a, T> {}
+
+/// An iterator over active [`Id`] handles in an [`Arena`].
+#[derive(Clone, Debug)]
+pub struct Ids<'a, T> {
+    iter: Iter<'a, T>,
+}
+
+impl<'a, T> Iterator for Ids<'a, T> {
+    type Item = Id<T>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.iter.next().map(|(id, _)| id)
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.iter.size_hint()
+    }
+}
+
+impl<'a, T> DoubleEndedIterator for Ids<'a, T> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.iter.next_back().map(|(id, _)| id)
+    }
+}
+
+impl<'a, T> ExactSizeIterator for Ids<'a, T> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.iter.len()
+    }
+}
+
+impl<'a, T> std::iter::FusedIterator for Ids<'a, T> {}
+
+/// A draining iterator over items in an [`Arena`].
+pub struct Drain<'a, T> {
+    iter: std::iter::Enumerate<std::slice::IterMut<'a, Slot<T>>>,
+    remaining: usize,
+}
+
+impl<'a, T> Iterator for Drain<'a, T> {
+    type Item = (Id<T>, T);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        for (idx, slot) in self.iter.by_ref() {
+            let generation = slot.generation;
+            if let Some(val) = slot.value.take() {
+                self.remaining = self.remaining.saturating_sub(1);
+                return Some((Id::from_raw_parts(idx as u32, generation), val));
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.remaining, Some(self.remaining))
+    }
+}
+
+impl<'a, T> DoubleEndedIterator for Drain<'a, T> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        while let Some((idx, slot)) = self.iter.next_back() {
+            let generation = slot.generation;
+            if let Some(val) = slot.value.take() {
+                self.remaining = self.remaining.saturating_sub(1);
+                return Some((Id::from_raw_parts(idx as u32, generation), val));
+            }
+        }
+        None
+    }
+}
+
+impl<'a, T> ExactSizeIterator for Drain<'a, T> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.remaining
+    }
+}
+
+impl<'a, T> std::iter::FusedIterator for Drain<'a, T> {}
 
 // Compile-time assertions: Arena<T> is Send+Sync when T is.
 const _: () = {
@@ -742,5 +1240,75 @@ mod tests {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<Arena<i32>>();
         assert_send_sync::<Id<i32>>();
+    }
+
+    #[test]
+    fn test_arena_drain_and_into_iter() {
+        let mut arena = Arena::new();
+        let a = arena.alloc(100);
+        let b = arena.alloc(200);
+
+        let drained: Vec<_> = arena.drain().collect();
+        assert_eq!(drained, vec![(a, 100), (b, 200)]);
+        assert!(arena.is_empty());
+        assert_eq!(arena.total_slots(), 2);
+        assert_eq!(arena.free_slots(), 2);
+
+        let arena2 = Arena::from_iter(vec![1, 2, 3]);
+        assert_eq!(arena2.len(), 3);
+        let mut sum = 0;
+        for (_, val) in arena2 {
+            sum += val;
+        }
+        assert_eq!(sum, 6);
+    }
+
+    #[test]
+    fn test_id_bits_and_serde() {
+        let id: Id<String> = Id::from_raw_parts(1234, 5678);
+        let bits = id.to_bits();
+        let decoded = Id::<String>::from_bits(bits);
+        assert_eq!(id, decoded);
+
+        let json = serde_json::to_string(&id).unwrap();
+        let de: Id<String> = serde_json::from_str(&json).unwrap();
+        assert_eq!(id, de);
+    }
+
+    #[test]
+    fn test_retain_mut_and_ids() {
+        let mut arena = Arena::new();
+        let id1 = arena.alloc(1);
+        let id2 = arena.alloc(2);
+        let id3 = arena.alloc(3);
+
+        let ids: Vec<_> = arena.ids().collect();
+        assert_eq!(ids, vec![id1, id2, id3]);
+
+        arena.retain_mut(|_, v| {
+            if *v % 2 == 1 {
+                *v *= 10;
+                true
+            } else {
+                false
+            }
+        });
+
+        assert_eq!(arena.len(), 2);
+        assert_eq!(arena[id1], 10);
+        assert!(arena.get(id2).is_none());
+        assert_eq!(arena[id3], 30);
+    }
+
+    #[test]
+    fn test_get_raw_and_get2() {
+        let mut arena = Arena::new();
+        let a = arena.alloc("hello");
+        let b = arena.alloc("world");
+
+        assert_eq!(arena.get_raw(a.raw()), Some(&"hello"));
+        assert_eq!(arena.get_raw(999), None);
+        assert_eq!(arena.get2(a, b), Some((&"hello", &"world")));
+        assert_eq!(arena.get2(a, a), None);
     }
 }

@@ -205,3 +205,55 @@ fn test_compositor_handles_black_text_and_transparent_chrome_viewport() {
     // 4. Bottom chrome status bar at (10, 590) is dark chrome
     assert_eq!(screen[590 * 800 + 10], Color::rgb(32, 33, 36).to_rgb_u32());
 }
+
+#[test]
+fn test_promoted_layer_compositing_with_transforms_and_scroll() {
+    let mut layers = LayerTree::new(800, 600);
+    layers.page_layer.bounds = Rect::new(0.0, 50.0, 800.0, 550.0);
+
+    // Page content: background white
+    let mut page_dl = DisplayList::new();
+    page_dl.push(DisplayCommand::FillRect {
+        rect: Rect::new(0.0, 0.0, 800.0, 2000.0),
+        color: Color::WHITE,
+    });
+    layers.page_layer.display_list = page_dl;
+
+    // Fixed / Promoted floating button layer at (50, 100) with size (100, 50), green
+    let idx = layers.promote_layer(
+        Rect::new(50.0, 100.0, 100.0, 50.0),
+        mango_render::layer::LayerPromotionReason::FixedPosition,
+    );
+    let mut button_dl = DisplayList::new();
+    button_dl.push(DisplayCommand::FillRect {
+        rect: Rect::new(0.0, 0.0, 100.0, 50.0),
+        color: Color::rgb(0, 255, 0),
+    });
+    layers.promoted_layers[idx].display_list = button_dl;
+
+    // Rasterize initial state
+    layers.page_layer.rasterize_if_dirty(Color::WHITE, 1);
+    layers.promoted_layers[idx].rasterize_if_dirty(Color::TRANSPARENT, 1);
+
+    let mut screen = vec![0u32; 800 * 600];
+    let compositor = SoftwareCompositor::new();
+    compositor.composite(&layers, &mut screen, 800, 600, Color::WHITE);
+
+    // Initial position of button: (75, 125) must be green
+    assert_eq!(screen[125 * 800 + 75], Color::rgb(0, 255, 0).to_rgb_u32());
+
+    // Scroll the page down by 500px. The promoted fixed button stays pinned!
+    layers.page_layer.scroll_offset = (0.0, 500.0);
+    compositor.composite(&layers, &mut screen, 800, 600, Color::WHITE);
+    assert_eq!(screen[125 * 800 + 75], Color::rgb(0, 255, 0).to_rgb_u32());
+
+    // Now animate transform: translate by +50px X and +20px Y WITHOUT re-rasterizing!
+    layers.promoted_layers[idx].set_transform(Some([1.0, 0.0, 0.0, 1.0, 50.0, 20.0]));
+    assert!(!layers.promoted_layers[idx].is_dirty);
+    compositor.composite(&layers, &mut screen, 800, 600, Color::WHITE);
+
+    // Old location (75, 125) is now white
+    assert_eq!(screen[125 * 800 + 75], Color::WHITE.to_rgb_u32());
+    // New location (125, 145) is green
+    assert_eq!(screen[145 * 800 + 125], Color::rgb(0, 255, 0).to_rgb_u32());
+}

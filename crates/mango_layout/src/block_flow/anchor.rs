@@ -27,7 +27,7 @@ pub fn clear_anchors() {
 /// Recursively registers any box with `anchor_name` in the subtree.
 pub fn collect_anchors(box_node: &LayoutBox) {
     if let Some(style) = &box_node.style {
-        if let Some(ref name) = style.anchor_name {
+        if let Some(name) = style.anchor_name() {
             register_anchor(name, box_node.dimensions.border_box());
         }
     }
@@ -37,11 +37,7 @@ pub fn collect_anchors(box_node: &LayoutBox) {
 }
 
 /// Resolves an anchor() length reference into an absolute document coordinate.
-pub fn resolve_anchor_coord(
-    len: &Length,
-    is_x: bool,
-    default_anchor: Option<&String>,
-) -> Option<f32> {
+pub fn resolve_anchor_coord(len: &Length, is_x: bool, default_anchor: Option<&str>) -> Option<f32> {
     if let Length::Anchor {
         name_id,
         side,
@@ -50,8 +46,14 @@ pub fn resolve_anchor_coord(
     {
         let name = name_id
             .and_then(mango_css::values::get_interned_anchor_name)
-            .or_else(|| default_anchor.cloned())?;
-        let rect = get_anchor(&name)?;
+            .or_else(|| default_anchor.map(str::to_string))?;
+        let rect = get_anchor(&name).or_else(|| {
+            if !name.starts_with("--") {
+                get_anchor(&format!("--{}", name))
+            } else {
+                get_anchor(&name[2..])
+            }
+        })?;
         let coord = match side {
             AnchorSide::Left | AnchorSide::Start => rect.left(),
             AnchorSide::Right | AnchorSide::End => rect.right(),

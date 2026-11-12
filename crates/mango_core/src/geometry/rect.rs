@@ -1,14 +1,14 @@
 //! 2D Rect type defined by origin Point and Size.
 
 use std::fmt;
-use std::ops::{Add, Sub};
+use std::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Sub, SubAssign};
 
 use super::edge_sizes::EdgeSizes;
 use super::point::Point;
 use super::size::Size;
 
 /// A rectangle defined by its origin point and size.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Rect {
     /// Top-left corner of the rectangle.
     pub origin: Point,
@@ -34,6 +34,14 @@ impl Rect {
     /// Creates a new rectangle from origin and size.
     pub const fn from_origin_size(origin: Point, size: Size) -> Self {
         Self { origin, size }
+    }
+
+    /// Creates a new rectangle at the origin `(0, 0)` with the given size.
+    pub const fn from_size(size: Size) -> Self {
+        Self {
+            origin: Point::ZERO,
+            size,
+        }
     }
 
     /// Creates a rectangle from left, top, right, and bottom coordinates.
@@ -88,6 +96,36 @@ impl Rect {
             self.origin.x + self.size.width * 0.5,
             self.origin.y + self.size.height * 0.5,
         )
+    }
+
+    /// Top-left point of the rectangle.
+    #[inline]
+    pub fn top_left(&self) -> Point {
+        self.origin
+    }
+
+    /// Top-right point of the rectangle.
+    #[inline]
+    pub fn top_right(&self) -> Point {
+        Point::new(self.right(), self.top())
+    }
+
+    /// Bottom-left point of the rectangle.
+    #[inline]
+    pub fn bottom_left(&self) -> Point {
+        Point::new(self.left(), self.bottom())
+    }
+
+    /// Bottom-right point of the rectangle.
+    #[inline]
+    pub fn bottom_right(&self) -> Point {
+        Point::new(self.right(), self.bottom())
+    }
+
+    /// Area of the rectangle (`width * height`). Returns 0 if empty.
+    #[inline]
+    pub fn area(&self) -> f32 {
+        self.size.area()
     }
 
     /// Returns `true` if all coordinates and dimensions are finite numbers (not NaN or infinite).
@@ -177,6 +215,17 @@ impl Rect {
         )
     }
 
+    /// Inflates the rectangle by horizontal and vertical amounts (outset if positive, inset if negative).
+    #[inline]
+    pub fn inflate(&self, dx: f32, dy: f32) -> Rect {
+        Rect::new(
+            self.origin.x - dx,
+            self.origin.y - dy,
+            (self.size.width + dx * 2.0).max(0.0),
+            (self.size.height + dy * 2.0).max(0.0),
+        )
+    }
+
     /// Translates the rectangle origin by the given offset.
     #[inline]
     pub fn translate(&self, offset: Point) -> Rect {
@@ -188,13 +237,33 @@ impl Rect {
         )
     }
 
-    /// Snaps rectangle origin and dimensions to whole integer device pixels.
+    /// Scales both origin and size by factors `sx` and `sy`.
+    #[inline]
+    pub fn scale(&self, sx: f32, sy: f32) -> Rect {
+        Rect::new(
+            self.origin.x * sx,
+            self.origin.y * sy,
+            self.size.width * sx,
+            self.size.height * sy,
+        )
+    }
+
+    /// Clamps a point to be within the rectangle bounds.
+    #[inline]
+    pub fn clamp_point(&self, p: Point) -> Point {
+        Point::new(
+            p.x.clamp(self.left(), self.right()),
+            p.y.clamp(self.top(), self.bottom()),
+        )
+    }
+
+    /// Snaps rectangle origin and dimensions to whole integer device pixels per Blink/Gecko standard.
     #[inline]
     pub fn pixel_snapped(&self) -> Rect {
-        let x = self.origin.x.floor();
-        let y = self.origin.y.floor();
-        let right = (self.origin.x + self.size.width).ceil();
-        let bottom = (self.origin.y + self.size.height).ceil();
+        let x = self.origin.x.round();
+        let y = self.origin.y.round();
+        let right = (self.origin.x + self.size.width).round();
+        let bottom = (self.origin.y + self.size.height).round();
         Rect::new(x, y, (right - x).max(0.0), (bottom - y).max(0.0))
     }
 
@@ -206,6 +275,28 @@ impl Rect {
             self.origin.y.round(),
             self.size.width.round(),
             self.size.height.round(),
+        )
+    }
+
+    /// Returns a rectangle with coordinates floored to whole numbers.
+    #[inline]
+    pub fn floor(&self) -> Rect {
+        Rect::new(
+            self.origin.x.floor(),
+            self.origin.y.floor(),
+            self.size.width.floor(),
+            self.size.height.floor(),
+        )
+    }
+
+    /// Returns a rectangle with coordinates ceiling-rounded to whole numbers.
+    #[inline]
+    pub fn ceil(&self) -> Rect {
+        Rect::new(
+            self.origin.x.ceil(),
+            self.origin.y.ceil(),
+            self.size.width.ceil(),
+            self.size.height.ceil(),
         )
     }
 
@@ -231,8 +322,16 @@ impl Rect {
     }
 
     /// Returns the smallest rectangle enclosing both `self` and `other`.
+    ///
+    /// Skips empty rectangles so that union with `Rect::ZERO` does not erroneously stretch to the origin.
     #[inline]
     pub fn union(&self, other: &Rect) -> Rect {
+        if self.is_empty() {
+            return *other;
+        }
+        if other.is_empty() {
+            return *self;
+        }
         let x = self.x().min(other.x());
         let y = self.y().min(other.y());
         let right = self.right().max(other.right());
@@ -240,15 +339,9 @@ impl Rect {
         Rect::new(x, y, (right - x).max(0.0), (bottom - y).max(0.0))
     }
 
-    /// Union that skips empty rectangles.
+    /// Union that skips empty rectangles. Alias for [`union`](Self::union).
     #[inline]
     pub fn union_non_empty(&self, other: &Rect) -> Rect {
-        if self.is_empty() {
-            return *other;
-        }
-        if other.is_empty() {
-            return *self;
-        }
         self.union(other)
     }
 }
@@ -261,11 +354,65 @@ impl Add<Point> for Rect {
     }
 }
 
+impl AddAssign<Point> for Rect {
+    #[inline]
+    fn add_assign(&mut self, rhs: Point) {
+        self.origin += rhs;
+    }
+}
+
 impl Sub<Point> for Rect {
     type Output = Rect;
     #[inline]
     fn sub(self, rhs: Point) -> Rect {
-        self.translate(Point::new(-rhs.x, -rhs.y))
+        self.translate(-rhs)
+    }
+}
+
+impl SubAssign<Point> for Rect {
+    #[inline]
+    fn sub_assign(&mut self, rhs: Point) {
+        self.origin -= rhs;
+    }
+}
+
+impl Mul<f32> for Rect {
+    type Output = Rect;
+    #[inline]
+    fn mul(self, rhs: f32) -> Rect {
+        self.scale(rhs, rhs)
+    }
+}
+
+impl Mul<Rect> for f32 {
+    type Output = Rect;
+    #[inline]
+    fn mul(self, rhs: Rect) -> Rect {
+        rhs.scale(self, self)
+    }
+}
+
+impl MulAssign<f32> for Rect {
+    #[inline]
+    fn mul_assign(&mut self, rhs: f32) {
+        self.origin *= rhs;
+        self.size *= rhs;
+    }
+}
+
+impl Div<f32> for Rect {
+    type Output = Rect;
+    #[inline]
+    fn div(self, rhs: f32) -> Rect {
+        self.scale(1.0 / rhs, 1.0 / rhs)
+    }
+}
+
+impl DivAssign<f32> for Rect {
+    #[inline]
+    fn div_assign(&mut self, rhs: f32) {
+        self.origin /= rhs;
+        self.size /= rhs;
     }
 }
 
@@ -321,7 +468,7 @@ mod tests {
         assert_eq!(translated, Rect::new(30.0, 20.0, 100.0, 60.0));
 
         let snapped = Rect::new(10.2, 20.7, 100.1, 50.4).pixel_snapped();
-        assert_eq!(snapped, Rect::new(10.0, 20.0, 101.0, 52.0));
+        assert_eq!(snapped, Rect::new(10.0, 21.0, 100.0, 50.0));
     }
 
     #[test]
@@ -342,5 +489,31 @@ mod tests {
         let r = Rect::new(10.0, 10.0, 20.0, 20.0);
         assert_eq!(Rect::ZERO.union_non_empty(&r), r);
         assert_eq!(r.union_non_empty(&Rect::ZERO), r);
+        assert_eq!(Rect::ZERO.union(&r), r);
+        assert_eq!(r.union(&Rect::ZERO), r);
+    }
+
+    #[test]
+    fn test_rect_new_methods_and_scaling() {
+        let r = Rect::new(10.0, 20.0, 100.0, 50.0);
+        assert_eq!(r.area(), 5000.0);
+        assert_eq!(r.top_left(), Point::new(10.0, 20.0));
+        assert_eq!(r.top_right(), Point::new(110.0, 20.0));
+        assert_eq!(r.bottom_left(), Point::new(10.0, 70.0));
+        assert_eq!(r.bottom_right(), Point::new(110.0, 70.0));
+
+        let scaled = r * 2.0;
+        assert_eq!(scaled, Rect::new(20.0, 40.0, 200.0, 100.0));
+        assert_eq!(scaled / 2.0, r);
+
+        let inflated = r.inflate(5.0, 10.0);
+        assert_eq!(inflated, Rect::new(5.0, 10.0, 110.0, 70.0));
+
+        let clamped = r.clamp_point(Point::new(0.0, 100.0));
+        assert_eq!(clamped, Point::new(10.0, 70.0));
+
+        let json = serde_json::to_string(&r).unwrap();
+        let de: Rect = serde_json::from_str(&json).unwrap();
+        assert_eq!(de, r);
     }
 }

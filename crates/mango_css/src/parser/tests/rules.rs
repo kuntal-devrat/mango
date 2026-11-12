@@ -508,3 +508,15 @@ fn test_supports_color_revert_rule() {
     assert!(crate::supports("(color: revert-rule)", None));
     assert!(crate::supports("color", Some("revert-rule")));
 }
+
+#[test]
+fn test_supports_var_and_relative_color() {
+    let r1 = crate::supports("color", Some("var(--mygray)"));
+    let r2 = crate::supports("color", Some("rgb(from var(--bg-color) r g b / 80%)"));
+    let decls1 = crate::parser::parse_declaration_list("color: var(--mygray)");
+    let decls2 = crate::parser::parse_declaration_list("color: rgb(from var(--bg-color) r g b / 80%)");
+    eprintln!("r1={r1}, decls1={decls1:?}");
+    eprintln!("r2={r2}, decls2={decls2:?}");
+    assert!(r1, "var(--mygray) should be supported");
+    assert!(r2, "rgb(from var(--bg-color) ...) should be supported");
+}

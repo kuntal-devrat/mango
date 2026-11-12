@@ -10,6 +10,7 @@ mango_html.workspace = true
 mango_css.workspace = true
 mango_render.workspace = true
 mango_net.workspace = true
+selectors.workspace = true
 log.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

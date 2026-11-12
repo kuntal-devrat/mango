@@ -87,15 +87,22 @@ pub fn apply_cascaded_properties(
         })
         .unwrap_or(false);
 
-    if is_flex_or_grid_child && !is_out_of_flow {
+    // CSS 2.1 § 9.7 & CSS Display Level 3 § 2.7:
+    // 1. If the element is the root element, its display value is blockified.
+    // 2. Flex/grid in-flow items are blockified, and float/clear compute to none.
+    // 3. Out-of-flow (absolute/fixed) and floating elements are blockified.
+    let is_root = parent_style.is_none();
+    if is_root || (is_flex_or_grid_child && !is_out_of_flow) {
         style.display = match style.display {
-            Display::Inline | Display::InlineBlock => Display::Block,
+            Display::Inline | Display::InlineBlock | Display::Contents => Display::Block,
             Display::InlineFlex => Display::Flex,
             Display::InlineGrid => Display::Grid,
             other => other,
         };
-        style.float = Float::None;
-        style.clear = crate::values::Clear::None;
+        if is_flex_or_grid_child && !is_out_of_flow {
+            style.float = Float::None;
+            style.clear = crate::values::Clear::None;
+        }
     } else {
         let is_floating = style.float != Float::None;
         if is_out_of_flow || is_floating {

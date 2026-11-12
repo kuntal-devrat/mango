@@ -249,9 +249,9 @@ fn test_letter_spacing_word_spacing_text_indent() {
     let div_id = doc.find_element_by_tag(root, "div").unwrap();
 
     let div_style = compute_style(div_id, &doc, &[], None);
-    assert_eq!(div_style.letter_spacing, Length::Px(2.0));
-    assert_eq!(div_style.word_spacing, Length::Px(4.0));
-    assert_eq!(div_style.text_indent, Length::Px(20.0));
+    assert_eq!(div_style.letter_spacing(), Length::Px(2.0));
+    assert_eq!(div_style.word_spacing(), Length::Px(4.0));
+    assert_eq!(div_style.text_indent(), Length::Px(20.0));
 }
 
 #[test]
@@ -264,9 +264,9 @@ fn test_spacing_and_indent_inheritance() {
 
     let div_style = compute_style(div_id, &doc, &[], None);
     let p_style = compute_style(p_id, &doc, &[], Some(&div_style));
-    assert_eq!(p_style.letter_spacing, Length::Px(3.0));
-    assert_eq!(p_style.word_spacing, Length::Px(5.0));
-    assert_eq!(p_style.text_indent, Length::Em(1.5));
+    assert_eq!(p_style.letter_spacing(), Length::Px(3.0));
+    assert_eq!(p_style.word_spacing(), Length::Px(5.0));
+    assert_eq!(p_style.text_indent(), Length::Em(1.5));
 }
 
 #[test]
@@ -279,13 +279,13 @@ fn test_accent_color_and_current_color() {
 
     let div_style = compute_style(div_id, &doc, &[], None);
     assert_eq!(div_style.color, Color::rgb(255, 85, 0));
-    assert_eq!(div_style.accent_color, Some(Color::rgb(255, 85, 0)));
+    assert_eq!(div_style.accent_color(), Some(Color::rgb(255, 85, 0)));
     assert_eq!(div_style.background_color, Color::rgb(255, 85, 0));
     assert_eq!(div_style.border_top_color, Color::rgb(255, 85, 0));
-    assert_eq!(div_style.outline_color, Color::rgb(255, 85, 0));
+    assert_eq!(div_style.outline_color(), Color::rgb(255, 85, 0));
 
     let p_style = compute_style(p_id, &doc, &[], Some(&div_style));
-    assert_eq!(p_style.accent_color, Some(Color::rgb(0, 170, 238)));
+    assert_eq!(p_style.accent_color(), Some(Color::rgb(0, 170, 238)));
 
     // Test auto resets to None
     let auto_html = r#"<div style="accent-color: auto;">Auto</div>"#;
@@ -294,7 +294,7 @@ fn test_accent_color_and_current_color() {
         .find_element_by_tag(auto_doc.root(), "div")
         .unwrap();
     let auto_style = compute_style(auto_div, &auto_doc, &[], None);
-    assert_eq!(auto_style.accent_color, None);
+    assert_eq!(auto_style.accent_color(), None);
 }
 
 #[test]

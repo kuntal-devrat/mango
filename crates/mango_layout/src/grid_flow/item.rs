@@ -46,20 +46,34 @@ pub fn format_grid_item(
     let b_bottom = child_style.border_bottom_width;
     let b_left = child_style.border_left_width;
 
-    let m_top = child_style
-        .margin_top
-        .to_px_with_viewport(c_fs, c_rfs, span_w, container_height);
-    let m_right =
+    let m_top = if child.trimmed_margins.top {
+        0.0
+    } else {
+        child_style
+            .margin_top
+            .to_px_with_viewport(c_fs, c_rfs, span_w, container_height)
+    };
+    let m_right = if child.trimmed_margins.right {
+        0.0
+    } else {
         child_style
             .margin_right
-            .to_px_with_viewport(c_fs, c_rfs, span_w, container_height);
-    let m_bottom =
+            .to_px_with_viewport(c_fs, c_rfs, span_w, container_height)
+    };
+    let m_bottom = if child.trimmed_margins.bottom {
+        0.0
+    } else {
         child_style
             .margin_bottom
-            .to_px_with_viewport(c_fs, c_rfs, span_w, container_height);
-    let m_left = child_style
-        .margin_left
-        .to_px_with_viewport(c_fs, c_rfs, span_w, container_height);
+            .to_px_with_viewport(c_fs, c_rfs, span_w, container_height)
+    };
+    let m_left = if child.trimmed_margins.left {
+        0.0
+    } else {
+        child_style
+            .margin_left
+            .to_px_with_viewport(c_fs, c_rfs, span_w, container_height)
+    };
 
     child.dimensions.padding = EdgeSizes::new(p_top, p_right, p_bottom, p_left);
     child.dimensions.border = EdgeSizes::new(b_top, b_right, b_bottom, b_left);
@@ -185,10 +199,10 @@ pub fn position_grid_items_in_cells(
         let remaining_h = (span_cell_h - outer_h).max(0.0);
 
         // Auto margin resolution in cell (CSS Grid §10.1)
-        let is_m_left_auto = child_style.margin_left == Length::Auto;
-        let is_m_right_auto = child_style.margin_right == Length::Auto;
-        let is_m_top_auto = child_style.margin_top == Length::Auto;
-        let is_m_bottom_auto = child_style.margin_bottom == Length::Auto;
+        let is_m_left_auto = !child.trimmed_margins.left && child_style.margin_left == Length::Auto;
+        let is_m_right_auto = !child.trimmed_margins.right && child_style.margin_right == Length::Auto;
+        let is_m_top_auto = !child.trimmed_margins.top && child_style.margin_top == Length::Auto;
+        let is_m_bottom_auto = !child.trimmed_margins.bottom && child_style.margin_bottom == Length::Auto;
 
         let mut child_x = container_x
             + cell_x
@@ -196,13 +210,32 @@ pub fn position_grid_items_in_cells(
             + child.dimensions.border.left
             + child.dimensions.padding.left;
 
-        let item_justify = match child_style.justify_self {
-            JustifySelf::Auto => style.justify_items,
-            JustifySelf::Stretch => JustifyItems::Stretch,
-            JustifySelf::FlexStart => JustifyItems::FlexStart,
-            JustifySelf::FlexEnd => JustifyItems::FlexEnd,
+        let item_justify = match child_style.justify_self() {
+            JustifySelf::Auto => style.justify_items(),
+            JustifySelf::Normal | JustifySelf::Stretch => JustifyItems::Stretch,
+            JustifySelf::FlexStart | JustifySelf::Start => JustifyItems::FlexStart,
+            JustifySelf::FlexEnd | JustifySelf::End => JustifyItems::FlexEnd,
             JustifySelf::Center => JustifyItems::Center,
             JustifySelf::Baseline => JustifyItems::Baseline,
+            JustifySelf::LastBaseline => JustifyItems::LastBaseline,
+            JustifySelf::SelfStart => JustifyItems::SelfStart,
+            JustifySelf::SelfEnd => JustifyItems::SelfEnd,
+            JustifySelf::Left => JustifyItems::Left,
+            JustifySelf::Right => JustifyItems::Right,
+            JustifySelf::SafeCenter => JustifyItems::SafeCenter,
+            JustifySelf::SafeFlexStart => JustifyItems::SafeFlexStart,
+            JustifySelf::SafeFlexEnd => JustifyItems::SafeFlexEnd,
+            JustifySelf::SafeStart => JustifyItems::SafeStart,
+            JustifySelf::SafeEnd => JustifyItems::SafeEnd,
+            JustifySelf::SafeSelfStart => JustifyItems::SafeSelfStart,
+            JustifySelf::SafeSelfEnd => JustifyItems::SafeSelfEnd,
+            JustifySelf::UnsafeCenter => JustifyItems::UnsafeCenter,
+            JustifySelf::UnsafeFlexStart => JustifyItems::UnsafeFlexStart,
+            JustifySelf::UnsafeFlexEnd => JustifyItems::UnsafeFlexEnd,
+            JustifySelf::UnsafeStart => JustifyItems::UnsafeStart,
+            JustifySelf::UnsafeEnd => JustifyItems::UnsafeEnd,
+            JustifySelf::UnsafeSelfStart => JustifyItems::UnsafeSelfStart,
+            JustifySelf::UnsafeSelfEnd => JustifyItems::UnsafeSelfEnd,
         };
 
         if is_m_left_auto && is_m_right_auto {
@@ -211,10 +244,21 @@ pub fn position_grid_items_in_cells(
             child_x += remaining_w;
         } else {
             match item_justify {
-                JustifyItems::Center => {
+                JustifyItems::Center
+                | JustifyItems::SafeCenter
+                | JustifyItems::UnsafeCenter => {
                     child_x += remaining_w / 2.0;
                 }
-                JustifyItems::FlexEnd => {
+                JustifyItems::FlexEnd
+                | JustifyItems::End
+                | JustifyItems::Right
+                | JustifyItems::SelfEnd
+                | JustifyItems::SafeFlexEnd
+                | JustifyItems::SafeEnd
+                | JustifyItems::SafeSelfEnd
+                | JustifyItems::UnsafeFlexEnd
+                | JustifyItems::UnsafeEnd
+                | JustifyItems::UnsafeSelfEnd => {
                     child_x += remaining_w;
                 }
                 JustifyItems::Stretch if child_style.width == Length::Auto => {
@@ -242,26 +286,47 @@ pub fn position_grid_items_in_cells(
             child_y += remaining_h;
         } else {
             // Alignment inside cell
-            let item_align = match child_style.align_self {
-                AlignSelf::Auto => style.align_items,
-                AlignSelf::Stretch => AlignItems::Stretch,
-                AlignSelf::FlexStart => AlignItems::FlexStart,
-                AlignSelf::FlexEnd => AlignItems::FlexEnd,
+            let item_align = match child_style.align_self() {
+                AlignSelf::Auto => style.align_items(),
+                AlignSelf::Normal | AlignSelf::Stretch => AlignItems::Stretch,
+                AlignSelf::FlexStart | AlignSelf::Start => AlignItems::FlexStart,
+                AlignSelf::FlexEnd | AlignSelf::End => AlignItems::FlexEnd,
                 AlignSelf::Center => AlignItems::Center,
                 AlignSelf::Baseline => AlignItems::Baseline,
+                AlignSelf::LastBaseline => AlignItems::LastBaseline,
+                AlignSelf::SelfStart => AlignItems::SelfStart,
+                AlignSelf::SelfEnd => AlignItems::SelfEnd,
                 AlignSelf::SafeCenter => AlignItems::SafeCenter,
                 AlignSelf::SafeFlexStart => AlignItems::SafeFlexStart,
                 AlignSelf::SafeFlexEnd => AlignItems::SafeFlexEnd,
                 AlignSelf::SafeStart => AlignItems::SafeStart,
                 AlignSelf::SafeEnd => AlignItems::SafeEnd,
-                AlignSelf::LastBaseline => AlignItems::LastBaseline,
+                AlignSelf::SafeSelfStart => AlignItems::SafeSelfStart,
+                AlignSelf::SafeSelfEnd => AlignItems::SafeSelfEnd,
+                AlignSelf::UnsafeCenter => AlignItems::UnsafeCenter,
+                AlignSelf::UnsafeFlexStart => AlignItems::UnsafeFlexStart,
+                AlignSelf::UnsafeFlexEnd => AlignItems::UnsafeFlexEnd,
+                AlignSelf::UnsafeStart => AlignItems::UnsafeStart,
+                AlignSelf::UnsafeEnd => AlignItems::UnsafeEnd,
+                AlignSelf::UnsafeSelfStart => AlignItems::UnsafeSelfStart,
+                AlignSelf::UnsafeSelfEnd => AlignItems::UnsafeSelfEnd,
             };
 
             match item_align {
-                AlignItems::Center => {
+                AlignItems::Center
+                | AlignItems::SafeCenter
+                | AlignItems::UnsafeCenter => {
                     child_y += remaining_h / 2.0;
                 }
-                AlignItems::FlexEnd => {
+                AlignItems::FlexEnd
+                | AlignItems::End
+                | AlignItems::SelfEnd
+                | AlignItems::SafeFlexEnd
+                | AlignItems::SafeEnd
+                | AlignItems::SafeSelfEnd
+                | AlignItems::UnsafeFlexEnd
+                | AlignItems::UnsafeEnd
+                | AlignItems::UnsafeSelfEnd => {
                     child_y += remaining_h;
                 }
                 AlignItems::Normal | AlignItems::Stretch if child_style.height == Length::Auto => {

@@ -20,7 +20,8 @@ pub fn layout_flex(
     containing_block: &Dimensions,
     float_ctx: &mut FloatContext,
 ) {
-    if crate::taffy_adapter::compute_taffy_flex(container, containing_block, float_ctx) {
+    let __taffy = crate::taffy_adapter::compute_taffy_flex(container, containing_block, float_ctx);
+    if __taffy {
         return;
     }
 
@@ -130,7 +131,7 @@ pub fn layout_flex(
 
     let is_vertical_wm = style.writing_mode.is_vertical();
     let is_flex_dir_row = matches!(
-        style.flex_direction,
+        style.flex_direction(),
         FlexDirection::Row | FlexDirection::RowReverse
     );
     let is_row = if is_vertical_wm {
@@ -361,7 +362,7 @@ pub fn layout_flex(
     container.dimensions.content.size.width = content_width;
 
     let content_height = if is_height_content
-        && let Some(ratio) = style.aspect_ratio
+        && let Some(ratio) = style.aspect_ratio()
         && ratio > 0.0
         && content_width > 0.0
     {
@@ -459,27 +460,27 @@ pub fn layout_flex(
                 style.writing_mode,
                 WritingMode::VerticalRl | WritingMode::SidewaysRl
             ) {
-                style.flex_direction != FlexDirection::ColumnReverse
+                style.flex_direction() != FlexDirection::ColumnReverse
             } else {
-                style.flex_direction == FlexDirection::ColumnReverse
+                style.flex_direction() == FlexDirection::ColumnReverse
             }
         } else {
-            (style.flex_direction == FlexDirection::RowReverse)
+            (style.flex_direction() == FlexDirection::RowReverse)
                 ^ (style.direction == Direction::Rtl)
         }
     } else if is_vertical_wm {
         if style.writing_mode == WritingMode::SidewaysLr {
-            (style.flex_direction == FlexDirection::RowReverse)
+            (style.flex_direction() == FlexDirection::RowReverse)
                 ^ (style.direction != Direction::Rtl)
         } else {
-            (style.flex_direction == FlexDirection::RowReverse)
+            (style.flex_direction() == FlexDirection::RowReverse)
                 ^ (style.direction == Direction::Rtl)
         }
     } else {
-        style.flex_direction == FlexDirection::ColumnReverse
+        style.flex_direction() == FlexDirection::ColumnReverse
     };
-    let is_wrap = style.flex_wrap.is_wrap();
-    let is_wrap_reverse = style.flex_wrap.is_reverse();
+    let is_wrap = style.flex_wrap().is_wrap();
+    let is_wrap_reverse = style.flex_wrap().is_reverse();
 
     // 3. Sort children by `order` (stable sort)
     // CSS Flexible Box Module Level 1 § 4.1: The `order` property does not apply to
@@ -493,7 +494,7 @@ pub fn layout_flex(
         if is_oof {
             0
         } else {
-            c.style.as_ref().map(|s| s.order).unwrap_or(0)
+            c.style.as_ref().map(|s| s.order()).unwrap_or(0)
         }
     });
 
@@ -574,7 +575,7 @@ pub fn layout_flex(
         .iter()
         .map(|m| m.base_main.clamp(m.min_main, m.max_main.max(m.min_main)))
         .sum();
-    let is_multiline = style.flex_wrap != mango_css::values::FlexWrap::NoWrap;
+    let is_multiline = style.flex_wrap() != mango_css::values::FlexWrap::NoWrap;
     let is_clamped_by_max =
         max_main_size.is_finite() && !is_multiline && sum_hypothetical > max_main_size;
     let is_container_main_definite = if is_row {

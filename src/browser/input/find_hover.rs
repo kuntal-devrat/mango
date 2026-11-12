@@ -129,95 +129,25 @@ impl BrowserChrome {
         self.page_dirty = true;
     }
 
-    /// Sets the currently hovered DOM element, updating `data-mango-hover` in the active document.
+    /// Sets the currently hovered DOM element and its ancestors.
     /// Returns `true` if the hovered element chain changed.
     pub fn set_hover_node(&mut self, node_id: Option<mango_html::dom::NodeId>) -> bool {
         if let Some(ref mut rt) = self.js_runtime {
             rt.set_hover_state(node_id)
         } else if let Some(ref mut doc) = self.cached_document {
-            let mut new_chain = std::collections::HashSet::new();
-            if let Some(target) = node_id {
-                let mut cur = Some(target);
-                let mut guard = 0;
-                while let Some(nid) = cur {
-                    if guard > 512 {
-                        break;
-                    }
-                    guard += 1;
-                    new_chain.insert(nid);
-                    cur = doc.get(nid).and_then(|n| n.parent);
-                }
-            }
-            if new_chain == self.hovered_dom_nodes {
-                return false;
-            }
-            for nid in &self.hovered_dom_nodes {
-                if !new_chain.contains(nid)
-                    && let Some(node) = doc.get_mut(*nid)
-                    && let mango_html::dom::NodeData::Element(el) = &mut node.data
-                {
-                    el.attributes
-                        .retain(|(k, _)| !k.eq_ignore_ascii_case("data-mango-hover"));
-                }
-            }
-            for nid in &new_chain {
-                if !self.hovered_dom_nodes.contains(nid)
-                    && let Some(node) = doc.get_mut(*nid)
-                    && let mango_html::dom::NodeData::Element(el) = &mut node.data
-                {
-                    el.attributes
-                        .push(("data-mango-hover".into(), "true".to_string()));
-                }
-            }
-            self.hovered_dom_nodes = new_chain;
-            true
+            doc.set_hovered_node(node_id)
         } else {
             false
         }
     }
 
-    /// Sets the currently active (mouse pressed) DOM element, updating `data-mango-active` in the active document.
+    /// Sets the currently active (mouse pressed) DOM element and its ancestors.
     /// Returns `true` if the active element chain changed.
     pub fn set_active_node(&mut self, node_id: Option<mango_html::dom::NodeId>) -> bool {
         if let Some(ref mut rt) = self.js_runtime {
             rt.set_active_state(node_id)
         } else if let Some(ref mut doc) = self.cached_document {
-            let mut new_chain = std::collections::HashSet::new();
-            if let Some(target) = node_id {
-                let mut cur = Some(target);
-                let mut guard = 0;
-                while let Some(nid) = cur {
-                    if guard > 512 {
-                        break;
-                    }
-                    guard += 1;
-                    new_chain.insert(nid);
-                    cur = doc.get(nid).and_then(|n| n.parent);
-                }
-            }
-            if new_chain == self.active_dom_nodes {
-                return false;
-            }
-            for nid in &self.active_dom_nodes {
-                if !new_chain.contains(nid)
-                    && let Some(node) = doc.get_mut(*nid)
-                    && let mango_html::dom::NodeData::Element(el) = &mut node.data
-                {
-                    el.attributes
-                        .retain(|(k, _)| !k.eq_ignore_ascii_case("data-mango-active"));
-                }
-            }
-            for nid in &new_chain {
-                if !self.active_dom_nodes.contains(nid)
-                    && let Some(node) = doc.get_mut(*nid)
-                    && let mango_html::dom::NodeData::Element(el) = &mut node.data
-                {
-                    el.attributes
-                        .push(("data-mango-active".into(), "true".to_string()));
-                }
-            }
-            self.active_dom_nodes = new_chain;
-            true
+            doc.set_active_node(node_id)
         } else {
             false
         }

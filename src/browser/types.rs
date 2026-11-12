@@ -137,6 +137,13 @@ pub struct ScheduledScript {
 }
 
 impl ScriptToRun {
+    pub fn source_len(&self) -> usize {
+        match self {
+            ScriptToRun::Inline { code, .. } | ScriptToRun::Preloaded { code, .. } => code.len(),
+            ScriptToRun::External { .. } => 0,
+        }
+    }
+
     pub fn node_id(&self) -> Option<mango_html::NodeId> {
         match self {
             ScriptToRun::Inline { node_id, .. }
@@ -184,6 +191,13 @@ impl ScriptToRun {
             ScriptToRun::Inline { is_module, .. }
             | ScriptToRun::External { is_module, .. }
             | ScriptToRun::Preloaded { is_module, .. } => *is_module,
+        }
+    }
+    pub fn nonce(&self) -> Option<&str> {
+        match self {
+            ScriptToRun::External { nonce, .. }
+            | ScriptToRun::Preloaded { nonce, .. } => nonce.as_deref(),
+            ScriptToRun::Inline { .. } => None,
         }
     }
 }

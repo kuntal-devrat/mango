@@ -113,7 +113,8 @@ fn is_flex_basis_value(val: &Value) -> bool {
             | Length::Content
             | Length::MinContent
             | Length::MaxContent
-            | Length::FitContent => true,
+            | Length::FitContent
+            | Length::Stretch => true,
             Length::Px(_) => true,
             Length::Calc(calc) => {
                 calc.has_percent

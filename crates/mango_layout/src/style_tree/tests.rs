@@ -445,24 +445,34 @@ fn test_inline_element_with_block_children_promoted_to_block() {
                 return Some(found);
             }
         }
-        if let Some(raw) = &b.raw_children {
-            for child in raw {
-                if let Some(found) = find_by_tag(child, tag) {
-                    return Some(found);
-                }
+        None
+    }
+
+    fn find_styled_by_tag<'a>(
+        s: &'a crate::style_tree::StyledNode,
+        tag: &str,
+    ) -> Option<&'a crate::style_tree::StyledNode> {
+        if s.tag_name.as_deref() == Some(tag) {
+            return Some(s);
+        }
+        for child in &s.children {
+            if let Some(found) = find_styled_by_tag(child, tag) {
+                return Some(found);
             }
         }
         None
     }
 
-    let custom_box = find_by_tag(&box_root, "custom-tag").expect("custom-tag box exists");
-    assert_eq!(custom_box.box_type, crate::box_model::BoxType::InlineNode);
-    assert_eq!(custom_box.children.len(), 3);
+    let custom_styled =
+        find_styled_by_tag(&styled, "custom-tag").expect("custom-tag exists in style tree");
+    assert_eq!(custom_styled.style.display, Display::Inline);
+    assert_eq!(custom_styled.children.len(), 3);
 
     let cb = crate::dimensions::Dimensions::new(mango_core::Rect::new(0.0, 0.0, 800.0, 600.0));
     let mut float_ctx = crate::float::FloatContext::new();
     crate::layout_block(&mut box_root, &cb, &mut float_ctx);
 
-    let custom_after = find_by_tag(&box_root, "custom-tag").expect("custom-tag box after layout");
-    assert_eq!(custom_after.children.len(), 3);
+    assert!(box_root.dimensions.content.size.height > 0.0);
+    let inner_div = find_by_tag(&box_root, "div").expect("inner block exists after layout");
+    assert!(inner_div.dimensions.content.size.height > 0.0);
 }

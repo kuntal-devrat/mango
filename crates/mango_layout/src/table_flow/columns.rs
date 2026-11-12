@@ -109,12 +109,14 @@ pub fn compute_auto_column_widths(
     let mut col_explicit_widths = vec![None::<f32>; num_cols];
     let mut intrinsic_memo = std::collections::HashMap::new();
 
-    let is_auto_table_width = table_box
+    let is_auto_table_width = (table_box
         .style
         .as_ref()
         .map(|s| s.width == mango_css::values::Length::Auto)
         .unwrap_or(true)
-        && table_box.get_attribute("width").is_none();
+        && table_box.get_attribute("width").is_none())
+        && !(table_box.is_independent_formatting_context
+            && table_box.dimensions.content.width() > 0.0);
 
     // Seed with <col> specs
     for i in 0..num_cols {

@@ -5,6 +5,9 @@ use std::sync::Arc;
 
 use mango_core::Color;
 
+use super::rare::{
+    RareAnimStyle, RareBoxStyle, RareFlexStyle, RareGridStyle, RareLayoutStyle, RareTextStyle,
+};
 use crate::values::{
     AlignContent, AlignItems, AlignSelf, Animation, Appearance, BackgroundAttachment,
     BackgroundClip, BackgroundLayer, BackgroundRepeat, BackgroundSize, BlendMode, BorderCollapse,
@@ -21,10 +24,16 @@ use crate::values::{
     WordBreak, WritingMode,
 };
 
+pub type CustomProperties = im::HashMap<String, Value>;
+
 /// Fully resolved, typed computed styles for a single DOM element.
+///
+/// Refactored to separate the hot "Dense Core" layout properties from seldom-used
+/// "Rare" groups (`Arc<RareBoxStyle>`, `Arc<RareFlexStyle>`, etc.). This drastically
+/// reduces memory footprint per node and enables O(1) zero-copy inheritance between DOM nodes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComputedStyle {
-    pub custom_properties: Arc<HashMap<String, Value>>,
+    pub custom_properties: Arc<CustomProperties>,
     /// Custom properties declared on this element that must not be inherited.
     /// Keeping these out of the shared inherited map avoids cloning the full
     /// page variable table when a descendant overrides one registered value.
@@ -46,21 +55,7 @@ pub struct ComputedStyle {
     pub background_clip: BackgroundClip,
     pub background_layers: Vec<BackgroundLayer>,
     pub border_image: Option<BorderImage>,
-    pub isolation: Isolation,
-    pub mask_image: Option<String>,
-    pub mask_size: Option<BackgroundSize>,
-    pub mask_repeat: Option<BackgroundRepeat>,
-    pub mask_position: Option<(Length, Length)>,
-    pub mask_composite: MaskComposite,
-    pub box_shadow: Option<BoxShadow>,
-    pub box_shadows: Vec<BoxShadow>,
-    pub content: Option<String>,
-    pub content_items: Option<Vec<ContentItem>>,
-    pub counter_reset: Vec<CounterAction>,
-    pub counter_increment: Vec<CounterAction>,
-    pub quotes: Option<Vec<(String, String)>>,
-    pub container_type: ContainerType,
-    pub container_name: Option<String>,
+
     pub font_size: f32,
     pub root_font_size: f32,
     pub font_weight: FontWeight,
@@ -69,12 +64,7 @@ pub struct ComputedStyle {
     pub line_height: Option<f32>,
     pub text_align: TextAlign,
     pub text_decoration: TextDecoration,
-    pub text_decoration_style: TextDecorationStyle,
-    pub text_decoration_color: Option<Color>,
     pub text_transform: TextTransform,
-    pub letter_spacing: Length,
-    pub word_spacing: Length,
-    pub text_indent: Length,
     pub direction: Direction,
     pub unicode_bidi: UnicodeBidi,
 
@@ -89,7 +79,6 @@ pub struct ComputedStyle {
     pub margin_right: Length,
     pub margin_bottom: Length,
     pub margin_left: Length,
-    pub margin_trim: String,
 
     pub padding_top: Length,
     pub padding_right: Length,
@@ -117,38 +106,8 @@ pub struct ComputedStyle {
     pub left: Length,
 
     pub box_sizing: BoxSizing,
-
-    // Flexbox properties
-    pub flex_direction: FlexDirection,
-    pub flex_wrap: FlexWrap,
-    pub flex_line_count: Option<u32>,
-    pub justify_content: JustifyContent,
-    pub justify_items: JustifyItems,
-    pub justify_self: JustifySelf,
-    pub align_items: AlignItems,
-    pub align_self: AlignSelf,
-    pub align_content: AlignContent,
-    pub flex_grow: f32,
-    pub flex_shrink: f32,
-    pub flex_basis: Length,
-    pub row_gap: Length,
-    pub column_gap: Length,
-    pub order: i32,
     pub z_index: Option<i32>,
 
-    // CSS Grid properties
-    pub grid_template_columns: Vec<GridTrackSize>,
-    pub grid_template_rows: Vec<GridTrackSize>,
-    pub grid_template_areas: Vec<Vec<String>>,
-    pub grid_column_lines: Vec<(String, usize)>,
-    pub grid_row_lines: Vec<(String, usize)>,
-    pub grid_auto_flow: GridAutoFlow,
-    pub grid_column_start: GridPlacement,
-    pub grid_column_end: GridPlacement,
-    pub grid_row_start: GridPlacement,
-    pub grid_row_end: GridPlacement,
-
-    // Visual formatting and display properties
     pub overflow_x: Overflow,
     pub overflow_y: Overflow,
     pub visibility: Visibility,
@@ -167,122 +126,840 @@ pub struct ComputedStyle {
     pub list_style_position: ListStylePosition,
     pub cursor: Cursor,
     pub vertical_align: VerticalAlign,
-    pub border_collapse: BorderCollapse,
-    pub border_spacing: f32,
-    pub table_layout: TableLayout,
-    pub caption_side: CaptionSide,
-
-    pub outline_width: f32,
-    pub outline_style: BorderStyle,
-    pub outline_color: Color,
-    pub outline_offset: f32,
-
-    pub column_count: Option<usize>,
-    pub column_width: Option<Length>,
-    pub column_rule_width: Length,
-    pub column_rule_style: BorderStyle,
-    pub column_rule_color: Color,
-    pub column_span: ColumnSpan,
-    pub break_inside: BreakInside,
-    pub contain: Contain,
-    pub contain_intrinsic_width: Option<Length>,
-    pub contain_intrinsic_height: Option<Length>,
-    pub content_visibility: ContentVisibility,
     pub writing_mode: WritingMode,
-    pub resize: Resize,
-    pub scrollbar_width: ScrollbarWidth,
-    pub scrollbar_color: Option<(Color, Color)>,
     pub appearance: Appearance,
     pub pointer_events: PointerEvents,
     pub user_select: UserSelect,
-    pub scroll_behavior: ScrollBehavior,
-    pub scroll_snap_type: Option<String>,
 
-    // Transform, filter, and animation properties
-    /// CSS `transform` property — list of transform functions.
-    pub transform: Transform,
-    /// CSS `transform-origin` in px (defaults to 50% 50% = center).
-    pub transform_origin_x: Length,
-    pub transform_origin_y: Length,
-    /// CSS `text-shadow` property.
-    pub text_shadow: Option<TextShadow>,
-    /// All declared `text-shadow` layers (supports multiple comma-separated shadows).
-    pub text_shadows: Vec<TextShadow>,
-    /// CSS `filter` property — list of filter functions.
-    pub filter: Vec<FilterFunction>,
-    /// CSS `aspect-ratio` as a width/height ratio (e.g. 16/9 → 1.777…). `None` = auto.
-    pub aspect_ratio: Option<f32>,
-    /// CSS `object-fit` for replaced elements.
-    pub object_fit: ObjectFit,
-    /// CSS `object-position` (x%, y%) defaults to 50% 50%.
-    pub object_position: (Length, Length),
-
-    /// CSS `transition-*` longhands assembled into a list of transitions.
-    pub transitions: Vec<Transition>,
-    /// CSS `animation-*` longhands assembled into a list of animations.
-    pub animations: Vec<Animation>,
-    /// Resolved `background-image: <gradient>`, when the element has a gradient background.
-    pub background_gradient: Option<Gradient>,
-    /// CSS `transform-origin-z` length (defaults to 0px).
-    pub transform_origin_z: Length,
-    /// CSS `backdrop-filter` property — list of filter functions applied to backdrop.
-    pub backdrop_filter: Vec<FilterFunction>,
-    /// CSS `mix-blend-mode` property.
-    pub mix_blend_mode: BlendMode,
-    /// CSS `background-blend-mode` property.
-    pub background_blend_mode: BlendMode,
-    /// CSS `clip-path` property.
-    pub clip_path: ClipPath,
-    /// CSS 2.1 `clip` property.
-    pub clip: ClipRect,
-    /// CSS `mask-mode` property.
-    pub mask_mode: MaskMode,
-    /// CSS `transform-style` is not yet tracked; presence of `will-change` is captured here.
-    pub will_change: bool,
-    /// CSS `will-change` property names list.
-    pub will_change_properties: Vec<String>,
-
-    // Text and typography properties
-    pub word_break: WordBreak,
-    pub overflow_wrap: OverflowWrap,
-    pub hyphens: Hyphens,
-    pub text_underline_offset: Length,
-    pub text_decoration_thickness: TextDecorationThickness,
-    pub text_emphasis_style: TextEmphasisStyle,
-    pub text_emphasis_color: Option<Color>,
-    pub font_feature_settings: FontFeatureSettings,
-    pub font_variation_settings: FontVariationSettings,
-    pub line_clamp: LineClamp,
-    pub font_display: FontDisplay,
-    pub accent_color: Option<Color>,
-
-    // Anchor positioning, motion, and timeline properties
-    pub text_wrap: TextWrap,
-    pub anchor_name: Option<String>,
-    pub position_anchor: Option<String>,
-    pub position_try_fallbacks: Vec<String>,
-    pub scroll_timeline_name: Option<String>,
-    pub scroll_timeline_axis: ScrollTimelineAxis,
-    pub view_timeline_name: Option<String>,
-    pub view_timeline_axis: ScrollTimelineAxis,
-    pub animation_timeline: Option<String>,
-    pub view_transition_name: Option<String>,
+    // Seldom-used grouped styles (Chromium/Servo-grade zero-copy CoW)
+    pub rare_box: Option<Arc<RareBoxStyle>>,
+    pub rare_flex: Option<Arc<RareFlexStyle>>,
+    pub rare_grid: Option<Arc<RareGridStyle>>,
+    pub rare_animation: Option<Arc<RareAnimStyle>>,
+    pub rare_text: Option<Arc<RareTextStyle>>,
+    pub rare_layout: Option<Arc<RareLayoutStyle>>,
 }
 
 impl ComputedStyle {
+    // CoW Mutators
+    #[inline]
+    pub fn rare_box_mut(&mut self) -> &mut RareBoxStyle {
+        self.rare_box
+            .get_or_insert_with(|| Arc::new(RareBoxStyle::default()));
+        Arc::make_mut(self.rare_box.as_mut().unwrap())
+    }
+
+    #[inline]
+    pub fn rare_flex_mut(&mut self) -> &mut RareFlexStyle {
+        self.rare_flex
+            .get_or_insert_with(|| Arc::new(RareFlexStyle::default()));
+        Arc::make_mut(self.rare_flex.as_mut().unwrap())
+    }
+
+    #[inline]
+    pub fn rare_grid_mut(&mut self) -> &mut RareGridStyle {
+        self.rare_grid
+            .get_or_insert_with(|| Arc::new(RareGridStyle::default()));
+        Arc::make_mut(self.rare_grid.as_mut().unwrap())
+    }
+
+    #[inline]
+    pub fn rare_animation_mut(&mut self) -> &mut RareAnimStyle {
+        self.rare_animation
+            .get_or_insert_with(|| Arc::new(RareAnimStyle::default()));
+        Arc::make_mut(self.rare_animation.as_mut().unwrap())
+    }
+
+    #[inline]
+    pub fn rare_text_mut(&mut self) -> &mut RareTextStyle {
+        self.rare_text
+            .get_or_insert_with(|| Arc::new(RareTextStyle::default()));
+        Arc::make_mut(self.rare_text.as_mut().unwrap())
+    }
+
+    #[inline]
+    pub fn rare_layout_mut(&mut self) -> &mut RareLayoutStyle {
+        self.rare_layout
+            .get_or_insert_with(|| Arc::new(RareLayoutStyle::default()));
+        Arc::make_mut(self.rare_layout.as_mut().unwrap())
+    }
+
+    // RareBoxStyle Getters
+    #[inline]
+    pub fn isolation(&self) -> Isolation {
+        self.rare_box
+            .as_ref()
+            .map_or(Isolation::Auto, |r| r.isolation)
+    }
+
+    #[inline]
+    pub fn mask_image(&self) -> Option<&str> {
+        self.rare_box.as_ref().and_then(|r| r.mask_image.as_deref())
+    }
+
+    #[inline]
+    pub fn mask_size(&self) -> Option<BackgroundSize> {
+        self.rare_box.as_ref().and_then(|r| r.mask_size)
+    }
+
+    #[inline]
+    pub fn mask_repeat(&self) -> Option<BackgroundRepeat> {
+        self.rare_box.as_ref().and_then(|r| r.mask_repeat)
+    }
+
+    #[inline]
+    pub fn mask_position(&self) -> Option<(Length, Length)> {
+        self.rare_box.as_ref().and_then(|r| r.mask_position)
+    }
+
+    #[inline]
+    pub fn mask_composite(&self) -> MaskComposite {
+        self.rare_box
+            .as_ref()
+            .map_or(MaskComposite::Add, |r| r.mask_composite)
+    }
+
+    #[inline]
+    pub fn mask_mode(&self) -> MaskMode {
+        self.rare_box
+            .as_ref()
+            .map_or(MaskMode::MatchSource, |r| r.mask_mode)
+    }
+
+    #[inline]
+    pub fn box_shadow(&self) -> Option<&BoxShadow> {
+        self.rare_box.as_ref().and_then(|r| r.box_shadow.as_ref())
+    }
+
+    #[inline]
+    pub fn box_shadows(&self) -> &[BoxShadow] {
+        self.rare_box.as_ref().map_or(&[], |r| &r.box_shadows)
+    }
+
+    #[inline]
+    pub fn filter(&self) -> &[FilterFunction] {
+        self.rare_box.as_ref().map_or(&[], |r| &r.filter)
+    }
+
+    #[inline]
+    pub fn backdrop_filter(&self) -> &[FilterFunction] {
+        self.rare_box.as_ref().map_or(&[], |r| &r.backdrop_filter)
+    }
+
+    #[inline]
+    pub fn clip_path(&self) -> &ClipPath {
+        static DEFAULT: ClipPath = ClipPath::None;
+        self.rare_box.as_ref().map_or(&DEFAULT, |r| &r.clip_path)
+    }
+
+    #[inline]
+    pub fn clip(&self) -> ClipRect {
+        self.rare_box.as_ref().map_or(ClipRect::Auto, |r| r.clip)
+    }
+
+    #[inline]
+    pub fn mix_blend_mode(&self) -> BlendMode {
+        self.rare_box
+            .as_ref()
+            .map_or(BlendMode::Normal, |r| r.mix_blend_mode)
+    }
+
+    #[inline]
+    pub fn background_blend_mode(&self) -> BlendMode {
+        self.rare_box
+            .as_ref()
+            .map_or(BlendMode::Normal, |r| r.background_blend_mode)
+    }
+
+    #[inline]
+    pub fn background_gradient(&self) -> Option<&Gradient> {
+        self.rare_box
+            .as_ref()
+            .and_then(|r| r.background_gradient.as_ref())
+    }
+
+    #[inline]
+    pub fn transform(&self) -> &Transform {
+        static DEFAULT: std::sync::OnceLock<Transform> = std::sync::OnceLock::new();
+        let d = DEFAULT.get_or_init(Transform::default);
+        self.rare_box.as_ref().map_or(d, |r| &r.transform)
+    }
+
+    #[inline]
+    pub fn transform_origin_x(&self) -> Length {
+        self.rare_box
+            .as_ref()
+            .map_or(Length::Percent(50.0), |r| r.transform_origin_x)
+    }
+
+    #[inline]
+    pub fn transform_origin_y(&self) -> Length {
+        self.rare_box
+            .as_ref()
+            .map_or(Length::Percent(50.0), |r| r.transform_origin_y)
+    }
+
+    #[inline]
+    pub fn transform_origin_z(&self) -> Length {
+        self.rare_box
+            .as_ref()
+            .map_or(Length::Px(0.0), |r| r.transform_origin_z)
+    }
+
+    #[inline]
+    pub fn object_fit(&self) -> ObjectFit {
+        self.rare_box
+            .as_ref()
+            .map_or(ObjectFit::Fill, |r| r.object_fit)
+    }
+
+    #[inline]
+    pub fn object_position(&self) -> (Length, Length) {
+        self.rare_box
+            .as_ref()
+            .map_or((Length::Percent(50.0), Length::Percent(50.0)), |r| {
+                r.object_position
+            })
+    }
+
+    #[inline]
+    pub fn aspect_ratio(&self) -> Option<f32> {
+        self.rare_box.as_ref().and_then(|r| r.aspect_ratio)
+    }
+
+    #[inline]
+    pub fn accent_color(&self) -> Option<Color> {
+        self.rare_box.as_ref().and_then(|r| r.accent_color)
+    }
+
+    // RareFlexStyle Getters
+    #[inline]
+    pub fn flex_direction(&self) -> FlexDirection {
+        self.rare_flex
+            .as_ref()
+            .map_or(FlexDirection::Row, |r| r.flex_direction)
+    }
+
+    #[inline]
+    pub fn flex_wrap(&self) -> FlexWrap {
+        self.rare_flex
+            .as_ref()
+            .map_or(FlexWrap::NoWrap, |r| r.flex_wrap)
+    }
+
+    #[inline]
+    pub fn flex_line_count(&self) -> Option<u32> {
+        self.rare_flex.as_ref().and_then(|r| r.flex_line_count)
+    }
+
+    #[inline]
+    pub fn justify_content(&self) -> JustifyContent {
+        self.rare_flex
+            .as_ref()
+            .map_or(JustifyContent::Normal, |r| r.justify_content)
+    }
+
+    #[inline]
+    pub fn justify_items(&self) -> JustifyItems {
+        self.rare_flex
+            .as_ref()
+            .map_or(JustifyItems::Stretch, |r| r.justify_items)
+    }
+
+    #[inline]
+    pub fn justify_self(&self) -> JustifySelf {
+        self.rare_flex
+            .as_ref()
+            .map_or(JustifySelf::Auto, |r| r.justify_self)
+    }
+
+    #[inline]
+    pub fn align_items(&self) -> AlignItems {
+        self.rare_flex
+            .as_ref()
+            .map_or(AlignItems::Normal, |r| r.align_items)
+    }
+
+    #[inline]
+    pub fn align_self(&self) -> AlignSelf {
+        self.rare_flex
+            .as_ref()
+            .map_or(AlignSelf::Auto, |r| r.align_self)
+    }
+
+    #[inline]
+    pub fn align_content(&self) -> AlignContent {
+        self.rare_flex
+            .as_ref()
+            .map_or(AlignContent::Normal, |r| r.align_content)
+    }
+
+    #[inline]
+    pub fn flex_grow(&self) -> f32 {
+        self.rare_flex.as_ref().map_or(0.0, |r| r.flex_grow)
+    }
+
+    #[inline]
+    pub fn flex_shrink(&self) -> f32 {
+        self.rare_flex.as_ref().map_or(1.0, |r| r.flex_shrink)
+    }
+
+    #[inline]
+    pub fn flex_basis(&self) -> Length {
+        self.rare_flex
+            .as_ref()
+            .map_or(Length::Auto, |r| r.flex_basis)
+    }
+
+    #[inline]
+    pub fn row_gap(&self) -> Length {
+        self.rare_flex
+            .as_ref()
+            .map_or(Length::Px(0.0), |r| r.row_gap)
+    }
+
+    #[inline]
+    pub fn column_gap(&self) -> Length {
+        self.rare_flex
+            .as_ref()
+            .map_or(Length::Px(0.0), |r| r.column_gap)
+    }
+
+    #[inline]
+    pub fn order(&self) -> i32 {
+        self.rare_flex.as_ref().map_or(0, |r| r.order)
+    }
+
+    // RareGridStyle Getters
+    #[inline]
+    pub fn grid_template_columns(&self) -> &[GridTrackSize] {
+        self.rare_grid
+            .as_ref()
+            .map_or(&[], |r| &r.grid_template_columns)
+    }
+
+    #[inline]
+    pub fn grid_template_rows(&self) -> &[GridTrackSize] {
+        self.rare_grid
+            .as_ref()
+            .map_or(&[], |r| &r.grid_template_rows)
+    }
+
+    #[inline]
+    pub fn grid_template_areas(&self) -> &[Vec<String>] {
+        self.rare_grid
+            .as_ref()
+            .map_or(&[], |r| &r.grid_template_areas)
+    }
+
+    #[inline]
+    pub fn grid_column_lines(&self) -> &[(String, usize)] {
+        self.rare_grid
+            .as_ref()
+            .map_or(&[], |r| &r.grid_column_lines)
+    }
+
+    #[inline]
+    pub fn grid_row_lines(&self) -> &[(String, usize)] {
+        self.rare_grid.as_ref().map_or(&[], |r| &r.grid_row_lines)
+    }
+
+    #[inline]
+    pub fn grid_auto_flow(&self) -> GridAutoFlow {
+        self.rare_grid
+            .as_ref()
+            .map_or(GridAutoFlow::Row, |r| r.grid_auto_flow)
+    }
+
+    #[inline]
+    pub fn grid_column_start(&self) -> &GridPlacement {
+        static DEFAULT: GridPlacement = GridPlacement::Auto;
+        self.rare_grid
+            .as_ref()
+            .map_or(&DEFAULT, |r| &r.grid_column_start)
+    }
+
+    #[inline]
+    pub fn grid_column_end(&self) -> &GridPlacement {
+        static DEFAULT: GridPlacement = GridPlacement::Auto;
+        self.rare_grid
+            .as_ref()
+            .map_or(&DEFAULT, |r| &r.grid_column_end)
+    }
+
+    #[inline]
+    pub fn grid_row_start(&self) -> &GridPlacement {
+        static DEFAULT: GridPlacement = GridPlacement::Auto;
+        self.rare_grid
+            .as_ref()
+            .map_or(&DEFAULT, |r| &r.grid_row_start)
+    }
+
+    #[inline]
+    pub fn grid_row_end(&self) -> &GridPlacement {
+        static DEFAULT: GridPlacement = GridPlacement::Auto;
+        self.rare_grid
+            .as_ref()
+            .map_or(&DEFAULT, |r| &r.grid_row_end)
+    }
+
+    // RareAnimStyle Getters
+    #[inline]
+    pub fn transitions(&self) -> &[Transition] {
+        self.rare_animation.as_ref().map_or(&[], |r| &r.transitions)
+    }
+
+    #[inline]
+    pub fn animations(&self) -> &[Animation] {
+        self.rare_animation.as_ref().map_or(&[], |r| &r.animations)
+    }
+
+    #[inline]
+    pub fn will_change(&self) -> bool {
+        self.rare_animation
+            .as_ref()
+            .map_or(false, |r| r.will_change)
+    }
+
+    #[inline]
+    pub fn will_change_properties(&self) -> &[String] {
+        self.rare_animation
+            .as_ref()
+            .map_or(&[], |r| &r.will_change_properties)
+    }
+
+    #[inline]
+    pub fn animation_timeline(&self) -> Option<&str> {
+        self.rare_animation
+            .as_ref()
+            .and_then(|r| r.animation_timeline.as_deref())
+    }
+
+    // RareTextStyle Getters
+    #[inline]
+    pub fn text_shadow(&self) -> Option<&TextShadow> {
+        self.rare_text.as_ref().and_then(|r| r.text_shadow.as_ref())
+    }
+
+    #[inline]
+    pub fn text_shadows(&self) -> &[TextShadow] {
+        self.rare_text.as_ref().map_or(&[], |r| &r.text_shadows)
+    }
+
+    #[inline]
+    pub fn content(&self) -> Option<&str> {
+        self.rare_text.as_ref().and_then(|r| r.content.as_deref())
+    }
+
+    #[inline]
+    pub fn content_items(&self) -> Option<&[ContentItem]> {
+        self.rare_text
+            .as_ref()
+            .and_then(|r| r.content_items.as_deref())
+    }
+
+    #[inline]
+    pub fn counter_reset(&self) -> &[CounterAction] {
+        self.rare_text.as_ref().map_or(&[], |r| &r.counter_reset)
+    }
+
+    #[inline]
+    pub fn counter_increment(&self) -> &[CounterAction] {
+        self.rare_text
+            .as_ref()
+            .map_or(&[], |r| &r.counter_increment)
+    }
+
+    #[inline]
+    pub fn quotes(&self) -> Option<&[(String, String)]> {
+        self.rare_text.as_ref().and_then(|r| r.quotes.as_deref())
+    }
+
+    #[inline]
+    pub fn text_decoration_style(&self) -> TextDecorationStyle {
+        self.rare_text
+            .as_ref()
+            .map_or(TextDecorationStyle::Solid, |r| r.text_decoration_style)
+    }
+
+    #[inline]
+    pub fn text_decoration_color(&self) -> Option<Color> {
+        self.rare_text
+            .as_ref()
+            .and_then(|r| r.text_decoration_color)
+    }
+
+    #[inline]
+    pub fn letter_spacing(&self) -> Length {
+        self.rare_text
+            .as_ref()
+            .map_or(Length::Px(0.0), |r| r.letter_spacing)
+    }
+
+    #[inline]
+    pub fn word_spacing(&self) -> Length {
+        self.rare_text
+            .as_ref()
+            .map_or(Length::Px(0.0), |r| r.word_spacing)
+    }
+
+    #[inline]
+    pub fn text_indent(&self) -> Length {
+        self.rare_text
+            .as_ref()
+            .map_or(Length::Px(0.0), |r| r.text_indent)
+    }
+
+    #[inline]
+    pub fn word_break(&self) -> WordBreak {
+        self.rare_text
+            .as_ref()
+            .map_or(WordBreak::Normal, |r| r.word_break)
+    }
+
+    #[inline]
+    pub fn overflow_wrap(&self) -> OverflowWrap {
+        self.rare_text
+            .as_ref()
+            .map_or(OverflowWrap::Normal, |r| r.overflow_wrap)
+    }
+
+    #[inline]
+    pub fn hyphens(&self) -> Hyphens {
+        self.rare_text
+            .as_ref()
+            .map_or(Hyphens::Manual, |r| r.hyphens)
+    }
+
+    #[inline]
+    pub fn text_underline_offset(&self) -> Length {
+        self.rare_text
+            .as_ref()
+            .map_or(Length::Auto, |r| r.text_underline_offset)
+    }
+
+    #[inline]
+    pub fn text_decoration_thickness(&self) -> &TextDecorationThickness {
+        static DEFAULT: TextDecorationThickness = TextDecorationThickness::Auto;
+        self.rare_text
+            .as_ref()
+            .map_or(&DEFAULT, |r| &r.text_decoration_thickness)
+    }
+
+    #[inline]
+    pub fn text_emphasis_style(&self) -> &TextEmphasisStyle {
+        static DEFAULT: TextEmphasisStyle = TextEmphasisStyle::None;
+        self.rare_text
+            .as_ref()
+            .map_or(&DEFAULT, |r| &r.text_emphasis_style)
+    }
+
+    #[inline]
+    pub fn text_emphasis_color(&self) -> Option<Color> {
+        self.rare_text.as_ref().and_then(|r| r.text_emphasis_color)
+    }
+
+    #[inline]
+    pub fn font_feature_settings(&self) -> &FontFeatureSettings {
+        static DEFAULT: FontFeatureSettings = FontFeatureSettings::Normal;
+        self.rare_text
+            .as_ref()
+            .map_or(&DEFAULT, |r| &r.font_feature_settings)
+    }
+
+    #[inline]
+    pub fn font_variation_settings(&self) -> &FontVariationSettings {
+        static DEFAULT: FontVariationSettings = FontVariationSettings::Normal;
+        self.rare_text
+            .as_ref()
+            .map_or(&DEFAULT, |r| &r.font_variation_settings)
+    }
+
+    #[inline]
+    pub fn line_clamp(&self) -> LineClamp {
+        self.rare_text
+            .as_ref()
+            .map_or(LineClamp::None, |r| r.line_clamp)
+    }
+
+    #[inline]
+    pub fn font_display(&self) -> FontDisplay {
+        self.rare_text
+            .as_ref()
+            .map_or(FontDisplay::Auto, |r| r.font_display)
+    }
+
+    #[inline]
+    pub fn text_wrap(&self) -> TextWrap {
+        self.rare_text
+            .as_ref()
+            .map_or(TextWrap::default(), |r| r.text_wrap)
+    }
+
+    // RareLayoutStyle Getters
+    #[inline]
+    pub fn outline_width(&self) -> f32 {
+        self.rare_layout.as_ref().map_or(0.0, |r| r.outline_width)
+    }
+
+    #[inline]
+    pub fn outline_style(&self) -> BorderStyle {
+        self.rare_layout
+            .as_ref()
+            .map_or(BorderStyle::None, |r| r.outline_style)
+    }
+
+    #[inline]
+    pub fn outline_color(&self) -> Color {
+        self.rare_layout
+            .as_ref()
+            .map_or(Color::TRANSPARENT, |r| r.outline_color)
+    }
+
+    #[inline]
+    pub fn outline_offset(&self) -> f32 {
+        self.rare_layout.as_ref().map_or(0.0, |r| r.outline_offset)
+    }
+
+    #[inline]
+    pub fn inset_block_start(&self) -> Option<Length> {
+        self.rare_layout.as_ref().and_then(|r| r.inset_block_start)
+    }
+
+    #[inline]
+    pub fn inset_block_end(&self) -> Option<Length> {
+        self.rare_layout.as_ref().and_then(|r| r.inset_block_end)
+    }
+
+    #[inline]
+    pub fn inset_inline_start(&self) -> Option<Length> {
+        self.rare_layout.as_ref().and_then(|r| r.inset_inline_start)
+    }
+
+    #[inline]
+    pub fn inset_inline_end(&self) -> Option<Length> {
+        self.rare_layout.as_ref().and_then(|r| r.inset_inline_end)
+    }
+
+    #[inline]
+    pub fn margin_trim(&self) -> &str {
+        self.rare_layout.as_ref().map_or("none", |r| &r.margin_trim)
+    }
+
+    #[inline]
+    pub fn column_count(&self) -> Option<usize> {
+        self.rare_layout.as_ref().and_then(|r| r.column_count)
+    }
+
+    #[inline]
+    pub fn column_width(&self) -> Option<Length> {
+        self.rare_layout.as_ref().and_then(|r| r.column_width)
+    }
+
+    #[inline]
+    pub fn column_rule_width(&self) -> Length {
+        self.rare_layout
+            .as_ref()
+            .map_or(Length::Px(1.0), |r| r.column_rule_width)
+    }
+
+    #[inline]
+    pub fn column_rule_style(&self) -> BorderStyle {
+        self.rare_layout
+            .as_ref()
+            .map_or(BorderStyle::None, |r| r.column_rule_style)
+    }
+
+    #[inline]
+    pub fn column_rule_color(&self) -> Color {
+        self.rare_layout
+            .as_ref()
+            .map_or(Color::BLACK, |r| r.column_rule_color)
+    }
+
+    #[inline]
+    pub fn column_span(&self) -> ColumnSpan {
+        self.rare_layout
+            .as_ref()
+            .map_or(ColumnSpan::None, |r| r.column_span)
+    }
+
+    #[inline]
+    pub fn break_inside(&self) -> BreakInside {
+        self.rare_layout
+            .as_ref()
+            .map_or(BreakInside::Auto, |r| r.break_inside)
+    }
+
+    #[inline]
+    pub fn contain(&self) -> Contain {
+        self.rare_layout
+            .as_ref()
+            .map_or(Contain::None, |r| r.contain)
+    }
+
+    #[inline]
+    pub fn contain_intrinsic_width(&self) -> Option<Length> {
+        self.rare_layout
+            .as_ref()
+            .and_then(|r| r.contain_intrinsic_width)
+    }
+
+    #[inline]
+    pub fn contain_intrinsic_height(&self) -> Option<Length> {
+        self.rare_layout
+            .as_ref()
+            .and_then(|r| r.contain_intrinsic_height)
+    }
+
+    #[inline]
+    pub fn content_visibility(&self) -> ContentVisibility {
+        self.rare_layout
+            .as_ref()
+            .map_or(ContentVisibility::Visible, |r| r.content_visibility)
+    }
+
+    #[inline]
+    pub fn resize(&self) -> Resize {
+        self.rare_layout.as_ref().map_or(Resize::None, |r| r.resize)
+    }
+
+    #[inline]
+    pub fn scrollbar_width(&self) -> ScrollbarWidth {
+        self.rare_layout
+            .as_ref()
+            .map_or(ScrollbarWidth::Auto, |r| r.scrollbar_width)
+    }
+
+    #[inline]
+    pub fn scrollbar_color(&self) -> Option<(Color, Color)> {
+        self.rare_layout.as_ref().and_then(|r| r.scrollbar_color)
+    }
+
+    #[inline]
+    pub fn scroll_behavior(&self) -> ScrollBehavior {
+        self.rare_layout
+            .as_ref()
+            .map_or(ScrollBehavior::Auto, |r| r.scroll_behavior)
+    }
+
+    #[inline]
+    pub fn scroll_snap_type(&self) -> Option<&str> {
+        self.rare_layout
+            .as_ref()
+            .and_then(|r| r.scroll_snap_type.as_deref())
+    }
+
+    #[inline]
+    pub fn container_type(&self) -> ContainerType {
+        self.rare_layout
+            .as_ref()
+            .map_or(ContainerType::Normal, |r| r.container_type)
+    }
+
+    #[inline]
+    pub fn container_name(&self) -> Option<&str> {
+        self.rare_layout
+            .as_ref()
+            .and_then(|r| r.container_name.as_deref())
+    }
+
+    #[inline]
+    pub fn anchor_name(&self) -> Option<&str> {
+        self.rare_layout
+            .as_ref()
+            .and_then(|r| r.anchor_name.as_deref())
+    }
+
+    #[inline]
+    pub fn position_anchor(&self) -> Option<&str> {
+        self.rare_layout
+            .as_ref()
+            .and_then(|r| r.position_anchor.as_deref())
+    }
+
+    #[inline]
+    pub fn position_try_fallbacks(&self) -> &[String] {
+        self.rare_layout
+            .as_ref()
+            .map_or(&[], |r| &r.position_try_fallbacks)
+    }
+
+    #[inline]
+    pub fn scroll_timeline_name(&self) -> Option<&str> {
+        self.rare_layout
+            .as_ref()
+            .and_then(|r| r.scroll_timeline_name.as_deref())
+    }
+
+    #[inline]
+    pub fn scroll_timeline_axis(&self) -> ScrollTimelineAxis {
+        self.rare_layout
+            .as_ref()
+            .map_or(ScrollTimelineAxis::default(), |r| r.scroll_timeline_axis)
+    }
+
+    #[inline]
+    pub fn view_timeline_name(&self) -> Option<&str> {
+        self.rare_layout
+            .as_ref()
+            .and_then(|r| r.view_timeline_name.as_deref())
+    }
+
+    #[inline]
+    pub fn view_timeline_axis(&self) -> ScrollTimelineAxis {
+        self.rare_layout
+            .as_ref()
+            .map_or(ScrollTimelineAxis::default(), |r| r.view_timeline_axis)
+    }
+
+    #[inline]
+    pub fn view_transition_name(&self) -> Option<&str> {
+        self.rare_layout
+            .as_ref()
+            .and_then(|r| r.view_transition_name.as_deref())
+    }
+
+    #[inline]
+    pub fn border_collapse(&self) -> BorderCollapse {
+        self.rare_layout
+            .as_ref()
+            .map_or(BorderCollapse::Separate, |r| r.border_collapse)
+    }
+
+    #[inline]
+    pub fn border_spacing(&self) -> f32 {
+        self.rare_layout.as_ref().map_or(0.0, |r| r.border_spacing)
+    }
+
+    #[inline]
+    pub fn table_layout(&self) -> TableLayout {
+        self.rare_layout
+            .as_ref()
+            .map_or(TableLayout::Auto, |r| r.table_layout)
+    }
+
+    #[inline]
+    pub fn caption_side(&self) -> CaptionSide {
+        self.rare_layout
+            .as_ref()
+            .map_or(CaptionSide::Top, |r| r.caption_side)
+    }
+
     /// Returns the resolved text decoration color (`text_decoration_color` or `color` if unset).
     #[inline]
     pub fn resolved_text_decoration_color(&self) -> Color {
-        self.text_decoration_color.unwrap_or(self.color)
+        self.text_decoration_color().unwrap_or(self.color)
     }
 
     /// Returns all declared text shadows. If `text_shadows` is populated, returns it;
     /// otherwise falls back to `text_shadow` if present.
     #[inline]
     pub fn all_text_shadows(&self) -> &[TextShadow] {
-        if !self.text_shadows.is_empty() {
-            &self.text_shadows
-        } else if let Some(ts) = &self.text_shadow {
+        let shadows = self.text_shadows();
+        if !shadows.is_empty() {
+            shadows
+        } else if let Some(ts) = self.text_shadow() {
             std::slice::from_ref(ts)
         } else {
             &[]
@@ -293,9 +970,10 @@ impl ComputedStyle {
     /// otherwise falls back to `box_shadow` if present.
     #[inline]
     pub fn all_box_shadows(&self) -> &[BoxShadow] {
-        if !self.box_shadows.is_empty() {
-            &self.box_shadows
-        } else if let Some(bs) = &self.box_shadow {
+        let shadows = self.box_shadows();
+        if !shadows.is_empty() {
+            shadows
+        } else if let Some(bs) = self.box_shadow() {
             std::slice::from_ref(bs)
         } else {
             &[]
@@ -365,7 +1043,7 @@ impl ComputedStyle {
 
     /// Returns the active quote delimiters, falling back to Chromium's default `“ ” ‘ ’`.
     pub fn effective_quotes(&self) -> Vec<(String, String)> {
-        self.quotes.clone().unwrap_or_else(|| {
+        self.quotes().map(|q| q.to_vec()).unwrap_or_else(|| {
             vec![
                 ("“".to_string(), "”".to_string()),
                 ("‘".to_string(), "’".to_string()),
@@ -377,7 +1055,7 @@ impl ComputedStyle {
 impl Default for ComputedStyle {
     fn default() -> Self {
         Self {
-            custom_properties: Arc::new(HashMap::new()),
+            custom_properties: Arc::new(im::HashMap::new()),
             local_custom_properties: HashMap::new(),
             display: Display::Inline,
             original_display: Display::Inline,
@@ -396,21 +1074,7 @@ impl Default for ComputedStyle {
             background_clip: BackgroundClip::BorderBox,
             background_layers: Vec::new(),
             border_image: None,
-            isolation: Isolation::Auto,
-            mask_image: None,
-            mask_size: None,
-            mask_repeat: None,
-            mask_position: None,
-            mask_composite: MaskComposite::Add,
-            box_shadow: None,
-            box_shadows: Vec::new(),
-            content: None,
-            content_items: None,
-            counter_reset: Vec::new(),
-            counter_increment: Vec::new(),
-            quotes: None,
-            container_type: ContainerType::Normal,
-            container_name: None,
+
             font_size: 16.0,
             root_font_size: 16.0,
             font_weight: FontWeight::Normal,
@@ -419,12 +1083,7 @@ impl Default for ComputedStyle {
             line_height: None,
             text_align: TextAlign::Start,
             text_decoration: TextDecoration::None,
-            text_decoration_style: TextDecorationStyle::Solid,
-            text_decoration_color: None,
             text_transform: TextTransform::None,
-            letter_spacing: Length::Px(0.0),
-            word_spacing: Length::Px(0.0),
-            text_indent: Length::Px(0.0),
             direction: Direction::Ltr,
             unicode_bidi: UnicodeBidi::Normal,
 
@@ -439,7 +1098,6 @@ impl Default for ComputedStyle {
             margin_right: Length::Px(0.0),
             margin_bottom: Length::Px(0.0),
             margin_left: Length::Px(0.0),
-            margin_trim: "none".to_string(),
 
             padding_top: Length::Px(0.0),
             padding_right: Length::Px(0.0),
@@ -467,34 +1125,7 @@ impl Default for ComputedStyle {
             left: Length::Auto,
 
             box_sizing: BoxSizing::ContentBox,
-
-            flex_direction: FlexDirection::Row,
-            flex_wrap: FlexWrap::NoWrap,
-            flex_line_count: None,
-            justify_content: JustifyContent::Normal,
-            justify_items: JustifyItems::Stretch,
-            justify_self: JustifySelf::Auto,
-            align_items: AlignItems::Normal,
-            align_self: AlignSelf::Auto,
-            align_content: AlignContent::Normal,
-            flex_grow: 0.0,
-            flex_shrink: 1.0,
-            flex_basis: Length::Auto,
-            row_gap: Length::Px(0.0),
-            column_gap: Length::Px(0.0),
-            order: 0,
             z_index: None,
-
-            grid_template_columns: Vec::new(),
-            grid_template_rows: Vec::new(),
-            grid_template_areas: Vec::new(),
-            grid_column_lines: Vec::new(),
-            grid_row_lines: Vec::new(),
-            grid_auto_flow: GridAutoFlow::Row,
-            grid_column_start: GridPlacement::Auto,
-            grid_column_end: GridPlacement::Auto,
-            grid_row_start: GridPlacement::Auto,
-            grid_row_end: GridPlacement::Auto,
 
             overflow_x: Overflow::Visible,
             overflow_y: Overflow::Visible,
@@ -514,82 +1145,17 @@ impl Default for ComputedStyle {
             list_style_position: ListStylePosition::Outside,
             cursor: Cursor::Auto,
             vertical_align: VerticalAlign::Baseline,
-            border_collapse: BorderCollapse::Separate,
-            border_spacing: 0.0,
-            table_layout: TableLayout::Auto,
-            caption_side: CaptionSide::Top,
-
-            outline_width: 0.0,
-            outline_style: BorderStyle::None,
-            outline_color: Color::TRANSPARENT,
-            outline_offset: 0.0,
-
-            column_count: None,
-            column_width: None,
-            column_rule_width: Length::Px(1.0),
-            column_rule_style: BorderStyle::None,
-            column_rule_color: Color::BLACK,
-            column_span: ColumnSpan::None,
-            break_inside: BreakInside::Auto,
-            contain: Contain::None,
-            contain_intrinsic_width: None,
-            contain_intrinsic_height: None,
-            content_visibility: ContentVisibility::Visible,
             writing_mode: WritingMode::HorizontalTb,
-            resize: Resize::None,
-            scrollbar_width: ScrollbarWidth::Auto,
-            scrollbar_color: None,
             appearance: Appearance::Auto,
             pointer_events: PointerEvents::Auto,
             user_select: UserSelect::Auto,
-            scroll_behavior: ScrollBehavior::Auto,
-            scroll_snap_type: None,
 
-            transform: Transform::default(),
-            transform_origin_x: Length::Percent(50.0),
-            transform_origin_y: Length::Percent(50.0),
-            text_shadow: None,
-            text_shadows: Vec::new(),
-            filter: Vec::new(),
-            aspect_ratio: None,
-            object_fit: ObjectFit::Fill,
-            object_position: (Length::Percent(50.0), Length::Percent(50.0)),
-
-            transitions: Vec::new(),
-            animations: Vec::new(),
-            background_gradient: None,
-            transform_origin_z: Length::Px(0.0),
-            backdrop_filter: Vec::new(),
-            mix_blend_mode: BlendMode::Normal,
-            background_blend_mode: BlendMode::Normal,
-            clip_path: ClipPath::None,
-            clip: ClipRect::Auto,
-            mask_mode: MaskMode::MatchSource,
-            will_change: false,
-            will_change_properties: Vec::new(),
-            word_break: WordBreak::Normal,
-            overflow_wrap: OverflowWrap::Normal,
-            hyphens: Hyphens::Manual,
-            text_underline_offset: Length::Auto,
-            text_decoration_thickness: TextDecorationThickness::Auto,
-            text_emphasis_style: TextEmphasisStyle::None,
-            text_emphasis_color: None,
-            font_feature_settings: FontFeatureSettings::Normal,
-            font_variation_settings: FontVariationSettings::Normal,
-            line_clamp: LineClamp::None,
-            font_display: FontDisplay::Auto,
-            accent_color: None,
-
-            text_wrap: TextWrap::default(),
-            anchor_name: None,
-            position_anchor: None,
-            position_try_fallbacks: Vec::new(),
-            scroll_timeline_name: None,
-            scroll_timeline_axis: ScrollTimelineAxis::default(),
-            view_timeline_name: None,
-            view_timeline_axis: ScrollTimelineAxis::default(),
-            animation_timeline: None,
-            view_transition_name: None,
+            rare_box: None,
+            rare_flex: None,
+            rare_grid: None,
+            rare_animation: None,
+            rare_text: None,
+            rare_layout: None,
         }
     }
 }

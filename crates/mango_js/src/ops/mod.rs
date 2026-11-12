@@ -12,6 +12,7 @@ extension!(
         // Timers & Web APIs
         web::op_mango_schedule_timer,
         web::op_mango_cancel_timer,
+        web::op_mango_notify_raf_queued,
         web::op_mango_alert,
         web::op_mango_navigate,
         web::op_mango_open_window,
@@ -52,6 +53,7 @@ extension!(
         web::op_mango_locks_query,
         // DOM Creation & Mutation
         dom::op_mango_create_element,
+        dom::op_mango_create_element_ns,
         dom::op_mango_create_text_node,
         dom::op_mango_create_comment,
         dom::op_mango_create_fragment,
@@ -68,6 +70,7 @@ extension!(
         dom::op_mango_release_js_wrapper,
         // DOM Query
         dom::op_mango_get_element_by_id,
+        dom::op_mango_get_element_namespace,
         dom::op_mango_query_selector,
         dom::op_mango_query_selector_all,
         dom::op_mango_get_document_elements,
@@ -79,6 +82,7 @@ extension!(
         dom::op_mango_get_outer_html,
         dom::op_mango_set_outer_html,
         dom::op_mango_get_template_content,
+        dom::op_mango_set_adopted_stylesheets,
         // DOM Attributes
         dom::op_mango_get_attribute,
         dom::op_mango_set_attribute,
@@ -87,6 +91,7 @@ extension!(
         dom::op_mango_get_attribute_names,
         // DOM Metadata & Traversal
         dom::op_mango_get_tag_name,
+        dom::op_mango_get_local_name,
         dom::op_mango_get_node_type,
         dom::op_mango_get_node_name,
         dom::op_mango_get_doctype_public_id,
@@ -107,6 +112,7 @@ extension!(
         dom::op_mango_get_previous_sibling,
         dom::op_mango_get_compat_mode,
         dom::op_mango_get_character_set,
+        dom::op_mango_canonical_charset,
         dom::op_mango_get_content_type,
         // Dataset
         dom::op_mango_get_dataset_value,
@@ -228,6 +234,7 @@ pub const PRELUDE_JS: &str = r##"
     }
     const ops = Deno.core.ops;
     globalThis._origCE = (tag) => ops.op_mango_create_element(String(tag));
+    globalThis._origCENS = (ns, tag) => ops.op_mango_create_element_ns(ns === null || ns === undefined ? null : String(ns), String(tag));
     globalThis._origCTN = (text) => ops.op_mango_create_text_node(String(text));
     globalThis._origCC = (comment) => ops.op_mango_create_comment(String(comment));
     globalThis._createFragment = () => ops.op_mango_create_fragment();
@@ -239,16 +246,18 @@ pub const PRELUDE_JS: &str = r##"
     globalThis._replaceChild = (p, n, o) => ops.op_mango_replace_child(Number(p), Number(n), Number(o));
     globalThis._cloneNode = (id, deep) => { const r = ops.op_mango_clone_node(Number(id), !!deep); return r > 0 ? r : null; };
     globalThis._getTextContent = (id) => ops.op_mango_get_text_content(Number(id));
-    globalThis._setTextContent = (id, text) => ops.op_mango_set_text_content(Number(id), String(text));
-    globalThis._appendChild = (p, c) => ops.op_mango_append_child(Number(p), Number(c));
-    globalThis._removeChild = (p, c) => ops.op_mango_remove_child(Number(p), Number(c));
+    globalThis._setTextContent = (id, text) => { globalThis._domMutationVersion = (globalThis._domMutationVersion || 0) + 1; return ops.op_mango_set_text_content(Number(id), String(text)); };
+    globalThis._mangoSetAdoptedStylesheets = (id, sheets) => { globalThis._domMutationVersion = (globalThis._domMutationVersion || 0) + 1; return ops.op_mango_set_adopted_stylesheets(Number(id), sheets); };
+    globalThis._appendChild = (p, c) => { globalThis._domMutationVersion = (globalThis._domMutationVersion || 0) + 1; return ops.op_mango_append_child(Number(p), Number(c)); };
+    globalThis._removeChild = (p, c) => { globalThis._domMutationVersion = (globalThis._domMutationVersion || 0) + 1; return ops.op_mango_remove_child(Number(p), Number(c)); };
     globalThis._retainWrapper = (id) => ops.op_mango_retain_js_wrapper(Number(id));
     globalThis._releaseWrapper = (id) => ops.op_mango_release_js_wrapper(Number(id));
-    globalThis._setAttribute = (id, name, val) => ops.op_mango_set_attribute(Number(id), String(name), String(val));
-    globalThis._removeAttribute = (id, name) => ops.op_mango_remove_attribute(Number(id), String(name));
+    globalThis._setAttribute = (id, name, val) => { globalThis._domMutationVersion = (globalThis._domMutationVersion || 0) + 1; return ops.op_mango_set_attribute(Number(id), String(name), String(val)); };
+    globalThis._removeAttribute = (id, name) => { globalThis._domMutationVersion = (globalThis._domMutationVersion || 0) + 1; return ops.op_mango_remove_attribute(Number(id), String(name)); };
     globalThis._getAttribute = (id, name) => ops.op_mango_get_attribute(Number(id), String(name));
     globalThis._hasAttribute = (id, name) => ops.op_mango_has_attribute(Number(id), String(name));
     globalThis._getTagName = (id) => ops.op_mango_get_tag_name(Number(id));
+    globalThis._getLocalName = (id) => ops.op_mango_get_local_name(Number(id));
     globalThis._getParent = (id) => { const r = ops.op_mango_get_parent(Number(id)); return r > 0 ? r : null; };
     globalThis._getParentNode = (id) => ops.op_mango_get_parent_node(Number(id));
     globalThis._getChildren = (id) => ops.op_mango_get_children(Number(id));
@@ -263,6 +272,7 @@ pub const PRELUDE_JS: &str = r##"
     globalThis._getPreviousSibling = (id) => { const r = ops.op_mango_get_previous_sibling(Number(id)); return r > 0 ? r : null; };
     globalThis._getCompatMode = () => ops.op_mango_get_compat_mode();
     globalThis._getCharacterSet = () => ops.op_mango_get_character_set();
+    globalThis._canonicalCharset = (label) => ops.op_mango_canonical_charset(String(label));
     globalThis._getContentType = () => ops.op_mango_get_content_type();
     globalThis._getInnerHTML = (id) => ops.op_mango_get_inner_html(Number(id));
     globalThis._setInnerHTML = (id, html) => ops.op_mango_set_inner_html(Number(id), String(html));
@@ -292,21 +302,51 @@ pub const PRELUDE_JS: &str = r##"
     globalThis._elementsFromPoint = (x, y) => ops.op_mango_elements_from_point(Number(x), Number(y));
     globalThis._elementContains = (p, c) => ops.op_mango_element_contains(Number(p), Number(c));
     globalThis._compareDocumentPosition = (a, b) => ops.op_mango_compare_document_position(Number(a), Number(b));
-    globalThis._elementMatches = (id, sel) => ops.op_mango_element_matches(Number(id), String(sel));
-    globalThis._elementClosest = (id, sel) => { const r = ops.op_mango_element_closest(Number(id), String(sel)); return r > 0 ? r : null; };
+    globalThis._elementMatches = (id, sel) => {
+        if (sel === undefined && arguments.length < 2) {
+            throw new TypeError("Failed to execute 'matches': 1 argument required, but only 0 present.");
+        }
+        const res = ops.op_mango_element_matches(Number(id), String(sel));
+        if (res < 0) {
+            throw new (globalThis.DOMException || Error)("Failed to execute 'matches': '" + sel + "' is not a valid selector.", "SyntaxError");
+        }
+        return res > 0;
+    };
+    globalThis._elementClosest = (id, sel) => {
+        if (sel === undefined && arguments.length < 2) {
+            throw new TypeError("Failed to execute 'closest': 1 argument required, but only 0 present.");
+        }
+        const res = ops.op_mango_element_closest(Number(id), String(sel));
+        if (res < 0) {
+            throw new (globalThis.DOMException || Error)("Failed to execute 'closest': '" + sel + "' is not a valid selector.", "SyntaxError");
+        }
+        return res > 0 ? res : null;
+    };
     globalThis._cookieGet = () => ops.op_mango_cookie_get();
     globalThis._cookieSet = (s) => ops.op_mango_cookie_set(String(s));
     globalThis._getDocumentCookie = () => ops.op_mango_cookie_get();
     globalThis._setDocumentCookie = (s) => ops.op_mango_cookie_set(String(s));
+    globalThis._getElementNamespace = (id) => ops.op_mango_get_element_namespace(Number(id));
 
     globalThis._querySelector = (scope, sel) => {
-        if (sel === undefined) { sel = scope; scope = 0; }
+        if (sel === undefined && arguments.length < 2) {
+            throw new TypeError("Failed to execute 'querySelector': 1 argument required, but only 0 present.");
+        }
         const res = ops.op_mango_query_selector(Number(scope || 0), String(sel));
+        if (res < 0) {
+            throw new (globalThis.DOMException || Error)("Failed to execute 'querySelector': '" + sel + "' is not a valid selector.", "SyntaxError");
+        }
         return res > 0 ? res : null;
     };
     globalThis._querySelectorAll = (scope, sel) => {
-        if (sel === undefined) { sel = scope; scope = 0; }
-        return ops.op_mango_query_selector_all(Number(scope || 0), String(sel)) || [];
+        if (sel === undefined && arguments.length < 2) {
+            throw new TypeError("Failed to execute 'querySelectorAll': 1 argument required, but only 0 present.");
+        }
+        const res = ops.op_mango_query_selector_all(Number(scope || 0), String(sel));
+        if (res === null) {
+            throw new (globalThis.DOMException || Error)("Failed to execute 'querySelectorAll': '" + sel + "' is not a valid selector.", "SyntaxError");
+        }
+        return res;
     };
 
     globalThis.document = {
@@ -318,11 +358,16 @@ pub const PRELUDE_JS: &str = r##"
             return elId > 0 ? elId : null;
         },
         querySelector: function(sel) {
-            const elId = ops.op_mango_query_selector(0, String(sel));
-            return elId > 0 ? elId : null;
+            if (arguments.length === 0 || sel === undefined) {
+                throw new TypeError("Failed to execute 'querySelector': 1 argument required, but only 0 present.");
+            }
+            return globalThis._querySelector(0, sel);
         },
         querySelectorAll: function(sel) {
-            return ops.op_mango_query_selector_all(0, String(sel)) || [];
+            if (arguments.length === 0 || sel === undefined) {
+                throw new TypeError("Failed to execute 'querySelectorAll': 1 argument required, but only 0 present.");
+            }
+            return globalThis._querySelectorAll(0, sel);
         },
         createElement: function(tag) {
             return ops.op_mango_create_element(String(tag));
@@ -374,6 +419,7 @@ pub const PRELUDE_JS: &str = r##"
     // Web APIs
     globalThis._mangoScheduleTimer = (id, delay, repeats) => ops.op_mango_schedule_timer(Number(id), Number(delay), !!repeats, false);
     globalThis._mangoCancelTimer = (id) => ops.op_mango_cancel_timer(Number(id));
+    globalThis._mangoNotifyRafQueued = () => ops.op_mango_notify_raf_queued();
     globalThis._mangoRandomBytes = (len) => ops.op_mango_random_bytes(Number(len));
     globalThis._mangoStartFetch = (id, url, method, headers, body, origin, mode, creds) => ops.op_mango_start_fetch(Number(id), String(url), String(method), String(headers), String(body), String(origin), String(mode), !!creds);
     globalThis._mangoFetch = (url, method, headers, body, origin, mode, creds) => ops.op_mango_fetch(String(url), String(method), String(headers), body != null ? String(body) : null, String(origin), String(mode), !!creds);

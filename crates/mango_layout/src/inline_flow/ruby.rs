@@ -165,8 +165,8 @@ pub(crate) fn collect_ruby_atoms(
             style: b_style,
             width: pair_w,
             height: pair_h,
-            link_target: current_link.map(|s| s.to_string()),
-            link_frame: current_frame.map(|s| s.to_string()),
+            link_target: current_link.map(smol_str::SmolStr::new),
+            link_frame: current_frame.map(smol_str::SmolStr::new),
             owner_inline_id,
         });
     }

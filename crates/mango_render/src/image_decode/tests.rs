@@ -56,13 +56,25 @@ fn test_resize_image() {
     let original = DecodedImage {
         width: 2,
         height: 2,
-        pixels: vec![0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFF00],
+        pixels: vec![0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFF00].into(),
     };
     let scaled = original.resize(4, 4);
     assert_eq!(scaled.width, 4);
     assert_eq!(scaled.height, 4);
     assert_eq!(scaled.pixels.len(), 16);
     assert_eq!(scaled.pixels[0], 0xFFFF0000);
+}
+
+#[test]
+fn test_resize_alpha_pattern() {
+    let original = DecodedImage {
+        width: 2,
+        height: 2,
+        pixels: vec![0x08FFFFFF, 0x00FFFFFF, 0x08FFFFFF, 0x00FFFFFF].into(),
+    };
+    let scaled = original.resize(4, 4);
+    eprintln!("scaled pixel 0: 0x{:08X}", scaled.pixels[0]);
+    assert_eq!((scaled.pixels[0] >> 24) & 0xFF, 8);
 }
 
 #[test]
@@ -154,17 +166,17 @@ fn test_animated_image_playback() {
     let frame1 = DecodedImage {
         width: 10,
         height: 10,
-        pixels: vec![0xFFFF0000; 100], // Red
+        pixels: vec![0xFFFF0000; 100].into(), // Red
     };
     let frame2 = DecodedImage {
         width: 10,
         height: 10,
-        pixels: vec![0xFF00FF00; 100], // Green
+        pixels: vec![0xFF00FF00; 100].into(), // Green
     };
     let frame3 = DecodedImage {
         width: 10,
         height: 10,
-        pixels: vec![0xFF0000FF; 100], // Blue
+        pixels: vec![0xFF0000FF; 100].into(), // Blue
     };
 
     let anim = AnimatedImage {
@@ -216,7 +228,7 @@ fn test_bounded_image_store_lru_eviction() {
     let make_img = |pixel: u32| DecodedImage {
         width: 10,
         height: 10,
-        pixels: vec![pixel; 100], // 100 * 4 = 400 bytes
+        pixels: vec![pixel; 100].into(), // 100 * 4 = 400 bytes
     };
 
     // Budget for exactly two 400-byte images

@@ -63,10 +63,10 @@ fn test_flex_flow_shorthand_expansion() {
     let container = layout_html_flex(html, css, 400.0, 400.0);
     let style = container.style.unwrap();
     assert_eq!(
-        style.flex_direction,
+        style.flex_direction(),
         mango_css::values::FlexDirection::Column
     );
-    assert_eq!(style.flex_wrap, mango_css::values::FlexWrap::WrapReverse);
+    assert_eq!(style.flex_wrap(), mango_css::values::FlexWrap::WrapReverse);
 }
 
 #[test]

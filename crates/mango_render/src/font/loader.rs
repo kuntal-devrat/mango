@@ -21,6 +21,7 @@ pub(crate) const DEFAULT_FALLBACK_FONTS: &[&str] = &[
     "NotoSansKannada-Regular.ttf",
     "NotoSansMalayalam-Regular.ttf",
     "NotoSansGurmukhi-Regular.ttf",
+    "NotoSansMyanmar-Regular.ttf",
     "Nirmala.ttc",
     "nirmala.ttf",
     "mangal.ttf",
@@ -70,7 +71,15 @@ pub(crate) const DEFAULT_FALLBACK_FONTS: &[&str] = &[
     "Symbola.ttf",
 ];
 
-pub(crate) fn load_system_font_bytes(filename: &str) -> Option<Vec<u8>> {
+static SYSTEM_FONT_CACHE: std::sync::OnceLock<
+    std::sync::RwLock<std::collections::HashMap<String, Option<std::sync::Arc<[u8]>>>>,
+> = std::sync::OnceLock::new();
+
+fn system_font_cache() -> &'static std::sync::RwLock<std::collections::HashMap<String, Option<std::sync::Arc<[u8]>>>> {
+    SYSTEM_FONT_CACHE.get_or_init(|| std::sync::RwLock::new(std::collections::HashMap::new()))
+}
+
+fn load_system_font_bytes_uncached(filename: &str) -> Option<Vec<u8>> {
     #[cfg(target_os = "windows")]
     {
         let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".to_string());
@@ -139,10 +148,23 @@ pub(crate) fn load_system_font_bytes(filename: &str) -> Option<Vec<u8>> {
     None
 }
 
+pub(crate) fn load_system_font_bytes(filename: &str) -> Option<std::sync::Arc<[u8]>> {
+    if let Ok(cache) = system_font_cache().read() {
+        if let Some(entry) = cache.get(filename) {
+            return entry.clone();
+        }
+    }
+    let bytes = load_system_font_bytes_uncached(filename).map(std::sync::Arc::from);
+    if let Ok(mut cache) = system_font_cache().write() {
+        cache.insert(filename.to_string(), bytes.clone());
+    }
+    bytes
+}
+
 #[allow(dead_code)]
 pub(crate) fn load_system_font(filename: &str) -> Option<Font> {
     let bytes = load_system_font_bytes(filename)?;
-    Font::from_bytes(bytes, FontSettings::default()).ok()
+    Font::from_bytes(&bytes[..], FontSettings::default()).ok()
 }
 
 /// Decompresses font bytes if compressed with WOFF or WOFF2.
@@ -368,6 +390,12 @@ pub(crate) fn script_candidates_for_char(ch: char) -> &'static [&'static str] {
             "NotoSansArmenian-Regular.ttf",
             "NotoSansGeorgian-Regular.ttf",
             "NotoSansLao-Regular.ttf",
+        ],
+        // Myanmar (Burmese)
+        0x1000..=0x109F | 0xA9E0..=0xA9FF | 0xAA60..=0xAA7F => &[
+            "NotoSansMyanmar-Regular.ttf",
+            "NotoSerifMyanmar-Regular.ttf",
+            "DroidSansFallbackFull.ttf",
         ],
         // Emoji & Symbols
         0x1F000..=0x1FAFF | 0x2600..=0x27BF => &[

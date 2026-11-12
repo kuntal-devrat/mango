@@ -126,6 +126,9 @@ impl BrowserChrome {
         }
 
         if !self.address_focused {
+            if let Some(ref renderer) = self.renderer_actor {
+                renderer.input_key(event.clone());
+            }
             // Dismiss popups on Escape
             if event.key == MangoKey::Escape {
                 if self.picker.is_some() {
@@ -568,6 +571,11 @@ impl BrowserChrome {
 
     /// Handles key release events to fire `keyup` to the focused form control.
     pub fn handle_key_release(&mut self, event: &KeyEvent) {
+        if !self.address_focused {
+            if let Some(ref renderer) = self.renderer_actor {
+                renderer.input_key(event.clone());
+            }
+        }
         if !self.address_focused
             && let Some(node_id) = self.focused_control
         {

@@ -8,7 +8,7 @@ pub struct DecodedImage {
     /// Height in pixels.
     pub height: u32,
     /// Pixel data in `0xRRGGBB` format, row-major, length = width * height.
-    pub pixels: Vec<u32>,
+    pub pixels: std::sync::Arc<[u32]>,
 }
 
 /// A decoded progressive scan pass of a JPEG image.
@@ -72,6 +72,14 @@ impl AnimatedImage {
 }
 
 impl DecodedImage {
+    pub fn new(width: u32, height: u32, pixels: Vec<u32>) -> Self {
+        Self {
+            width,
+            height,
+            pixels: pixels.into(),
+        }
+    }
+
     /// Resizes the image to `(target_w, target_h)` using high-quality anti-aliased resampling.
     ///
     /// Uses an area-averaging box filter with premultiplied alpha for downscaling
@@ -85,11 +93,12 @@ impl DecodedImage {
             || self.width == 0
             || self.height == 0
             || self.pixels.is_empty()
+            || (self.width as usize) * (self.height as usize) != self.pixels.len()
         {
             return DecodedImage {
                 width: target_w,
                 height: target_h,
-                pixels: vec![0; (target_w * target_h) as usize],
+                pixels: vec![0; (target_w * target_h) as usize].into(),
             };
         }
 
@@ -98,16 +107,23 @@ impl DecodedImage {
         let dst_w = target_w as usize;
         let dst_h = target_h as usize;
 
-        let has_alpha = self.pixels.iter().any(|&p| {
+        let mut has_alpha = false;
+        let mut any_non_zero_alpha = false;
+        let mut any_rgb = false;
+        for &p in self.pixels.iter() {
             let a = (p >> 24) & 0xFF;
-            a > 0 && a < 255
-        });
-        // Legacy opaque buffers may omit alpha while carrying RGB data.  A
-        // genuinely transparent SVG, however, is commonly all-zero pixels;
-        // treating that as opaque black destroys CSS backgrounds behind an
-        // empty SVG image.  Only infer legacy opacity when RGB data exists.
-        let all_zero_alpha = self.pixels.iter().all(|&p| (p >> 24) == 0)
-            && self.pixels.iter().any(|&p| (p & 0x00FF_FFFF) != 0);
+            if a > 0 && a < 255 {
+                has_alpha = true;
+                break;
+            }
+            if a != 0 {
+                any_non_zero_alpha = true;
+            }
+            if (p & 0x00FF_FFFF) != 0 {
+                any_rgb = true;
+            }
+        }
+        let all_zero_alpha = !has_alpha && !any_non_zero_alpha && any_rgb;
 
         // Precompute horizontal weights
         let h_contribs = compute_resample_weights(src_w, dst_w);
@@ -119,6 +135,7 @@ impl DecodedImage {
 
         for sy in 0..src_h {
             let row_offset = sy * src_w;
+            let src_row = &self.pixels[row_offset..row_offset + src_w];
             let out_row_offset = sy * dst_w;
 
             for (dx, contrib) in h_contribs.iter().enumerate() {
@@ -128,7 +145,7 @@ impl DecodedImage {
                 let mut sum_a = 0.0f32;
 
                 for (idx, &w) in (contrib.start..contrib.end).zip(contrib.weights.iter()) {
-                    let pixel = self.pixels.get(row_offset + idx).copied().unwrap_or(0);
+                    let pixel = src_row[idx];
                     let a = if all_zero_alpha {
                         255.0
                     } else {
@@ -193,7 +210,7 @@ impl DecodedImage {
         DecodedImage {
             width: target_w,
             height: target_h,
-            pixels,
+            pixels: pixels.into(),
         }
     }
 }

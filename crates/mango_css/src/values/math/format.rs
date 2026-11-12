@@ -48,6 +48,7 @@ fn format_length_leaf(l: &Length) -> String {
         Length::MinContent => "min-content".to_string(),
         Length::MaxContent => "max-content".to_string(),
         Length::FitContent => "fit-content".to_string(),
+        Length::Stretch => "stretch".to_string(),
         Length::Calc(calc) => {
             let mut parts = Vec::new();
             if calc.has_percent || calc.percent != 0.0 {
@@ -90,14 +91,55 @@ fn format_length_leaf(l: &Length) -> String {
     }
 }
 
+fn collect_add_terms<'a>(expr: &'a MathExpr, terms: &mut Vec<&'a MathExpr>) {
+    match expr {
+        MathExpr::Add(a, b) => {
+            collect_add_terms(a, terms);
+            collect_add_terms(b, terms);
+        }
+        _ => terms.push(expr),
+    }
+}
+
+fn math_expr_sort_key(expr: &MathExpr) -> (u8, &'static str) {
+    match expr {
+        MathExpr::Number(_) => (0, ""),
+        MathExpr::Length(Length::Percent(_)) => (1, ""),
+        MathExpr::Length(l) => {
+            let unit = match l {
+                Length::Px(_) => "px",
+                Length::Em(_) => "em",
+                Length::Ex(_) => "ex",
+                Length::Rem(_) => "rem",
+                Length::Vw(_) => "vw",
+                Length::Vh(_) => "vh",
+                Length::Vmin(_) => "vmin",
+                Length::Vmax(_) => "vmax",
+                Length::Cqw(_) => "cqw",
+                Length::Cqh(_) => "cqh",
+                Length::Cqi(_) => "cqi",
+                Length::Cqb(_) => "cqb",
+                Length::Cqmin(_) => "cqmin",
+                Length::Cqmax(_) => "cqmax",
+                _ => "",
+            };
+            (2, unit)
+        }
+        _ => (3, ""),
+    }
+}
+
 pub fn format_math_inner(expr: &MathExpr) -> String {
     match expr {
         MathExpr::Length(l) => format_length_leaf(l),
         MathExpr::Number(n) => format_number(*n),
-        MathExpr::Add(a, b) => {
-            let a_str = format_product_paren(a);
-            let b_str = format_product_paren(b);
-            format!("{a_str} + {b_str}")
+        MathExpr::Add(_, _) => {
+            let mut terms = Vec::new();
+            collect_add_terms(expr, &mut terms);
+            terms.sort_by_key(|e| math_expr_sort_key(e));
+            let formatted_terms: Vec<String> =
+                terms.iter().map(|t| format_product_paren(t)).collect();
+            formatted_terms.join(" + ")
         }
         MathExpr::Sub(a, b) => {
             let a_str = format_product_paren(a);

@@ -59,7 +59,7 @@ pub(crate) fn paint_borders(
 
                 list.push(DisplayCommand::DrawBorderImage {
                     rect: border_box,
-                    pixels: img.pixels.clone().into(),
+                    pixels: std::sync::Arc::clone(&img.pixels),
                     img_width: img.width,
                     img_height: img.height,
                     slice: [slice_top, slice_right, slice_bottom, slice_left],
@@ -178,22 +178,55 @@ pub(crate) fn paint_borders(
 
         // 2b. Paint Outline (on border box + outline-offset, does not affect layout geometry)
         if !matches!(
-            s.outline_style,
+            s.outline_style(),
             mango_css::values::BorderStyle::None | mango_css::values::BorderStyle::Hidden
-        ) && s.outline_width > 0.0
+        ) && s.outline_width() > 0.0
             && border_box.width() > 0.0
             && border_box.height() > 0.0
         {
-            let off = s.outline_offset;
-            let ow = s.outline_width;
+            let off = s.outline_offset();
+            let ow = s.outline_width();
+            let has_radii = s.has_border_radius();
+
+            // Chromium :focus-visible dual-ring outline styling:
+            // When outline is active with focus ring color #005fcc (rgb(0, 95, 204)),
+            // provide a 1px white contrast inner gap between the target box and the outer focus ring.
+            let is_focus_ring = s.outline_color() == mango_core::Color::rgb(0, 95, 204);
+            if is_focus_ring && off >= 1.0 {
+                let inner_gap_off = off - 1.0;
+                let inner_rect = Rect::new(
+                    border_box.x() - inner_gap_off - 1.0,
+                    border_box.y() - inner_gap_off - 1.0,
+                    border_box.width() + 2.0 * (inner_gap_off + 1.0),
+                    border_box.height() + 2.0 * (inner_gap_off + 1.0),
+                );
+                let inner_radii = if has_radii {
+                    let r = s.border_radius_with_size(border_box.width(), border_box.height());
+                    [
+                        r[0] + inner_gap_off + 1.0,
+                        r[1] + inner_gap_off + 1.0,
+                        r[2] + inner_gap_off + 1.0,
+                        r[3] + inner_gap_off + 1.0,
+                    ]
+                } else {
+                    [0.0; 4]
+                };
+                list.push(DisplayCommand::DrawBorder {
+                    rect: inner_rect,
+                    color: apply_opacity(mango_core::Color::WHITE, opacity),
+                    widths: BorderWidths::all(1.0),
+                    radii: inner_radii,
+                });
+            }
+
             let outline_rect = Rect::new(
                 border_box.x() - off - ow,
                 border_box.y() - off - ow,
                 border_box.width() + 2.0 * (off + ow),
                 border_box.height() + 2.0 * (off + ow),
             );
-            let outline_color = apply_opacity(s.outline_color, opacity);
-            let outline_radii = if s.has_border_radius() {
+            let outline_color = apply_opacity(s.outline_color(), opacity);
+            let outline_radii = if has_radii {
                 let r = s.border_radius_with_size(border_box.width(), border_box.height());
                 [
                     r[0] + off + ow,

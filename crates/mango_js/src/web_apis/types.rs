@@ -37,6 +37,9 @@ pub struct PendingScroll {
 /// Shared pending scroll request.
 pub type SharedPendingScroll = Rc<RefCell<Option<PendingScroll>>>;
 
+/// Shared requestAnimationFrame pending flag.
+pub type SharedRafPending = Rc<std::cell::Cell<bool>>;
+
 /// Thread-safe localStorage store. Keyed by string; values are UTF-8 strings.
 /// `Arc<Mutex<_>>` so the browser can persist it to disk after each page unload.
 pub type SharedLocalStorage = Arc<Mutex<HashMap<String, String>>>;

@@ -3,7 +3,7 @@
 //! Inline storage handles strings up to 7 bytes with zero heap allocation.
 //! Longer strings are deduplicated in a thread-safe global pool.
 
-use std::borrow::Borrow;
+use std::borrow::{Borrow, Cow};
 use std::fmt;
 use std::ops::Deref;
 
@@ -21,10 +21,33 @@ impl Atom {
         Self(string_cache::DefaultAtom::from(s.as_ref()))
     }
 
+    /// Returns an interned empty string atom `""`.
+    #[inline]
+    pub fn empty() -> Self {
+        Self(string_cache::DefaultAtom::from(""))
+    }
+
     /// Returns a string slice view of this atom.
     #[inline]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Returns the length of this atom in bytes.
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.as_str().len()
+    }
+
+    /// Returns `true` if this atom contains zero bytes.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.as_str().is_empty()
+    }
+    /// Returns a byte slice view of this atom.
+    #[inline]
+    pub fn as_bytes(&self) -> &[u8] {
+        self.as_str().as_bytes()
     }
 }
 
@@ -72,6 +95,35 @@ impl From<&String> for Atom {
     }
 }
 
+impl From<Box<str>> for Atom {
+    #[inline]
+    fn from(s: Box<str>) -> Self {
+        Self(string_cache::DefaultAtom::from(&*s))
+    }
+}
+
+impl<'a> From<Cow<'a, str>> for Atom {
+    #[inline]
+    fn from(s: Cow<'a, str>) -> Self {
+        Self(string_cache::DefaultAtom::from(&*s))
+    }
+}
+
+impl From<char> for Atom {
+    #[inline]
+    fn from(c: char) -> Self {
+        let mut buf = [0u8; 4];
+        Self::from(c.encode_utf8(&mut buf) as &str)
+    }
+}
+
+impl From<&Atom> for Atom {
+    #[inline]
+    fn from(atom: &Atom) -> Self {
+        atom.clone()
+    }
+}
+
 impl From<string_cache::DefaultAtom> for Atom {
     #[inline]
     fn from(atom: string_cache::DefaultAtom) -> Self {
@@ -104,6 +156,41 @@ impl PartialEq<&String> for Atom {
     #[inline]
     fn eq(&self, other: &&String) -> bool {
         self.as_str() == other.as_str()
+    }
+}
+
+impl PartialEq<Box<str>> for Atom {
+    #[inline]
+    fn eq(&self, other: &Box<str>) -> bool {
+        self.as_str() == &**other
+    }
+}
+
+impl<'a> PartialEq<Cow<'a, str>> for Atom {
+    #[inline]
+    fn eq(&self, other: &Cow<'a, str>) -> bool {
+        self.as_str() == other.as_ref()
+    }
+}
+
+impl<'a> PartialEq<Atom> for Cow<'a, str> {
+    #[inline]
+    fn eq(&self, other: &Atom) -> bool {
+        self.as_ref() == other.as_str()
+    }
+}
+
+impl PartialEq<&Atom> for Atom {
+    #[inline]
+    fn eq(&self, other: &&Atom) -> bool {
+        self == *other
+    }
+}
+
+impl PartialEq<Atom> for &Atom {
+    #[inline]
+    fn eq(&self, other: &Atom) -> bool {
+        *self == other
     }
 }
 
@@ -149,13 +236,46 @@ impl serde::Serialize for Atom {
     }
 }
 
+struct AtomVisitor;
+
+impl<'de> serde::de::Visitor<'de> for AtomVisitor {
+    type Value = Atom;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a string for Atom")
+    }
+
+    #[inline]
+    fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
+    where
+        E: serde::de::Error,
+    {
+        Ok(Atom::from(v))
+    }
+
+    #[inline]
+    fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E>
+    where
+        E: serde::de::Error,
+    {
+        Ok(Atom::from(v))
+    }
+
+    #[inline]
+    fn visit_string<E>(self, v: String) -> Result<Self::Value, E>
+    where
+        E: serde::de::Error,
+    {
+        Ok(Atom::from(v))
+    }
+}
+
 impl<'de> serde::Deserialize<'de> for Atom {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
     {
-        let s = String::deserialize(deserializer)?;
-        Ok(Atom::from(s))
+        deserializer.deserialize_str(AtomVisitor)
     }
 }
 
@@ -177,5 +297,27 @@ mod tests {
 
         // Inline <= 7 byte storage
         assert_eq!(std::mem::size_of::<Atom>(), 8);
+
+        // Extended conversions and helpers
+        let empty = Atom::empty();
+        assert!(empty.is_empty());
+        assert_eq!(empty.len(), 0);
+
+        let cow = Cow::Borrowed("hello");
+        let atom_cow = Atom::from(cow);
+        assert_eq!(atom_cow, "hello");
+
+        let boxed_str: Box<str> = "world".into();
+        let atom_box = Atom::from(boxed_str);
+        assert_eq!(atom_box, "world");
+
+        let atom_char = Atom::from('x');
+        assert_eq!(atom_char, "x");
+
+        // Serde round trip
+        let json = serde_json::to_string(&a).unwrap();
+        assert_eq!(json, "\"div\"");
+        let de: Atom = serde_json::from_str(&json).unwrap();
+        assert_eq!(de, a);
     }
 }

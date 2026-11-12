@@ -29,7 +29,8 @@ fn test_mutation_observer_attributes_and_character_data() {
             attributeFilter: ["data-test", "title"],
             attributeOldValue: true,
             characterData: true,
-            characterDataOldValue: true
+            characterDataOldValue: true,
+            subtree: true
         });
 
         // Ignored attribute mutation (not in filter)
@@ -39,7 +40,7 @@ fn test_mutation_observer_attributes_and_character_data() {
         target.setAttribute("data-test", "val-2");
 
         // Observed characterData mutation via nodeValue
-        target.nodeValue = "Updated Text";
+        target.firstChild.nodeValue = "Updated Text";
 
         // takeRecords() drains without executing callback
         var earlyRecords = observer.takeRecords();

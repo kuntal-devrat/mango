@@ -739,3 +739,16 @@ fn test_document_ref_avoids_cloning() {
         .unwrap();
     assert_eq!(snapshot.text_content(snap_target), "Updated");
 }
+
+#[test]
+fn test_window_named_elements() {
+    let doc = parse_html(r#"<html><body><div id="flex"><div id="last">Last</div></div></body></html>"#);
+    let mut rt = JsRuntime::new(doc, 800.0, 600.0);
+    let script = r#"
+        if (typeof window.flex === 'undefined') throw new Error("window.flex undefined");
+        if (typeof flex === 'undefined') throw new Error("bare flex undefined");
+        if (typeof last === 'undefined') throw new Error("bare last undefined");
+        if (last.textContent !== 'Last') throw new Error("last.textContent mismatch");
+    "#;
+    rt.execute_script(script).unwrap();
+}

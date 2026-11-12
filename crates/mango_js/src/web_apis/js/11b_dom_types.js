@@ -12,8 +12,26 @@
     globalThis.DocumentFragment.prototype.getElementsByClassName = function(c) {
         return (typeof _defaultGetElementsByClassName === 'function') ? _defaultGetElementsByClassName(this, c) : [];
     };
-    globalThis.DocumentFragment.prototype.getElementById = function(id) { return this.querySelector('#' + id); };
+    globalThis.DocumentFragment.prototype.getElementById = function(id) {
+        if (arguments.length === 0) return null;
+        var sid = String(id);
+        if (sid === "") return null;
+        function findId(n) {
+            if (!n) return null;
+            if (n.nodeType === 1 && ((n.getAttribute && n.getAttribute('id')) || n.id) === sid) return n;
+            var kids = n.childNodes || n._childNodes || [];
+            for (var k = 0; k < kids.length; k++) { var found = findId(kids[k]); if (found) return found; }
+            return null;
+        }
+        return findId(this);
+    };
 
+    if (typeof globalThis._moveBefore === 'function') {
+        globalThis.Document.prototype.moveBefore = globalThis._moveBefore;
+        if (globalThis.DocumentFragment && globalThis.DocumentFragment.prototype) {
+            globalThis.DocumentFragment.prototype.moveBefore = globalThis._moveBefore;
+        }
+    }
     globalThis.Document.prototype.append = globalThis.Element.prototype.append;
     globalThis.Document.prototype.prepend = globalThis.Element.prototype.prepend;
     globalThis.Document.prototype.querySelector = globalThis.Element.prototype.querySelector;
@@ -21,17 +39,28 @@
     globalThis.Document.prototype.getElementsByTagName = globalThis.Element.prototype.getElementsByTagName;
     globalThis.Document.prototype.getElementsByTagNameNS = globalThis.Element.prototype.getElementsByTagNameNS;
     globalThis.Document.prototype.getElementsByClassName = globalThis.Element.prototype.getElementsByClassName;
-    globalThis.Document.prototype.getElementById = function(id) {
-        var sid = String(id);
-        var res = this.querySelector('#' + sid);
-        if (res) return res;
-        var all = this.querySelectorAll ? this.querySelectorAll('*') : [];
-        for (var i = 0; i < all.length; i++) {
-            var el = all[i];
-            if (el && (el.id === sid || (el.getAttribute && el.getAttribute('id') === sid))) return el;
+    globalThis.Document.prototype.closest = function(sel) {
+        if (arguments.length === 0 || sel === undefined) {
+            throw new TypeError("Failed to execute 'closest': 1 argument required, but only 0 present.");
         }
         return null;
     };
+    if (globalThis.DocumentFragment && globalThis.DocumentFragment.prototype) {
+        globalThis.DocumentFragment.prototype.closest = function(sel) {
+            if (arguments.length === 0 || sel === undefined) {
+                throw new TypeError("Failed to execute 'closest': 1 argument required, but only 0 present.");
+            }
+            return null;
+        };
+    }
+    if (typeof globalThis.Window !== 'undefined' && globalThis.Window.prototype) {
+        globalThis.Window.prototype.closest = function(sel) {
+            if (arguments.length === 0 || sel === undefined) {
+                throw new TypeError("Failed to execute 'closest': 1 argument required, but only 0 present.");
+            }
+            return null;
+        };
+    }
     globalThis.Document.prototype.replaceChildren = function() {
         if (typeof _doReplaceChildren === 'function') {
             return _doReplaceChildren(this, arguments, true);
@@ -130,11 +159,18 @@
         this.data = str.substring(0, uOffset) + String(data) + str.substring(uOffset + uCount);
     };
     globalThis.Text = function(data) {
+        var str = (data === undefined) ? "" : String(data);
+        if (typeof globalThis._origCTN === 'function' && typeof _wrapElement === 'function') {
+            var nid = globalThis._origCTN(str);
+            if (nid > 0) {
+                return _wrapElement(nid);
+            }
+        }
         var t = Object.create(globalThis.Text.prototype);
         t.nodeType = 3;
         t.nodeName = "#text";
         t.ownerDocument = (typeof document !== 'undefined') ? document : null;
-        t.data = data === undefined ? "" : String(data);
+        t.data = str;
         return t;
     };
     globalThis.Text.prototype = Object.create(globalThis.CharacterData.prototype);
@@ -182,11 +218,18 @@
     });
 
     globalThis.Comment = function(data) {
+        var str = (data === undefined) ? "" : String(data);
+        if (typeof globalThis._origCC === 'function' && typeof _wrapElement === 'function') {
+            var nid = globalThis._origCC(str);
+            if (nid > 0) {
+                return _wrapElement(nid);
+            }
+        }
         var c = Object.create(globalThis.Comment.prototype);
         c.nodeType = 8;
         c.nodeName = "#comment";
         c.ownerDocument = (typeof document !== 'undefined') ? document : null;
-        c.data = data === undefined ? "" : String(data);
+        c.data = str;
         return c;
     };
     globalThis.Comment.prototype = Object.create(globalThis.CharacterData.prototype);
@@ -217,12 +260,46 @@
 
     function _unescapePiAttrVal(v) {
         return String(v)
+            .replace(/&#x([0-9a-fA-F]+);/g, function(_, hex) {
+                return String.fromCodePoint(parseInt(hex, 16));
+            })
+            .replace(/&#([0-9]+);/g, function(_, dec) {
+                return String.fromCodePoint(parseInt(dec, 10));
+            })
             .replace(/&quot;/g, '"')
             .replace(/&apos;/g, "'")
             .replace(/&lt;/g, '<')
             .replace(/&gt;/g, '>')
             .replace(/&amp;/g, '&');
     }
+
+    Object.defineProperty(globalThis.ProcessingInstruction.prototype, 'sheet', {
+        get: function() {
+            if (this === globalThis.ProcessingInstruction.prototype) throw new TypeError("Illegal invocation: 'get sheet' called on prototype");
+            if (this.target !== 'xml-stylesheet') return null;
+            if (this._sheet) return this._sheet;
+            var href = this.getAttribute ? this.getAttribute('href') : null;
+            var type = this.getAttribute ? this.getAttribute('type') : null;
+            var title = this.getAttribute ? this.getAttribute('title') : null;
+            var media = this.getAttribute ? this.getAttribute('media') : null;
+            var sheet = {
+                ownerNode: this,
+                href: href || null,
+                type: type || 'text/css',
+                title: title || null,
+                media: { mediaText: media || '' },
+                disabled: false,
+                cssRules: [],
+                insertRule: function() { return 0; },
+                deleteRule: function() {}
+            };
+            if (globalThis.CSSStyleSheet) Object.setPrototypeOf(sheet, globalThis.CSSStyleSheet.prototype);
+            this._sheet = sheet;
+            return sheet;
+        },
+        configurable: true,
+        enumerable: true
+    });
 
     function _parsePiAttrs(dataStr) {
         if (typeof dataStr !== 'string') return null;
@@ -396,12 +473,45 @@
         }
         if (globalThis._createElementXML) {
             globalThis.Document.prototype.createElement = function(tag) {
-                if (this._isXml || (this.contentType && this.contentType.indexOf('xml') !== -1)) return globalThis._createElementXML(this, tag);
+                var isXmlDoc = this._isXml || (this.contentType && this.contentType !== 'text/html');
+                if (isXmlDoc) return globalThis._createElementXML(this, tag);
                 var el = (typeof document !== 'undefined' && document.createElement) ? document.createElement(tag) : null;
                 if (el) { el._ownerDocument = this; el.ownerDocument = this; }
                 return el;
             };
         }
+    }
+
+    function _findViablePreviousSibling(node, args) {
+        var cur = node.previousSibling;
+        while (cur) {
+            var inArgs = false;
+            for (var i = 0; i < args.length; i++) {
+                if (args[i] === cur || (cur._nodeId !== undefined && args[i] && args[i]._nodeId === cur._nodeId)) {
+                    inArgs = true;
+                    break;
+                }
+            }
+            if (!inArgs) return cur;
+            cur = cur.previousSibling;
+        }
+        return null;
+    }
+
+    function _findViableNextSibling(node, args) {
+        var cur = node.nextSibling;
+        while (cur) {
+            var inArgs = false;
+            for (var i = 0; i < args.length; i++) {
+                if (args[i] === cur || (cur._nodeId !== undefined && args[i] && args[i]._nodeId === cur._nodeId)) {
+                    inArgs = true;
+                    break;
+                }
+            }
+            if (!inArgs) return cur;
+            cur = cur.nextSibling;
+        }
+        return null;
     }
 
     ['before', 'after', 'replaceWith', 'remove'].forEach(function(m) {
@@ -412,51 +522,80 @@
                 parent.removeChild(this);
                 return;
             }
-            var marker = document.createTextNode('');
-            if (m === 'before' || m === 'replaceWith') {
-                parent.insertBefore(marker, this);
+            var viablePrev = (m === 'before') ? _findViablePreviousSibling(this, arguments) : null;
+            var viableNext = (m === 'after' || m === 'replaceWith') ? _findViableNextSibling(this, arguments) : null;
+            var insertNode;
+            if (arguments.length === 1 && arguments[0] && typeof arguments[0] === 'object' && (arguments[0]._nodeId !== undefined || arguments[0].nodeType !== undefined)) {
+                insertNode = arguments[0];
+            } else {
+                var frag = document.createDocumentFragment();
+                for (var i = 0; i < arguments.length; i++) {
+                    var arg = arguments[i];
+                    var n = (arg && (arg.nodeType !== undefined || arg._nodeId !== undefined))
+                        ? arg
+                        : document.createTextNode(String(arg));
+                    frag.appendChild(n);
+                }
+                insertNode = frag;
+            }
+            if (m === 'before') {
+                if (this.parentNode === parent) {
+                    parent.insertBefore(insertNode, this);
+                } else {
+                    var ref = viablePrev ? viablePrev.nextSibling : parent.firstChild;
+                    parent.insertBefore(insertNode, ref);
+                }
             } else if (m === 'after') {
-                parent.insertBefore(marker, this.nextSibling);
+                parent.insertBefore(insertNode, viableNext);
+            } else if (m === 'replaceWith') {
+                if (this.parentNode === parent) {
+                    parent.insertBefore(insertNode, this);
+                    if (this.parentNode === parent) {
+                        parent.removeChild(this);
+                    }
+                } else {
+                    parent.insertBefore(insertNode, viableNext);
+                }
             }
-            var frag = document.createDocumentFragment();
-            for (var i = 0; i < arguments.length; i++) {
-                var arg = arguments[i];
-                var n = (arg && (arg.nodeType !== undefined || arg._nodeId !== undefined))
-                    ? arg
-                    : document.createTextNode(String(arg));
-                frag.appendChild(n);
-            }
-            if (m === 'replaceWith' && this.parentNode === parent) {
-                parent.removeChild(this);
-            }
-            parent.insertBefore(frag, marker);
-            parent.removeChild(marker);
         };
         globalThis.CharacterData.prototype[m] = fn;
         globalThis.DocumentType.prototype[m] = fn;
     });
-    globalThis.HTMLCollection = function() {};
-    globalThis.HTMLCollection.prototype = Object.create(Object.prototype);
-    globalThis.HTMLCollection.prototype.item = function(index) {
-        var i = Number(index);
-        return (i >= 0 && i < this.length) ? this[i] : null;
+    globalThis.HTMLCollection = function HTMLCollection() {
+        throw new TypeError("Illegal constructor");
     };
-    globalThis.HTMLCollection.prototype.namedItem = function(name) {
-        var str = String(name);
-        if (str === '') return null;
-        for (var i = 0; i < this.length; i++) {
-            var el = this[i];
-            if (el) {
-                var elId = (el.getAttribute && typeof el.getAttribute === 'function') ? el.getAttribute('id') : el.id;
-                if (elId === str) return el;
-                var elNs = (el.namespaceURI !== undefined) ? el.namespaceURI : 'http://www.w3.org/1999/xhtml';
-                if (elNs === 'http://www.w3.org/1999/xhtml' && el.getAttribute && typeof el.getAttribute === 'function' && el.getAttribute('name') === str) {
-                    return el;
+    globalThis.HTMLCollection.prototype = Object.create(Object.prototype);
+    globalThis.HTMLCollection.prototype.constructor = globalThis.HTMLCollection;
+    Object.defineProperty(globalThis.HTMLCollection.prototype, 'item', {
+        value: function(index) {
+            var i = index >>> 0;
+            return (i < this.length) ? this[i] : null;
+        },
+        writable: true,
+        enumerable: false,
+        configurable: true
+    });
+    Object.defineProperty(globalThis.HTMLCollection.prototype, 'namedItem', {
+        value: function(name) {
+            var str = String(name);
+            if (str === '') return null;
+            for (var i = 0; i < this.length; i++) {
+                var el = this[i];
+                if (el) {
+                    var elId = (el.getAttribute && typeof el.getAttribute === 'function') ? el.getAttribute('id') : el.id;
+                    if (elId === str) return el;
+                    var elNs = (el.namespaceURI !== undefined) ? el.namespaceURI : 'http://www.w3.org/1999/xhtml';
+                    if (elNs === 'http://www.w3.org/1999/xhtml' && el.getAttribute && typeof el.getAttribute === 'function' && el.getAttribute('name') === str) {
+                        return el;
+                    }
                 }
             }
-        }
-        return null;
-    };
+            return null;
+        },
+        writable: true,
+        enumerable: false,
+        configurable: true
+    });
     globalThis.HTMLCollection.prototype[Symbol.iterator] = function() {
         var i = 0;
         var self = this;
@@ -483,11 +622,13 @@
     globalThis.NodeList.prototype.values = Array.prototype.values;
     globalThis.NodeList.prototype[Symbol.iterator] = Array.prototype[Symbol.iterator];
     globalThis.NodeList.prototype[Symbol.toStringTag] = 'NodeList';
-    globalThis.NodeFilter = {
-        FILTER_ACCEPT:1, FILTER_REJECT:2, FILTER_SKIP:3,
-        SHOW_ALL:-1, SHOW_ELEMENT:1, SHOW_ATTRIBUTE:2, SHOW_TEXT:4,
-        SHOW_COMMENT:128, SHOW_DOCUMENT:256, SHOW_DOCUMENT_FRAGMENT:1024
-    };
+    if (typeof globalThis.NodeFilter === 'undefined') {
+        globalThis.NodeFilter = {
+            FILTER_ACCEPT:1, FILTER_REJECT:2, FILTER_SKIP:3,
+            SHOW_ALL:4294967295, SHOW_ELEMENT:1, SHOW_ATTRIBUTE:2, SHOW_TEXT:4,
+            SHOW_COMMENT:128, SHOW_DOCUMENT:256, SHOW_DOCUMENT_FRAGMENT:1024
+        };
+    }
     function DOMRectReadOnly(x, y, width, height) {
         this.x = Number(x) || 0;
         this.y = Number(y) || 0;

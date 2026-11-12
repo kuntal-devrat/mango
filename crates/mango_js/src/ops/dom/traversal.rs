@@ -15,7 +15,37 @@ pub fn op_mango_get_tag_name(state: &mut OpState, node_id: u32) -> String {
     let d = doc.borrow();
     d.get(node_id_from_js(node_id))
         .map(|n| match &n.data {
-            NodeData::Element(el) => el.tag_name.to_ascii_uppercase(),
+            NodeData::Element(el) => {
+                let is_html_doc = d.content_type == "text/html";
+                let is_html_ns = el.namespace.as_deref() == Some("http://www.w3.org/1999/xhtml");
+                if is_html_doc && is_html_ns {
+                    el.tag_name.to_ascii_uppercase()
+                } else {
+                    el.tag_name.to_string()
+                }
+            }
+            _ => String::new(),
+        })
+        .unwrap_or_default()
+}
+
+#[op2]
+#[string]
+pub fn op_mango_get_local_name(state: &mut OpState, node_id: u32) -> String {
+    let doc = match state.try_borrow::<SharedDocument>() {
+        Some(d) => d,
+        None => return String::new(),
+    };
+    let d = doc.borrow();
+    d.get(node_id_from_js(node_id))
+        .map(|n| match &n.data {
+            NodeData::Element(el) => {
+                if let Some((_, local)) = el.tag_name.split_once(':') {
+                    local.to_string()
+                } else {
+                    el.tag_name.to_string()
+                }
+            }
             _ => String::new(),
         })
         .unwrap_or_default()
@@ -338,6 +368,12 @@ pub fn op_mango_get_character_set(state: &mut OpState) -> String {
         None => return "UTF-8".to_string(),
     };
     doc.borrow().character_set.clone()
+}
+
+#[op2]
+#[string]
+pub fn op_mango_canonical_charset(#[string] label: String) -> Option<String> {
+    mango_html::tree_builder::canonical_charset(&label).map(|s| s.to_string())
 }
 
 #[op2]

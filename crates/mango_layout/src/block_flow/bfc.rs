@@ -48,7 +48,7 @@ pub fn establishes_bfc(box_node: &LayoutBox) -> bool {
     {
         return true;
     }
-    if style.column_count.is_some() || style.column_width.is_some() {
+    if style.column_count().is_some() || style.column_width().is_some() {
         return true;
     }
     false

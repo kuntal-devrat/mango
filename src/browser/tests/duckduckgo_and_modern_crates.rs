@@ -248,7 +248,7 @@ fn test_google_search_bar_layout_and_input() {
         .a4bIc { display: flex; flex: 1; flex-wrap: wrap; }
         .gLFyf { width: 100%; height: 42px; border: none; outline: none; }
         .dRYYxd { display: flex; flex: 0 0 auto; align-items: center; }
-        .M2vVEd svg { viewBox: "0 -960 960 960"; }
+        .M2vVEd svg { width: 24px; height: 24px; }
         </style>
         </head>
         <body>

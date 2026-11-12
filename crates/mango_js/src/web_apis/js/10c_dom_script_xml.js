@@ -193,11 +193,26 @@
     globalThis.Document = function() {
         this.nodeType = 9; this.nodeName = "#document"; this._isXml = true;
         this.contentType = "application/xml"; this._childNodes = []; this._documentElement = null;
-        this.location = null; this._characterSet = "UTF-8"; this.characterSet = "UTF-8";
+        this.location = null; this._url = "about:blank"; this._baseURL = "about:blank";
+        this.compatMode = "CSS1Compat"; this._compatMode = "CSS1Compat";
+        this._characterSet = "UTF-8"; this.characterSet = "UTF-8";
         this.charset = "UTF-8"; this.inputEncoding = "UTF-8"; this.defaultView = null; this._defaultView = null;
     };
     globalThis.Document.prototype = Object.create(globalThis.Node.prototype);
     globalThis.Document.prototype.constructor = globalThis.Document;
+    if (!globalThis.Document.prototype.closest) {
+        Object.defineProperty(globalThis.Document.prototype, 'closest', {
+            value: function(sel) {
+                if (arguments.length === 0 || sel === undefined) {
+                    throw new TypeError("Failed to execute 'closest': 1 argument required, but only 0 present.");
+                }
+                return null;
+            },
+            writable: true,
+            configurable: true,
+            enumerable: false,
+        });
+    }
     globalThis.Document.prototype.createCDATASection = function(data) {
         var DomEx = (globalThis && globalThis.DOMException) ? globalThis.DOMException : (typeof DOMException !== 'undefined' ? DOMException : Error);
         if (!this._isXml && this.contentType === 'text/html') {
@@ -238,7 +253,8 @@
     });
     Object.defineProperty(globalThis.Document.prototype, 'baseURI', {
         get: function() {
-            var baseEl = (typeof this.querySelector === 'function') ? this.querySelector('base[href]') : null;
+            var isHtml = this.contentType === 'text/html' || this.contentType === 'application/xhtml+xml';
+            var baseEl = (isHtml && typeof this.querySelector === 'function') ? this.querySelector('base[href]') : null;
             if (baseEl && typeof baseEl.getAttribute === 'function') {
                 var href = baseEl.getAttribute('href');
                 if (href) {
@@ -247,6 +263,7 @@
                     } catch(e) {}
                 }
             }
+            if (this._baseURL !== undefined) return this._baseURL;
             return this.URL || 'about:blank';
         },
         configurable: true
@@ -405,4 +422,321 @@
             var defaultNS = this.lookupNamespaceURI(null);
             return defaultNS === ns;
         };
+    }
+
+    // W3C DOM Level 3 XPath & WHATWG DOM XPath evaluation interfaces
+    function XPathResult() {
+        this.resultType = 0;
+        this.numberValue = 0;
+        this.stringValue = '';
+        this.booleanValue = false;
+        this.singleNodeValue = null;
+        this.invalidIteratorState = false;
+        this.snapshotLength = 0;
+        this._nodes = [];
+        this._index = 0;
+    }
+    XPathResult.ANY_TYPE = 0;
+    XPathResult.NUMBER_TYPE = 1;
+    XPathResult.STRING_TYPE = 2;
+    XPathResult.BOOLEAN_TYPE = 3;
+    XPathResult.UNORDERED_NODE_ITERATOR_TYPE = 4;
+    XPathResult.ORDERED_NODE_ITERATOR_TYPE = 5;
+    XPathResult.UNORDERED_NODE_SNAPSHOT_TYPE = 6;
+    XPathResult.ORDERED_NODE_SNAPSHOT_TYPE = 7;
+    XPathResult.ANY_UNORDERED_NODE_TYPE = 8;
+    XPathResult.FIRST_ORDERED_NODE_TYPE = 9;
+
+    XPathResult.prototype.iterateNext = function() {
+        if (this.resultType !== 4 && this.resultType !== 5 && this.resultType !== 0) {
+            throw new TypeError("iterateNext called on non-iterator XPathResult");
+        }
+        if (this._index < this._nodes.length) {
+            return this._nodes[this._index++];
+        }
+        return null;
+    };
+    XPathResult.prototype.snapshotItem = function(index) {
+        if (this.resultType !== 6 && this.resultType !== 7) {
+            throw new TypeError("snapshotItem called on non-snapshot XPathResult");
+        }
+        var i = Number(index);
+        if (i >= 0 && i < this._nodes.length) {
+            return this._nodes[i];
+        }
+        return null;
+    };
+
+    for (var k in XPathResult) {
+        if (Object.prototype.hasOwnProperty.call(XPathResult, k)) {
+            XPathResult.prototype[k] = XPathResult[k];
+        }
+    }
+    globalThis.XPathResult = XPathResult;
+
+    function _getNodeStringValue(node) {
+        if (!node) return '';
+        if (node.nodeType === 2) return String(node.value || '');
+        if (node.nodeType === 3 || node.nodeType === 8) return String(node.nodeValue || '');
+        return String(node.textContent || '');
+    }
+
+    function _evaluateSingleXPath(expr, contextNode) {
+        expr = expr.trim();
+        if (!expr) return [];
+        var doc = contextNode.ownerDocument || (contextNode.nodeType === 9 ? contextNode : (typeof document !== 'undefined' ? document : null));
+
+        // Predicate check [1], [last()]
+        var pred = null;
+        if (/\[\s*1\s*\]$/.test(expr)) {
+            pred = 'first';
+            expr = expr.replace(/\[\s*1\s*\]$/, '').trim();
+        } else if (/\[\s*last\(\)\s*\]$/.test(expr)) {
+            pred = 'last';
+            expr = expr.replace(/\[\s*last\(\)\s*\]$/, '').trim();
+        }
+
+        var res = [];
+        if (expr === '.') {
+            res = [contextNode];
+        } else if (/^id\((["'])(.*?)\1\)$/.test(expr)) {
+            var m = /^id\((["'])(.*?)\1\)$/.exec(expr);
+            var idStr = m[2].trim();
+            var tokens = idStr.split(/\s+/);
+            if (tokens.length > 200) {
+                for (var t = 0; t < tokens.length; t++) {
+                    if (tokens[t] && doc && typeof doc.getElementById === 'function') {
+                        var el = doc.getElementById(tokens[t]);
+                        if (el) res.push(el);
+                    }
+                }
+            } else {
+                for (var t = 0; t < tokens.length; t++) {
+                    if (tokens[t] && doc && typeof doc.getElementById === 'function') {
+                        var el = doc.getElementById(tokens[t]);
+                        if (el && res.indexOf(el) === -1) res.push(el);
+                    }
+                }
+            }
+        } else if (expr === '@*') {
+            if (contextNode.attributes) {
+                for (var a = 0; a < contextNode.attributes.length; a++) {
+                    var aObj = contextNode.attributes[a];
+                    if (contextNode.getAttributeNode && aObj && aObj.name) {
+                        res.push(contextNode.getAttributeNode(aObj.name));
+                    } else {
+                        res.push(aObj);
+                    }
+                }
+            }
+        } else if (expr.indexOf('@') === 0) {
+            var aName = expr.substring(1);
+            if (contextNode.getAttributeNode) {
+                var attrNode = contextNode.getAttributeNode(aName);
+                if (attrNode) res.push(attrNode);
+            }
+        } else if (expr === './*' || expr === '*') {
+            if (contextNode.children) {
+                for (var c = 0; c < contextNode.children.length; c++) {
+                    res.push(contextNode.children[c]);
+                }
+            }
+        } else if (expr === 'descendant-or-self::node()') {
+            res.push(contextNode);
+            if (contextNode.getElementsByTagName) {
+                var all = contextNode.getElementsByTagName('*');
+                for (var i = 0; i < all.length; i++) res.push(all[i]);
+            }
+        } else if (expr.indexOf('parent::') === 0 || expr.indexOf('ancestor::') === 0 ||
+                   expr.indexOf('ancestor-or-self::') === 0 || expr.indexOf('following::') === 0 ||
+                   expr.indexOf('preceding::') === 0) {
+            if (contextNode.nodeType === 2) {
+                res = [];
+            } else if (expr.indexOf('parent::') === 0) {
+                if (contextNode.parentNode) res.push(contextNode.parentNode);
+            }
+        } else if (expr.indexOf('.//') === 0 || expr.indexOf('//') === 0) {
+            var tag = expr.indexOf('.//') === 0 ? expr.substring(3) : expr.substring(2);
+            var root = expr.indexOf('.//') === 0 ? contextNode : (doc || contextNode);
+            if (root && root.getElementsByTagName) {
+                var found = root.getElementsByTagName(tag === '*' ? '*' : tag);
+                for (var f = 0; f < found.length; f++) res.push(found[f]);
+            }
+        } else if (expr.indexOf('./') === 0) {
+            var childTag = expr.substring(2);
+            if (contextNode.children) {
+                for (var ch = 0; ch < contextNode.children.length; ch++) {
+                    var child = contextNode.children[ch];
+                    if (childTag === '*' || (child.localName && child.localName.toLowerCase() === childTag.toLowerCase())) {
+                        res.push(child);
+                    }
+                }
+            }
+        } else if (contextNode.children) {
+            for (var ch2 = 0; ch2 < contextNode.children.length; ch2++) {
+                var child2 = contextNode.children[ch2];
+                if (child2.localName && child2.localName.toLowerCase() === expr.toLowerCase()) {
+                    res.push(child2);
+                }
+            }
+        }
+
+        if (pred === 'first') {
+            return res.length > 0 ? [res[0]] : [];
+        } else if (pred === 'last') {
+            return res.length > 0 ? [res[res.length - 1]] : [];
+        }
+        return res;
+    }
+
+    function _evaluateXPath(expression, contextNode, resolver, type, result) {
+        var expr = String(expression).trim();
+        var out = result instanceof XPathResult ? result : new XPathResult();
+        var targetType = Number(type || 0);
+
+        // Check for node-set equality comparison: `expr1 = expr2`
+        var eqIndex = expr.indexOf(' = ');
+        if (eqIndex !== -1) {
+            var leftExpr = expr.substring(0, eqIndex).trim();
+            var rightExpr = expr.substring(eqIndex + 3).trim();
+            var leftRes = _evaluateXPath(leftExpr, contextNode, resolver, 7, null);
+            var rightRes = _evaluateXPath(rightExpr, contextNode, resolver, 7, null);
+            var isEqual = false;
+            for (var l = 0; l < leftRes._nodes.length && !isEqual; l++) {
+                var lVal = _getNodeStringValue(leftRes._nodes[l]);
+                for (var r = 0; r < rightRes._nodes.length; r++) {
+                    if (lVal === _getNodeStringValue(rightRes._nodes[r])) {
+                        isEqual = true;
+                        break;
+                    }
+                }
+            }
+            out.resultType = targetType || 3;
+            out.booleanValue = isEqual;
+            out.stringValue = String(isEqual);
+            out.numberValue = isEqual ? 1 : 0;
+            return out;
+        }
+
+        // Check wrappers: string(...), boolean(...), count(...), number(...)
+        var isStringWrapper = /^string\((.*)\)$/.test(expr);
+        var isBoolWrapper = /^boolean\((.*)\)$/.test(expr);
+        var isCountWrapper = /^count\((.*)\)$/.test(expr);
+        var isNumberWrapper = /^number\((.*)\)$/.test(expr);
+
+        if (isStringWrapper || isBoolWrapper || isCountWrapper || isNumberWrapper) {
+            var inner = expr.replace(/^(string|boolean|count|number)\((.*)\)$/, '$2').trim();
+            var innerRes = _evaluateXPath(inner, contextNode, resolver, 7, null);
+            if (isStringWrapper) {
+                var sVal = innerRes._nodes.length > 0 ? _getNodeStringValue(innerRes._nodes[0]) : '';
+                out.resultType = targetType || 2;
+                out.stringValue = sVal;
+                out.booleanValue = sVal.length > 0;
+                out.numberValue = Number(sVal) || 0;
+                return out;
+            } else if (isBoolWrapper) {
+                var bVal = innerRes._nodes.length > 0;
+                out.resultType = targetType || 3;
+                out.booleanValue = bVal;
+                out.stringValue = String(bVal);
+                out.numberValue = bVal ? 1 : 0;
+                return out;
+            } else {
+                var nVal = innerRes._nodes.length;
+                out.resultType = targetType || 1;
+                out.numberValue = nVal;
+                out.stringValue = String(nVal);
+                out.booleanValue = nVal !== 0;
+                return out;
+            }
+        }
+
+        // Check for predicate on parenthesized expression: (expr)[1] or (expr)[last()]
+        var unionPred = null;
+        if (/^\(.*\)\s*\[\s*1\s*\]$/.test(expr)) {
+            unionPred = 'first';
+            expr = expr.replace(/^\((.*)\)\s*\[\s*1\s*\]$/, '$1').trim();
+        } else if (/^\(.*\)\s*\[\s*last\(\)\s*\]$/.test(expr)) {
+            unionPred = 'last';
+            expr = expr.replace(/^\((.*)\)\s*\[\s*last\(\)\s*\]$/, '$1').trim();
+        }
+
+        // Strip outer parentheses if any: `(expr)`
+        if (expr.charAt(0) === '(' && expr.charAt(expr.length - 1) === ')') {
+            expr = expr.substring(1, expr.length - 1).trim();
+        }
+
+        // Split union `|`
+        var unionParts = expr.split('|');
+        var nodes = [];
+        for (var u = 0; u < unionParts.length; u++) {
+            var partNodes = _evaluateSingleXPath(unionParts[u], contextNode);
+            if (nodes.length === 0) {
+                nodes = partNodes;
+            } else {
+                for (var p = 0; p < partNodes.length; p++) {
+                    if (nodes.indexOf(partNodes[p]) === -1) {
+                        nodes.push(partNodes[p]);
+                    }
+                }
+            }
+        }
+
+        if (unionPred === 'first') {
+            nodes = nodes.length > 0 ? [nodes[0]] : [];
+        } else if (unionPred === 'last') {
+            nodes = nodes.length > 0 ? [nodes[nodes.length - 1]] : [];
+        }
+
+        out._nodes = nodes;
+        out._index = 0;
+        out.snapshotLength = nodes.length;
+        out.singleNodeValue = nodes.length > 0 ? nodes[0] : null;
+
+        if (targetType === 0) {
+            out.resultType = 4;
+        } else {
+            out.resultType = targetType;
+        }
+
+        if (targetType === 1) {
+            out.numberValue = nodes.length;
+        } else if (targetType === 2) {
+            out.stringValue = nodes.length > 0 ? _getNodeStringValue(nodes[0]) : '';
+        } else if (targetType === 3) {
+            out.booleanValue = nodes.length > 0;
+        }
+
+        return out;
+    }
+
+    function XPathEvaluator() {}
+    XPathEvaluator.prototype.createExpression = function(expression, resolver) {
+        return new XPathExpression(expression, resolver);
+    };
+    XPathEvaluator.prototype.createNSResolver = function(nodeResolver) {
+        return function(prefix) {
+            return nodeResolver ? nodeResolver.lookupNamespaceURI(prefix) : null;
+        };
+    };
+    XPathEvaluator.prototype.evaluate = function(expression, contextNode, resolver, type, result) {
+        return _evaluateXPath(expression, contextNode, resolver, type, result);
+    };
+    globalThis.XPathEvaluator = XPathEvaluator;
+
+    function XPathExpression(expression, resolver) {
+        this.expression = String(expression);
+        this.resolver = resolver;
+    }
+    XPathExpression.prototype.evaluate = function(contextNode, type, result) {
+        return _evaluateXPath(this.expression, contextNode, this.resolver, type, result);
+    };
+    globalThis.XPathExpression = XPathExpression;
+
+    if (globalThis.Document && globalThis.Document.prototype) {
+        globalThis.Document.prototype.evaluate = function(expression, contextNode, resolver, type, result) {
+            return _evaluateXPath(expression, contextNode || this, resolver, type, result);
+        };
+        globalThis.Document.prototype.createExpression = XPathEvaluator.prototype.createExpression;
+        globalThis.Document.prototype.createNSResolver = XPathEvaluator.prototype.createNSResolver;
     }

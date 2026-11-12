@@ -1,5 +1,5 @@
     // ── DOMImplementation, createDocument & XML/NS Element Creation ────────────
-    function _validateAndExtractNamespace(namespace, qualifiedName) {
+    function _validateAndExtractNamespace(namespace, qualifiedName, isAttribute) {
         var DomEx = (globalThis && globalThis.DOMException) ? globalThis.DOMException : (typeof DOMException !== 'undefined' ? DOMException : Error);
         var qName = String(qualifiedName);
         if (qName.length === 0) {
@@ -7,11 +7,8 @@
         }
         var ns = (namespace === "" || namespace === undefined) ? null : (namespace === null ? null : String(namespace));
 
-        for (var i = 0; i < qName.length; i++) {
-            var cp = qName.charCodeAt(i);
-            if (cp === 0 || cp === 0x20 || cp === 0x09 || cp === 0x0A || cp === 0x0C || cp === 0x0D || cp === 0x3E) {
-                throw new DomEx("Invalid character in qualified name: " + qName, "InvalidCharacterError");
-            }
+        if (/[\0\t\n\f\r />]/.test(qName)) {
+            throw new DomEx("Invalid character in qualified name: " + qName, "InvalidCharacterError");
         }
 
         var prefix = null;
@@ -23,13 +20,19 @@
             if (prefix.length === 0 || localName.length === 0) {
                 throw new DomEx("Invalid qualified name: " + qName, "InvalidCharacterError");
             }
+            if (/[\0\t\n\f\r />:]/.test(prefix)) {
+                throw new DomEx("Invalid character in prefix: " + prefix, "InvalidCharacterError");
+            }
         }
 
-        var startCp = localName.charCodeAt(0);
-        if (startCp < 0x80) {
-            var isLetterOrUnderscoreOrColon = (startCp >= 65 && startCp <= 90) || (startCp >= 97 && startCp <= 122) || (startCp === 95) || (startCp === 58);
-            if (!isLetterOrUnderscoreOrColon) {
-                throw new DomEx("Invalid start character in localName: " + localName, "InvalidCharacterError");
+        if (isAttribute) {
+            if (localName.length === 0 || /[\0\t\n\f\r />=]/.test(localName)) {
+                throw new DomEx("Invalid character in attribute localName: " + localName, "InvalidCharacterError");
+            }
+        } else {
+            var validNameRegex = /^(?:[A-Za-z][^\0\t\n\f\r\u0020/>]*|[:_\u0080-\u{10FFFF}][A-Za-z0-9-.:_\u0080-\u{10FFFF}]*)$/u;
+            if (!validNameRegex.test(localName)) {
+                throw new DomEx("Invalid character in localName: " + localName, "InvalidCharacterError");
             }
         }
 
@@ -75,8 +78,9 @@
         el._namespaceURI = ns; el.namespaceURI = ns;
         el._prefix = null; el.prefix = null;
         el._localName = t; el.localName = t;
-        el._tagName = t; el.tagName = t;
-        el._nodeName = t; el.nodeName = t;
+        el._qualifiedName = t;
+        delete el.tagName;
+        delete el.nodeName;
         el._ownerDocument = doc; el.ownerDocument = doc;
         el.nodeType = 1; el.ELEMENT_NODE = 1;
         return el;
@@ -88,7 +92,9 @@
         var info = _validateAndExtractNamespace(namespace, qualifiedName);
         var el = null;
         var isHtmlNs = info.namespaceURI === "http://www.w3.org/1999/xhtml";
-        if (typeof _origCE === 'function') {
+        if (typeof _origCENS === 'function') {
+            el = _wrapElement(_origCENS(info.namespaceURI, isHtmlNs ? info.localName : info.qualifiedName));
+        } else if (typeof _origCE === 'function') {
             el = _wrapElement(_origCE(isHtmlNs ? info.localName : info.qualifiedName));
         }
         if (!el) {
@@ -119,12 +125,9 @@
         el._namespaceURI = info.namespaceURI; el.namespaceURI = info.namespaceURI;
         el._prefix = info.prefix; el.prefix = info.prefix;
         el._localName = info.localName; el.localName = info.localName;
-        var isHtmlDoc = doc && !doc._isXml && doc.contentType !== 'application/xml' && doc.contentType !== 'application/xhtml+xml';
-        var tag = (isHtmlNs && isHtmlDoc)
-            ? ((typeof _toAsciiUpper === 'function') ? _toAsciiUpper(info.qualifiedName) : info.qualifiedName.toUpperCase())
-            : info.qualifiedName;
-        el._tagName = tag; el.tagName = tag;
-        el._nodeName = tag; el.nodeName = tag;
+        el._qualifiedName = info.qualifiedName;
+        delete el.tagName;
+        delete el.nodeName;
         el._ownerDocument = doc; el.ownerDocument = doc;
         el.nodeType = 1; el.ELEMENT_NODE = 1;
         return el;
@@ -354,6 +357,7 @@
             doc.contentType = 'text/html'; doc.compatMode = 'CSS1Compat'; doc._compatMode = 'CSS1Compat';
             doc.characterSet = 'UTF-8'; doc._characterSet = 'UTF-8'; doc.charset = 'UTF-8'; doc.inputEncoding = 'UTF-8';
             doc.location = null;
+            doc._url = 'about:blank'; doc._baseURL = 'about:blank';
             doc._childNodes = [doctype, html];
             doc._doctype = doctype; doc.doctype = doctype;
             doctype._ownerDocument = doc; doctype.ownerDocument = doc;
@@ -477,10 +481,14 @@
             get: function() { return (this.ownerElement && this.ownerElement.getAttribute) ? (this.ownerElement.getAttribute(this.name) || "") : (this._value || ""); },
             set: function(v) {
                 var strVal = String(v != null ? v : "");
-                this._value = strVal;
                 if (this.ownerElement && this.ownerElement.setAttribute) {
-                    this.ownerElement.setAttribute(this.name, strVal);
+                    if (this.namespaceURI && this.ownerElement.setAttributeNS) {
+                        this.ownerElement.setAttributeNS(this.namespaceURI, this.name, strVal);
+                    } else {
+                        this.ownerElement.setAttribute(this.name, strVal);
+                    }
                 }
+                this._value = strVal;
             },
             enumerable: true,
             configurable: true

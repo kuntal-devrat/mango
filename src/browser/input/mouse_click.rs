@@ -9,11 +9,19 @@ use crate::context_menu::*;
 impl BrowserChrome {
     /// Handles mouse clicks on UI elements, context menu, form inputs, or links in content.
     pub fn handle_mouse_click(&mut self, button: MouseButton, state: KeyState) {
+        let content_x_offset = if self.sidebar_expanded {
+            SIDEBAR_WIDTH
+        } else {
+            0.0
+        };
+        let in_content = self.mouse_y > HEADER_HEIGHT
+            && self.mouse_y < self.height as f32 - STATUS_BAR_HEIGHT
+            && self.mouse_x >= content_x_offset;
+
         // Middle click (auxiliary click) on links opens in a background tab
         if state == KeyState::Released && button == MouseButton::Middle {
-            if self.mouse_y > HEADER_HEIGHT && self.mouse_y < self.height as f32 - STATUS_BAR_HEIGHT
-            {
-                let content_x = self.mouse_x;
+            if in_content {
+                let content_x = self.mouse_x - content_x_offset;
                 let content_y = self.mouse_y - HEADER_HEIGHT + self.scroll_y;
                 let hit_link = self
                     .root_box
@@ -41,14 +49,21 @@ impl BrowserChrome {
             return;
         }
 
+        if in_content {
+            let content_x = self.mouse_x - content_x_offset;
+            let content_y = self.mouse_y - HEADER_HEIGHT + self.scroll_y;
+            if let Some(ref renderer) = self.renderer_actor {
+                renderer.input_click(content_x, content_y, button, state);
+            }
+        }
+
         if state == KeyState::Released && button == MouseButton::Left {
             self.scrollbar_dragging = false;
 
             let mut link_to_navigate: Option<(String, Option<String>)> = None;
 
-            if self.mouse_y > HEADER_HEIGHT && self.mouse_y < self.height as f32 - STATUS_BAR_HEIGHT
-            {
-                let content_x = self.mouse_x;
+            if in_content {
+                let content_x = self.mouse_x - content_x_offset;
                 let content_y = self.mouse_y - HEADER_HEIGHT + self.scroll_y;
                 let hit_link = self
                     .root_box
@@ -157,11 +172,8 @@ impl BrowserChrome {
             }
         }
 
-        if button == MouseButton::Left
-            && self.mouse_y > HEADER_HEIGHT
-            && self.mouse_y < self.height as f32 - STATUS_BAR_HEIGHT
-        {
-            let content_x = self.mouse_x;
+        if button == MouseButton::Left && in_content {
+            let content_x = self.mouse_x - content_x_offset;
             let content_y = self.mouse_y - HEADER_HEIGHT + self.scroll_y;
             let pt = mango_core::Point::new(content_x, content_y);
             let active_node = self.root_box.as_ref().and_then(|root| root.hit_test(pt));
@@ -177,7 +189,11 @@ impl BrowserChrome {
 
         // 1. Right Click -> Open Context Menu
         if button == MouseButton::Right {
-            let content_x = self.mouse_x;
+            let content_x = if in_content {
+                self.mouse_x - content_x_offset
+            } else {
+                self.mouse_x
+            };
             let content_y = self.mouse_y - HEADER_HEIGHT + self.scroll_y;
             let hit_link = self
                 .root_box
@@ -320,7 +336,6 @@ impl BrowserChrome {
                         return;
                     }
                 }
-                self.relayout();
             }
 
             // Dismiss or activate context menu if open
@@ -398,6 +413,19 @@ impl BrowserChrome {
             }
 
             match self.hovered_target {
+                Some(HoverTarget::SidebarToggle) => {
+                    self.toggle_sidebar();
+                    return;
+                }
+                Some(HoverTarget::Workspace(idx)) => {
+                    self.set_workspace(idx);
+                    return;
+                }
+                Some(HoverTarget::DevToolsToggle) => {
+                    self.devtools.is_open = !self.devtools.is_open;
+                    self.page_dirty = true;
+                    return;
+                }
                 Some(HoverTarget::Back) => {
                     self.go_back();
                     return;
@@ -503,7 +531,7 @@ impl BrowserChrome {
                     }
                 }
 
-                let content_x = self.mouse_x;
+                let content_x = self.mouse_x - content_x_offset;
                 let content_y = self.mouse_y - HEADER_HEIGHT + self.scroll_y;
 
                 // Hit-test media controls (<video>, <audio>)
@@ -567,7 +595,11 @@ impl BrowserChrome {
                                 form_type: t_type,
                                 name: el.get_attribute("name").unwrap_or("").to_string(),
                                 value: current_value,
-                                checked: el.get_attribute("checked").is_some(),
+                                checked: if let Some(v) = el.get_attribute("data-mango-checked") {
+                                    v.eq_ignore_ascii_case("true") || v == "1"
+                                } else {
+                                    el.get_attribute("checked").is_some()
+                                },
                                 click_offset_x: 0.0,
                             });
                             return;
@@ -670,9 +702,7 @@ fn find_associated_input_control(
             if el.tag_name.eq_ignore_ascii_case("label") {
                 if let Some(for_id) = el.get_attribute("for") {
                     if let Some(target) = super::super::forms::find_element_by_id(doc, for_id) {
-                        if is_text_input_or_textarea(doc, target) {
-                            return Some(target);
-                        }
+                        return Some(target);
                     }
                 }
                 if let Some(nested) = find_nested_input_control(doc, nid) {

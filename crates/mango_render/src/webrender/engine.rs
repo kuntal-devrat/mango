@@ -1,5 +1,6 @@
 //! WebRender engine execution and GL context management.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -9,11 +10,18 @@ use webrender::api::units::*;
 use webrender::api::*;
 use webrender::{RenderApi, Renderer, Transaction, WebRenderOptions, create_webrender_instance};
 
+use super::builder::TextRasterCache;
 use super::builder::build_webrender_display_list;
 use crate::display_list::DisplayList;
 
 /// Global mutex to serialize SWGL context calls across threads since SWGL uses a process-static `Context* ctx`.
 static SWGL_MUTEX: Mutex<()> = Mutex::new(());
+
+thread_local! {
+    /// SWGL contexts are thread-affine. Retain one engine per rendering thread
+    /// so each frame reuses its renderer, document, and resource cache.
+    static THREAD_ENGINE: RefCell<Option<WebRenderEngine>> = const { RefCell::new(None) };
+}
 
 #[derive(Clone)]
 struct SyncNotifier {
@@ -64,6 +72,9 @@ pub struct WebRenderEngine {
     swgl_ctx: Rc<swgl::Context>,
     width: u32,
     height: u32,
+    image_cache: std::collections::HashMap<(usize, u32, u32), (Arc<[u32]>, ImageKey)>,
+    text_cache: TextRasterCache,
+    frame_id: u64,
 }
 
 impl WebRenderEngine {
@@ -116,6 +127,9 @@ impl WebRenderEngine {
             swgl_ctx,
             width,
             height,
+            image_cache: std::collections::HashMap::new(),
+            text_cache: TextRasterCache::new(),
+            frame_id: 0,
         })
     }
 
@@ -125,8 +139,13 @@ impl WebRenderEngine {
         F: FnOnce(&mut WebRenderEngine) -> Option<R>,
     {
         let _guard = SWGL_MUTEX.lock().unwrap();
-        let mut engine = WebRenderEngine::new(width, height).ok()?;
-        f(&mut engine)
+        THREAD_ENGINE.with(|slot| {
+            let mut slot = slot.try_borrow_mut().ok()?;
+            if slot.is_none() {
+                *slot = Some(WebRenderEngine::new(width, height).ok()?);
+            }
+            f(slot.as_mut()?)
+        })
     }
 
     /// Renders a [`DisplayList`] to a raw `0xAARRGGBB` pixel buffer.
@@ -170,6 +189,8 @@ impl WebRenderEngine {
         );
         txn.set_document_view(device_rect);
 
+        self.frame_id = self.frame_id.wrapping_add(1);
+        let frame_id = self.frame_id;
         let built_frame = build_webrender_display_list(
             display_list,
             self.pipeline_id,
@@ -177,6 +198,9 @@ impl WebRenderEngine {
             height,
             &self.api,
             &mut txn,
+            &mut self.image_cache,
+            &mut self.text_cache,
+            frame_id,
         );
 
         self.epoch.0 += 1;
@@ -228,8 +252,41 @@ impl WebRenderEngine {
             }
         }
 
-        // Transient images cleanup can be performed or deferred to document teardown.
-        let _ = built_frame.transient_images;
+        // The frame has been rendered and read back, so no scene item can still
+        // reference these per-frame uploads. Delete them to keep the persistent
+        // renderer's resource cache bounded during scrolling and animation.
+        let unused_keys: Vec<_> = self
+            .image_cache
+            .iter()
+            .filter_map(|(cache_key, (_, image_key))| {
+                (!built_frame.used_image_cache_keys.contains(cache_key))
+                    .then_some((*cache_key, *image_key))
+            })
+            .collect();
+        let unused_text_keys: Vec<_> = self
+            .text_cache
+            .iter()
+            .filter(|(_, entry)| entry.last_used_frame != frame_id)
+            .map(|(key, entry)| (key.clone(), entry.image_key))
+            .collect();
+        if !built_frame.transient_images.is_empty()
+            || !unused_keys.is_empty()
+            || !unused_text_keys.is_empty()
+        {
+            let mut cleanup = Transaction::new();
+            for key in built_frame.transient_images {
+                cleanup.delete_image(key);
+            }
+            for (cache_key, image_key) in unused_keys {
+                self.image_cache.remove(&cache_key);
+                cleanup.delete_image(image_key);
+            }
+            for (key, image_key) in unused_text_keys {
+                self.text_cache.remove(&key);
+                cleanup.delete_image(image_key);
+            }
+            self.api.send_transaction(self.document_id, cleanup);
+        }
 
         Some(pixels)
     }

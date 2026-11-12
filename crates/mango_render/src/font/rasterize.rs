@@ -59,6 +59,97 @@ fn blit_emoji_px(
     }
 }
 
+fn blit_emoji_px_rgba(
+    buffer: &mut [u32],
+    buf_width: u32,
+    emoji: &super::emoji::ColorEmojiBitmap,
+    emoji_x: f32,
+    emoji_y: f32,
+    color_a: u8,
+    clip_bounds: (i32, i32, i32, i32),
+) {
+    let (cx1, cy1, cx2, cy2) = clip_bounds;
+    for ey in 0..emoji.height {
+        for ex in 0..emoji.width {
+            let src_px = emoji.pixels[(ey * emoji.width + ex) as usize];
+            let sa = (src_px >> 24) & 0xFF;
+            if sa == 0 {
+                continue;
+            }
+
+            let px = (emoji_x + ex as f32) as i32;
+            let py = (emoji_y + ey as f32) as i32;
+
+            if px < cx1 || py < cy1 || px >= cx2 || py >= cy2 {
+                continue;
+            }
+
+            let idx = (py as u32 * buf_width + px as u32) as usize;
+            if idx >= buffer.len() {
+                continue;
+            }
+
+            let eff_a = ((sa * color_a as u32) + 127) / 255;
+            if eff_a > 0 {
+                buffer[idx] = (eff_a << 24) | (src_px & 0x00FFFFFF);
+            }
+        }
+    }
+}
+
+fn blit_glyph_bitmap_rgba(
+    buffer: &mut [u32],
+    buf_width: u32,
+    metrics: &fontdue::Metrics,
+    bitmap: &[u8],
+    glyph_x: f32,
+    glyph_y: f32,
+    is_italic: bool,
+    color: Color,
+    clip_bounds: (i32, i32, i32, i32),
+) {
+    let (cx1, cy1, cx2, cy2) = clip_bounds;
+    for gy in 0..metrics.height {
+        let slant = if is_italic {
+            (metrics.height as f32 - gy as f32) * 0.22
+        } else {
+            0.0
+        };
+
+        for gx in 0..metrics.width {
+            let coverage = bitmap[gy * metrics.width + gx];
+            if coverage == 0 {
+                continue;
+            }
+
+            let px = (glyph_x + gx as f32 + slant) as i32;
+            let py = (glyph_y + gy as f32) as i32;
+
+            if px < cx1 || py < cy1 || px >= cx2 || py >= cy2 {
+                continue;
+            }
+
+            let idx = (py as u32 * buf_width + px as u32) as usize;
+            if idx >= buffer.len() {
+                continue;
+            }
+
+            let effective_alpha = ((coverage as u32 * color.a as u32) + 127) / 255;
+            if effective_alpha == 0 {
+                continue;
+            }
+
+            let prev = buffer[idx];
+            let prev_a = (prev >> 24) & 0xFF;
+            let new_a = (effective_alpha + prev_a * (255 - effective_alpha) / 255).min(255);
+            buffer[idx] = (new_a << 24)
+                | ((color.r as u32) << 16)
+                | ((color.g as u32) << 8)
+                | (color.b as u32);
+        }
+    }
+}
+
 fn blit_glyph_bitmap(
     buffer: &mut [u32],
     buf_width: u32,
@@ -235,7 +326,7 @@ impl FontManager {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn rasterize_text_clipped(
+    fn rasterize_text_impl(
         &self,
         buffer: &mut [u32],
         buf_width: u32,
@@ -250,6 +341,7 @@ impl FontManager {
         style: FontStyle,
         letter_spacing: f32,
         clip: mango_core::Rect,
+        is_rgba: bool,
     ) {
         if font_size <= 0.0 || text.is_empty() {
             return;
@@ -270,7 +362,8 @@ impl FontManager {
         let cx2 = ((clip.x() + clip.width()) as i32).min(buf_width as i32);
         let cy2 = ((clip.y() + clip.height()) as i32).min(buf_height as i32);
 
-        if text.chars().any(super::shaping::is_complex_char) {
+        let is_ascii = text.is_ascii();
+        if !is_ascii && text.chars().any(super::shaping::is_complex_char) {
             let runs = super::segmentation::segment_script_runs(text);
             let mut all_rendered = true;
             for run in runs {
@@ -302,17 +395,31 @@ impl FontManager {
                                         + (ascent - metrics.height as f32 - metrics.ymin as f32
                                             + glyph.y_offset)
                                             .round();
-                                    blit_glyph_bitmap(
-                                        buffer,
-                                        buf_width,
-                                        metrics,
-                                        bitmap,
-                                        glyph_x,
-                                        glyph_y,
-                                        is_italic,
-                                        color,
-                                        (cx1, cy1, cx2, cy2),
-                                    );
+                                    if is_rgba {
+                                        blit_glyph_bitmap_rgba(
+                                            buffer,
+                                            buf_width,
+                                            metrics,
+                                            bitmap,
+                                            glyph_x,
+                                            glyph_y,
+                                            is_italic,
+                                            color,
+                                            (cx1, cy1, cx2, cy2),
+                                        );
+                                    } else {
+                                        blit_glyph_bitmap(
+                                            buffer,
+                                            buf_width,
+                                            metrics,
+                                            bitmap,
+                                            glyph_x,
+                                            glyph_y,
+                                            is_italic,
+                                            color,
+                                            (cx1, cy1, cx2, cy2),
+                                        );
+                                    }
                                 }
                             }
                             cursor_x += glyph.x_advance;
@@ -330,25 +437,48 @@ impl FontManager {
                             cursor_x += px_size + letter_spacing;
                             continue;
                         }
-                        let font = self.select_font_for_char(family, weight, ch);
-                        let glyph = self.get_or_rasterize_glyph(family, weight, &font, ch, px_size);
+                        let fallback_font;
+                        let font_ref = if ch.is_ascii_whitespace()
+                            || primary_font.lookup_glyph_index(ch) != 0
+                        {
+                            primary_font.as_ref()
+                        } else {
+                            fallback_font = self.select_font_for_char(family, weight, ch);
+                            fallback_font.as_ref()
+                        };
+                        let glyph =
+                            self.get_or_rasterize_glyph(family, weight, font_ref, ch, px_size);
                         let metrics = &glyph.metrics;
                         let bitmap = &glyph.bitmap;
                         if !bitmap.is_empty() && metrics.width > 0 && metrics.height > 0 {
                             let glyph_x = cursor_x + metrics.xmin as f32;
                             let glyph_y = y as f32
                                 + (ascent - metrics.height as f32 - metrics.ymin as f32).round();
-                            blit_glyph_bitmap(
-                                buffer,
-                                buf_width,
-                                metrics,
-                                bitmap,
-                                glyph_x,
-                                glyph_y,
-                                is_italic,
-                                color,
-                                (cx1, cy1, cx2, cy2),
-                            );
+                            if is_rgba {
+                                blit_glyph_bitmap_rgba(
+                                    buffer,
+                                    buf_width,
+                                    metrics,
+                                    bitmap,
+                                    glyph_x,
+                                    glyph_y,
+                                    is_italic,
+                                    color,
+                                    (cx1, cy1, cx2, cy2),
+                                );
+                            } else {
+                                blit_glyph_bitmap(
+                                    buffer,
+                                    buf_width,
+                                    metrics,
+                                    bitmap,
+                                    glyph_x,
+                                    glyph_y,
+                                    is_italic,
+                                    color,
+                                    (cx1, cy1, cx2, cy2),
+                                );
+                            }
                         }
                         cursor_x += metrics.advance_width + letter_spacing;
                     }
@@ -360,7 +490,7 @@ impl FontManager {
         }
 
         let shaped_text;
-        let text_to_draw = if text.chars().any(super::shaping::is_complex_char) {
+        let text_to_draw = if !is_ascii && text.chars().any(super::shaping::is_complex_char) {
             shaped_text = super::shaping::shape_complex_script(text);
             &shaped_text
         } else {
@@ -368,29 +498,52 @@ impl FontManager {
         };
 
         for ch in text_to_draw.chars() {
-            if ch == '\n' || super::emoji::is_zero_width_or_format(ch) {
+            if ch == '\n' {
                 continue;
             }
 
-            if is_emoji_char(ch) {
-                let emoji = get_or_rasterize_color_emoji(ch, px_size);
-                let emoji_x = cursor_x;
-                let emoji_y = y as f32 + ascent - emoji.height as f32;
-                blit_emoji_px(
-                    buffer,
-                    buf_width,
-                    &emoji,
-                    emoji_x,
-                    emoji_y,
-                    color.a,
-                    (cx1, cy1, cx2, cy2),
-                );
-                cursor_x += emoji.width as f32 + letter_spacing;
-                continue;
+            if !is_ascii {
+                if super::emoji::is_zero_width_or_format(ch) {
+                    continue;
+                }
+                if is_emoji_char(ch) {
+                    let emoji = get_or_rasterize_color_emoji(ch, px_size);
+                    let emoji_x = cursor_x;
+                    let emoji_y = y as f32 + ascent - emoji.height as f32;
+                    if is_rgba {
+                        blit_emoji_px_rgba(
+                            buffer,
+                            buf_width,
+                            &emoji,
+                            emoji_x,
+                            emoji_y,
+                            color.a,
+                            (cx1, cy1, cx2, cy2),
+                        );
+                    } else {
+                        blit_emoji_px(
+                            buffer,
+                            buf_width,
+                            &emoji,
+                            emoji_x,
+                            emoji_y,
+                            color.a,
+                            (cx1, cy1, cx2, cy2),
+                        );
+                    }
+                    cursor_x += emoji.width as f32 + letter_spacing;
+                    continue;
+                }
             }
 
-            let font = self.select_font_for_char(family, weight, ch);
-            let cached = self.get_or_rasterize_glyph(family, weight, &font, ch, px_size);
+            let fallback_font;
+            let font_ref = if ch.is_ascii_whitespace() || primary_font.lookup_glyph_index(ch) != 0 {
+                primary_font.as_ref()
+            } else {
+                fallback_font = self.select_font_for_char(family, weight, ch);
+                fallback_font.as_ref()
+            };
+            let cached = self.get_or_rasterize_glyph(family, weight, font_ref, ch, px_size);
             let metrics = &cached.metrics;
             let bitmap = &cached.bitmap;
 
@@ -398,21 +551,105 @@ impl FontManager {
                 let glyph_x = cursor_x + metrics.xmin as f32;
                 let glyph_y =
                     y as f32 + (ascent - metrics.height as f32 - metrics.ymin as f32).round();
-                blit_glyph_bitmap(
-                    buffer,
-                    buf_width,
-                    metrics,
-                    bitmap,
-                    glyph_x,
-                    glyph_y,
-                    is_italic,
-                    color,
-                    (cx1, cy1, cx2, cy2),
-                );
+                if is_rgba {
+                    blit_glyph_bitmap_rgba(
+                        buffer,
+                        buf_width,
+                        metrics,
+                        bitmap,
+                        glyph_x,
+                        glyph_y,
+                        is_italic,
+                        color,
+                        (cx1, cy1, cx2, cy2),
+                    );
+                } else {
+                    blit_glyph_bitmap(
+                        buffer,
+                        buf_width,
+                        metrics,
+                        bitmap,
+                        glyph_x,
+                        glyph_y,
+                        is_italic,
+                        color,
+                        (cx1, cy1, cx2, cy2),
+                    );
+                }
             }
 
             cursor_x += metrics.advance_width + letter_spacing;
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn rasterize_text_clipped(
+        &self,
+        buffer: &mut [u32],
+        buf_width: u32,
+        buf_height: u32,
+        x: i32,
+        y: i32,
+        text: &str,
+        color: Color,
+        font_size: f32,
+        weight: FontWeight,
+        family: FontFamily,
+        style: FontStyle,
+        letter_spacing: f32,
+        clip: mango_core::Rect,
+    ) {
+        self.rasterize_text_impl(
+            buffer,
+            buf_width,
+            buf_height,
+            x,
+            y,
+            text,
+            color,
+            font_size,
+            weight,
+            family,
+            style,
+            letter_spacing,
+            clip,
+            false,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn rasterize_text_rgba_clipped(
+        &self,
+        buffer: &mut [u32],
+        buf_width: u32,
+        buf_height: u32,
+        x: i32,
+        y: i32,
+        text: &str,
+        color: Color,
+        font_size: f32,
+        weight: FontWeight,
+        family: FontFamily,
+        style: FontStyle,
+        letter_spacing: f32,
+        clip: mango_core::Rect,
+    ) {
+        self.rasterize_text_impl(
+            buffer,
+            buf_width,
+            buf_height,
+            x,
+            y,
+            text,
+            color,
+            font_size,
+            weight,
+            family,
+            style,
+            letter_spacing,
+            clip,
+            true,
+        );
     }
 
     /// Rasterizes text with ClearType-style subpixel LCD anti-aliasing without clipping.
@@ -486,7 +723,8 @@ impl FontManager {
         let cx2 = ((clip.x() + clip.width()) as i32).min(buf_width as i32);
         let cy2 = ((clip.y() + clip.height()) as i32).min(buf_height as i32);
 
-        if text.chars().any(super::shaping::is_complex_char) {
+        let is_ascii = text.is_ascii();
+        if !is_ascii && text.chars().any(super::shaping::is_complex_char) {
             let script_ch = text
                 .chars()
                 .find(|c| super::shaping::is_complex_char(*c))
@@ -541,7 +779,7 @@ impl FontManager {
         }
 
         let shaped_text;
-        let text_to_draw = if text.chars().any(super::shaping::is_complex_char) {
+        let text_to_draw = if !is_ascii && text.chars().any(super::shaping::is_complex_char) {
             shaped_text = super::shaping::shape_complex_script(text);
             &shaped_text
         } else {
@@ -549,29 +787,40 @@ impl FontManager {
         };
 
         for ch in text_to_draw.chars() {
-            if ch == '\n' || super::emoji::is_zero_width_or_format(ch) {
+            if ch == '\n' {
                 continue;
             }
 
-            if is_emoji_char(ch) {
-                let emoji = get_or_rasterize_color_emoji(ch, px_size);
-                let emoji_x = cursor_x;
-                let emoji_y = y as f32 + ascent - emoji.height as f32;
-                blit_emoji_px(
-                    buffer,
-                    buf_width,
-                    &emoji,
-                    emoji_x,
-                    emoji_y,
-                    color.a,
-                    (cx1, cy1, cx2, cy2),
-                );
-                cursor_x += emoji.width as f32 + letter_spacing;
-                continue;
+            if !is_ascii {
+                if super::emoji::is_zero_width_or_format(ch) {
+                    continue;
+                }
+                if is_emoji_char(ch) {
+                    let emoji = get_or_rasterize_color_emoji(ch, px_size);
+                    let emoji_x = cursor_x;
+                    let emoji_y = y as f32 + ascent - emoji.height as f32;
+                    blit_emoji_px(
+                        buffer,
+                        buf_width,
+                        &emoji,
+                        emoji_x,
+                        emoji_y,
+                        color.a,
+                        (cx1, cy1, cx2, cy2),
+                    );
+                    cursor_x += emoji.width as f32 + letter_spacing;
+                    continue;
+                }
             }
 
-            let font = self.select_font_for_char(family, weight, ch);
-            let cached = self.get_or_rasterize_glyph(family, weight, &font, ch, px_size);
+            let fallback_font;
+            let font_ref = if ch.is_ascii_whitespace() || primary_font.lookup_glyph_index(ch) != 0 {
+                primary_font.as_ref()
+            } else {
+                fallback_font = self.select_font_for_char(family, weight, ch);
+                fallback_font.as_ref()
+            };
+            let cached = self.get_or_rasterize_glyph(family, weight, font_ref, ch, px_size);
             let metrics = &cached.metrics;
             let bitmap = &cached.bitmap;
 

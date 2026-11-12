@@ -22,9 +22,17 @@ use super::vertical::layout_vertical_inline_children;
 /// Converts the inline children into positioned line boxes, breaking lines at word boundaries
 /// according to available width and applying horizontal text alignment.
 pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatContext) -> f32 {
+    let mut memory_trace = crate::LayoutMemTrace::new("layout_inline_children", container);
     let container_x = container.dimensions.content.x();
     let container_y = container.dimensions.content.y();
-    let container_width = container.dimensions.content.width();
+    let mut container_width = container.dimensions.content.width();
+    if container
+        .style
+        .as_ref()
+        .is_some_and(|s| s.overflow_y == mango_css::values::Overflow::Scroll)
+    {
+        container_width = (container_width - 6.0).max(0.0);
+    }
     let text_align = container
         .style
         .as_ref()
@@ -47,7 +55,7 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
         })
         .unwrap_or(TextAlign::Left);
 
-    let container_height = if container.dimensions.content.height() > 0.0 {
+    let mut container_height = if container.dimensions.content.height() > 0.0 {
         container.dimensions.content.height()
     } else if let Some(style) = &container.style {
         let font_size = style.font_size;
@@ -71,6 +79,13 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
     } else {
         0.0
     };
+    if container
+        .style
+        .as_ref()
+        .is_some_and(|s| s.overflow_x == mango_css::values::Overflow::Scroll)
+    {
+        container_height = (container_height - 6.0).max(0.0);
+    }
 
     let writing_mode = container
         .style
@@ -87,17 +102,12 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
         return layout_vertical_inline_children(container, float_ctx, writing_mode);
     }
 
-    // 1. Preserve unflattened source children for idempotent relayout passes
-    if container.raw_children.is_none() {
-        container.raw_children = Some(std::mem::take(&mut container.children));
-    }
+    // 1. Extract source children for inline formatting
+    let source_children = std::mem::take(&mut container.children);
 
     // Check for CSS Multi-column layout on this inline container
-    let col_count_opt = container.style.as_ref().and_then(|s| s.column_count);
-    let col_width_opt = container
-        .style
-        .as_ref()
-        .and_then(|s| s.column_width.as_ref());
+    let col_count_opt = container.style.as_ref().and_then(|s| s.column_count());
+    let col_width_opt = container.style.as_ref().and_then(|s| s.column_width());
     let font_size = container
         .style
         .as_ref()
@@ -106,7 +116,7 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
     let gap = container
         .style
         .as_ref()
-        .map(|s| s.column_gap.to_px(font_size, 16.0, container_width))
+        .map(|s| s.column_gap().to_px(font_size, 16.0, container_width))
         .unwrap_or(0.0);
     let resolved_cols = match (col_count_opt, col_width_opt) {
         (Some(c), Some(w_len)) => {
@@ -150,18 +160,33 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
         _ => None,
     });
     let mut atoms: Vec<InlineAtom> = Vec::new();
-    if let Some(source_children) = container.raw_children.as_deref() {
-        for child in source_children {
-            collect_inline_atoms(
-                child,
-                &mut atoms,
-                child.link_target.as_deref(),
-                child.link_frame.as_deref(),
-                layout_width,
-                container_height,
-                initial_bidi_override,
-            );
-        }
+    for child in &source_children {
+        collect_inline_atoms(
+            child,
+            &mut atoms,
+            child.link_target.as_deref(),
+            child.link_frame.as_deref(),
+            layout_width,
+            container_height,
+            initial_bidi_override,
+        );
+    }
+    memory_trace.checkpoint("inline_atoms_collected");
+    if atoms.len() > 10_000 {
+        let text_bytes: usize = atoms
+            .iter()
+            .map(|atom| match &atom.kind {
+                InlineAtomKind::Text { text, .. } => text.len(),
+                _ => 0,
+            })
+            .sum();
+        log::debug!(
+            "[INLINE LAYOUT] unusually large container tag={:?} children={} atoms={} text_bytes={}",
+            container.tag_name.as_deref(),
+            source_children.len(),
+            atoms.len(),
+            text_bytes
+        );
     }
 
     // 1b. Prepend list marker atom if container is a list item
@@ -253,7 +278,7 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
                     0,
                     InlineAtom {
                         kind: InlineAtomKind::Text {
-                            text: m_text,
+                            text: m_text.into(),
                             is_space: false,
                         },
                         style: Arc::new(style),
@@ -270,17 +295,15 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
 
     if atoms.is_empty() {
         let mut oof_children = Vec::new();
-        if let Some(source_children) = container.raw_children.as_deref() {
-            for sc in source_children {
-                let is_oof = sc.style.as_ref().is_some_and(|s| {
-                    matches!(
-                        s.position,
-                        mango_css::values::Position::Absolute | mango_css::values::Position::Fixed
-                    )
-                });
-                if is_oof {
-                    oof_children.push(sc.clone());
-                }
+        for sc in &source_children {
+            let is_oof = sc.style.as_ref().is_some_and(|s| {
+                matches!(
+                    s.position,
+                    mango_css::values::Position::Absolute | mango_css::values::Position::Fixed
+                )
+            });
+            if is_oof {
+                oof_children.push(sc.clone());
             }
         }
         container.children = oof_children;
@@ -300,14 +323,14 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
     let text_indent = container
         .style
         .as_ref()
-        .map(|s| s.text_indent.to_px(s.font_size, 16.0, layout_width))
+        .map(|s| s.text_indent().to_px(s.font_size, 16.0, layout_width))
         .unwrap_or(0.0);
     let mut is_first_line = true;
 
     let text_wrap = container
         .style
         .as_ref()
-        .map(|s| s.text_wrap)
+        .map(|s| s.text_wrap())
         .unwrap_or(mango_css::values::TextWrap::Wrap);
 
     let balance_width = if text_wrap == mango_css::values::TextWrap::Balance && layout_width > 0.0 {
@@ -335,12 +358,12 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
     let max_lines = container
         .style
         .as_ref()
-        .and_then(|s| match s.line_clamp {
+        .and_then(|s| match s.line_clamp() {
             mango_css::values::LineClamp::Lines(n) if n > 0 => Some(n as usize),
             _ => None,
         })
         .or_else(|| {
-            atoms.first().and_then(|a| match a.style.line_clamp {
+            atoms.first().and_then(|a| match a.style.line_clamp() {
                 mango_css::values::LineClamp::Lines(n) if n > 0 => Some(n as usize),
                 _ => None,
             })
@@ -446,8 +469,9 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
         let is_nowrap = atom.style.white_space == mango_css::values::WhiteSpace::Nowrap;
 
         // Check overflow-wrap: break-word / anywhere or word-break: break-word
-        let can_break_word = (atom.style.overflow_wrap != mango_css::values::OverflowWrap::Normal
-            || atom.style.word_break == mango_css::values::WordBreak::BreakWord)
+        let can_break_word = (atom.style.overflow_wrap()
+            != mango_css::values::OverflowWrap::Normal
+            || atom.style.word_break() == mango_css::values::WordBreak::BreakWord)
             && !is_nowrap;
 
         if can_break_word
@@ -480,7 +504,8 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
         }
 
         // Automatic hyphenation check
-        let is_auto_hyphens = atom.style.hyphens == mango_css::values::Hyphens::Auto && !is_nowrap;
+        let is_auto_hyphens =
+            atom.style.hyphens() == mango_css::values::Hyphens::Auto && !is_nowrap;
         if is_auto_hyphens
             && (line_width + atom.width > wrap_width)
             && let InlineAtomKind::Text {
@@ -503,7 +528,7 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
             {
                 let hyphen_atom = InlineAtom {
                     kind: InlineAtomKind::Text {
-                        text: format!("{}-", prefix),
+                        text: format!("{}-", prefix).into(),
                         is_space: false,
                     },
                     style: atom.style.clone(),
@@ -545,7 +570,7 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
                             let weight = font_weight_for(st);
                             let family = font_family_for(st);
                             let letter_spacing_px =
-                                st.letter_spacing.to_px(font_size, 16.0, container_width);
+                                st.letter_spacing().to_px(font_size, 16.0, container_width);
                             last_box.dimensions.content.size.width =
                                 measure_text_width_with_style_and_spacing(
                                     t,
@@ -567,7 +592,7 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
                 );
                 let suffix_atom = InlineAtom {
                     kind: InlineAtomKind::Text {
-                        text: suffix,
+                        text: suffix.into(),
                         is_space: false,
                     },
                     style: atom.style.clone(),
@@ -647,13 +672,13 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
                         && let InlineAtomKind::Text { text, .. } = &mut prev.kind
                         && !text.ends_with('-')
                     {
-                        text.push('-');
+                        *text = format!("{text}-").into();
                         let font_size = prev.style.font_size;
                         let weight = font_weight_for(&prev.style);
                         let family = font_family_for(&prev.style);
                         let letter_spacing_px =
                             prev.style
-                                .letter_spacing
+                                .letter_spacing()
                                 .to_px(font_size, 16.0, layout_width);
                         prev.width = measure_text_width_with_style_and_spacing(
                             text,
@@ -698,7 +723,7 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
                         let weight = font_weight_for(st);
                         let family = font_family_for(st);
                         let letter_spacing_px =
-                            st.letter_spacing.to_px(font_size, 16.0, layout_width);
+                            st.letter_spacing().to_px(font_size, 16.0, layout_width);
                         last_box.dimensions.content.size.width =
                             measure_text_width_with_style_and_spacing(
                                 t,
@@ -720,6 +745,7 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
         line_width += atom.width;
         line_atoms.push(atom);
     }
+    memory_trace.checkpoint("inline_lines_positioned");
 
     if !line_atoms.is_empty() && max_lines.is_none_or(|max| line_count < max) {
         let line_height = line_atoms.iter().map(|a| a.height).fold(0.0f32, f32::max);
@@ -742,7 +768,14 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
         current_y += line_h;
     }
 
-    resolve_inline_containing_blocks(container, &mut positioned_boxes, writing_mode, float_ctx);
+    resolve_inline_containing_blocks(
+        container,
+        &source_children,
+        &mut positioned_boxes,
+        writing_mode,
+        float_ctx,
+    );
+    memory_trace.checkpoint("inline_containing_blocks_resolved");
 
     if resolved_cols > 1 {
         positioned_boxes = super::multicol::fragment_multicol_inline_boxes(

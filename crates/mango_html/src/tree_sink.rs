@@ -22,6 +22,7 @@ pub struct MangoTreeSink {
     qual_names: RefCell<HashMap<NodeId, QualName>>,
     template_contents: RefCell<HashMap<NodeId, NodeId>>,
     declarative_templates: RefCell<std::collections::HashSet<NodeId>>,
+    ignored_nodes: RefCell<std::collections::HashSet<NodeId>>,
 }
 
 impl MangoTreeSink {
@@ -37,6 +38,7 @@ impl MangoTreeSink {
             qual_names: RefCell::new(HashMap::new()),
             template_contents: RefCell::new(HashMap::new()),
             declarative_templates: RefCell::new(std::collections::HashSet::new()),
+            ignored_nodes: RefCell::new(std::collections::HashSet::new()),
         }
     }
 }
@@ -113,7 +115,13 @@ impl TreeSink for MangoTreeSink {
             }
         }
 
-        let element_id = doc.create_element(tag_str, mango_attrs);
+        let tag_name_clean = if let Some(stripped) = tag_str.strip_prefix("mango_xml_underscore_") {
+            format!("_{stripped}")
+        } else {
+            tag_str.to_string()
+        };
+        let element_id =
+            doc.create_element_ns(Some(name.ns.as_ref()), &tag_name_clean, mango_attrs);
 
         if flags.template || name.local == html5ever::local_name!("template") {
             let frag = doc.create_fragment();
@@ -130,10 +138,26 @@ impl TreeSink for MangoTreeSink {
     }
 
     fn create_comment(&self, text: StrTendril) -> Self::Handle {
+        let trimmed = text.trim();
+        if (trimmed.starts_with("?xml ")
+            || trimmed.starts_with("?XML ")
+            || trimmed == "?xml"
+            || trimmed == "?XML")
+            && trimmed.ends_with('?')
+        {
+            let id = self.doc.borrow_mut().create_comment("__XML_DECL_IGNORE__");
+            self.ignored_nodes.borrow_mut().insert(id);
+            return id;
+        }
         self.doc.borrow_mut().create_comment(&text)
     }
 
     fn create_pi(&self, target: StrTendril, data: StrTendril) -> Self::Handle {
+        if target.eq_ignore_ascii_case("xml") {
+            let id = self.doc.borrow_mut().create_comment("__XML_DECL_IGNORE__");
+            self.ignored_nodes.borrow_mut().insert(id);
+            return id;
+        }
         self.doc
             .borrow_mut()
             .create_comment(&format!("?{target} {data}?"))
@@ -143,6 +167,9 @@ impl TreeSink for MangoTreeSink {
         let mut doc = self.doc.borrow_mut();
         match child {
             NodeOrText::AppendNode(node_id) => {
+                if self.ignored_nodes.borrow().contains(&node_id) {
+                    return;
+                }
                 doc.append_child(*parent, node_id);
             }
             NodeOrText::AppendText(tendril) => {
@@ -172,6 +199,11 @@ impl TreeSink for MangoTreeSink {
         prev_element: &Self::Handle,
         child: NodeOrText<Self::Handle>,
     ) {
+        if let NodeOrText::AppendNode(node_id) = child {
+            if self.ignored_nodes.borrow().contains(&node_id) {
+                return;
+            }
+        }
         let has_parent = self
             .doc
             .borrow()
@@ -244,6 +276,9 @@ impl TreeSink for MangoTreeSink {
                 }
             }
             NodeOrText::AppendNode(node_id) => {
+                if self.ignored_nodes.borrow().contains(&node_id) {
+                    return;
+                }
                 let _ = doc.insert_before(parent, node_id, *sibling);
             }
         }

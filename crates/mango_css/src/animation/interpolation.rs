@@ -3,7 +3,9 @@
 use mango_core::Color;
 
 use crate::computed::ComputedStyle;
-use crate::values::{FilterFunction, Gradient, Length, Transform, TransformFunction, Value};
+use crate::values::{
+    CalcLength, FilterFunction, Gradient, Length, Transform, TransformFunction, Value,
+};
 
 /// Linearly interpolates two scalars.
 #[inline]
@@ -41,6 +43,117 @@ pub fn interpolate_color(a: Color, b: Color, t: f32) -> Color {
     Color::rgba(r_out, g_out, b_out, a_out)
 }
 
+#[inline]
+pub fn length_to_calc(len: Length) -> Option<CalcLength> {
+    match len {
+        Length::Px(px) => Some(CalcLength {
+            px,
+            ..Default::default()
+        }),
+        Length::Percent(percent) => Some(CalcLength {
+            percent,
+            has_percent: true,
+            ..Default::default()
+        }),
+        Length::Em(em) => Some(CalcLength {
+            em,
+            ..Default::default()
+        }),
+        Length::Ex(ex) => Some(CalcLength {
+            ex,
+            ..Default::default()
+        }),
+        Length::Rem(rem) => Some(CalcLength {
+            rem,
+            ..Default::default()
+        }),
+        Length::Vw(vw) => Some(CalcLength {
+            vw,
+            ..Default::default()
+        }),
+        Length::Vh(vh) => Some(CalcLength {
+            vh,
+            ..Default::default()
+        }),
+        Length::Calc(calc) => Some(calc),
+        _ => None,
+    }
+}
+
+#[inline]
+pub fn simplify_calc(calc: CalcLength) -> Length {
+    let has_font_or_viewport =
+        calc.em != 0.0 || calc.ex != 0.0 || calc.rem != 0.0 || calc.vw != 0.0 || calc.vh != 0.0;
+    if !has_font_or_viewport {
+        let px_zero = calc.px.abs() < 1e-4;
+        let pct_zero = calc.percent.abs() < 1e-4;
+        if calc.has_percent && px_zero && !pct_zero {
+            return Length::Percent(calc.percent);
+        }
+        if !calc.has_percent && !px_zero && pct_zero {
+            return Length::Px(calc.px);
+        }
+        if px_zero && pct_zero {
+            if calc.has_percent {
+                return Length::Percent(0.0);
+            } else {
+                return Length::Px(0.0);
+            }
+        }
+    }
+    Length::Calc(calc)
+}
+
+/// Adds two CSS lengths, promoting to `CalcLength` when units differ.
+pub fn add_length(a: Length, b: Length) -> Length {
+    match (a, b) {
+        (Length::Px(x), Length::Px(y)) => Length::Px(x + y),
+        (Length::Em(x), Length::Em(y)) => Length::Em(x + y),
+        (Length::Ex(x), Length::Ex(y)) => Length::Ex(x + y),
+        (Length::Rem(x), Length::Rem(y)) => Length::Rem(x + y),
+        (Length::Percent(x), Length::Percent(y)) => Length::Percent(x + y),
+        (Length::Vw(x), Length::Vw(y)) => Length::Vw(x + y),
+        (Length::Vh(x), Length::Vh(y)) => Length::Vh(x + y),
+        _ => {
+            if let (Some(cx), Some(cy)) = (length_to_calc(a), length_to_calc(b)) {
+                simplify_calc(CalcLength {
+                    px: cx.px + cy.px,
+                    percent: cx.percent + cy.percent,
+                    has_percent: cx.has_percent || cy.has_percent,
+                    em: cx.em + cy.em,
+                    ex: cx.ex + cy.ex,
+                    rem: cx.rem + cy.rem,
+                    vw: cx.vw + cy.vw,
+                    vh: cx.vh + cy.vh,
+                })
+            } else {
+                b
+            }
+        }
+    }
+}
+
+/// Adds `delta` to `base` according to CSS Animations 2 / Web Animations composition rules.
+pub fn add_value(base: &Value, delta: &Value) -> Value {
+    match (base, delta) {
+        (Value::Number(a), Value::Number(b)) => Value::Number(a + b),
+        (Value::Percentage(a), Value::Percentage(b)) => Value::Percentage(a + b),
+        (Value::Length(a), Value::Length(b)) => Value::Length(add_length(*a, *b)),
+        (Value::Length(a), Value::Percentage(b)) => {
+            Value::Length(add_length(*a, Length::Percent(*b)))
+        }
+        (Value::Percentage(a), Value::Length(b)) => {
+            Value::Length(add_length(Length::Percent(*a), *b))
+        }
+        (Value::Transform(a), Value::Transform(b)) => {
+            let mut funcs = a.0.clone();
+            funcs.extend(b.0.clone());
+            Value::Transform(Transform(funcs))
+        }
+        _ => delta.clone(),
+    }
+}
+
 /// Interpolates two CSS lengths, falling back to a discrete switch for
 /// incompatible units (e.g. `auto` ↔ `10px`).
 pub fn interpolate_length(a: Length, b: Length, t: f32) -> Length {
@@ -53,7 +166,7 @@ pub fn interpolate_length(a: Length, b: Length, t: f32) -> Length {
         (Percent(x), Percent(y)) => Percent(lerp(x, y, t)),
         (Vw(x), Vw(y)) => Vw(lerp(x, y, t)),
         (Vh(x), Vh(y)) => Vh(lerp(x, y, t)),
-        (Calc(x), Calc(y)) => Calc(crate::values::CalcLength {
+        (Calc(x), Calc(y)) => simplify_calc(CalcLength {
             px: lerp(x.px, y.px, t),
             percent: lerp(x.percent, y.percent, t),
             has_percent: x.has_percent || y.has_percent,
@@ -63,9 +176,20 @@ pub fn interpolate_length(a: Length, b: Length, t: f32) -> Length {
             vw: lerp(x.vw, y.vw, t),
             vh: lerp(x.vh, y.vh, t),
         }),
-        // Mixed unit families: snap at the halfway point (CSS discrete interpolation).
+        // Mixed unit families: promote to CalcLength when possible.
         (x, y) => {
-            if t < 0.5 {
+            if let (Some(cx), Some(cy)) = (length_to_calc(x), length_to_calc(y)) {
+                simplify_calc(CalcLength {
+                    px: lerp(cx.px, cy.px, t),
+                    percent: lerp(cx.percent, cy.percent, t),
+                    has_percent: cx.has_percent || cy.has_percent,
+                    em: lerp(cx.em, cy.em, t),
+                    ex: lerp(cx.ex, cy.ex, t),
+                    rem: lerp(cx.rem, cy.rem, t),
+                    vw: lerp(cx.vw, cy.vw, t),
+                    vh: lerp(cx.vh, cy.vh, t),
+                })
+            } else if t < 0.5 {
                 x
             } else {
                 y
@@ -338,9 +462,18 @@ fn interpolate_clip_path(
 
 /// Interpolates two raw CSS values, returning `None` for non-interpolable pairs.
 pub fn interpolate_value(a: &Value, b: &Value, t: f32) -> Option<Value> {
-    let t = t.clamp(0.0, 1.0);
     match (a, b) {
         (Value::Length(x), Value::Length(y)) => Some(Value::Length(interpolate_length(*x, *y, t))),
+        (Value::Length(x), Value::Percentage(y)) => Some(Value::Length(interpolate_length(
+            *x,
+            Length::Percent(*y),
+            t,
+        ))),
+        (Value::Percentage(x), Value::Length(y)) => Some(Value::Length(interpolate_length(
+            Length::Percent(*x),
+            *y,
+            t,
+        ))),
         (Value::Number(x), Value::Number(y)) => Some(Value::Number(lerp(*x, *y, t))),
         // Unitless numbers and bare `0` lengths (parsed as `0px`) describe the same
         // quantity for properties like `opacity`; normalize to a number.
@@ -349,7 +482,9 @@ pub fn interpolate_value(a: &Value, b: &Value, t: f32) -> Option<Value> {
         (Value::Percentage(x), Value::Percentage(y)) => Some(Value::Percentage(lerp(*x, *y, t))),
         (Value::Angle(x), Value::Angle(y)) => Some(Value::Angle(lerp(*x, *y, t))),
         (Value::Time(x), Value::Time(y)) => Some(Value::Time(lerp(*x, *y, t))),
-        (Value::Color(x), Value::Color(y)) => Some(Value::Color(interpolate_color(*x, *y, t))),
+        (Value::Color(x), Value::Color(y)) => {
+            Some(Value::Color(interpolate_color(*x, *y, t.clamp(0.0, 1.0))))
+        }
         (Value::CurrentColor, Value::Color(y)) => Some(Value::Color(*y)),
         (Value::Color(x), Value::CurrentColor) => Some(Value::Color(*x)),
         (Value::Transform(x), Value::Transform(y)) => {
@@ -412,12 +547,15 @@ pub fn interpolate_style(from: &ComputedStyle, to: &ComputedStyle, t: f32) -> Co
     style.border_bottom_color =
         interpolate_color(from.border_bottom_color, to.border_bottom_color, t);
     style.border_left_color = interpolate_color(from.border_left_color, to.border_left_color, t);
-    style.outline_color = interpolate_color(from.outline_color, to.outline_color, t);
+    style.rare_layout_mut().outline_color =
+        interpolate_color(from.outline_color(), to.outline_color(), t);
 
     style.font_size = lerp(from.font_size, to.font_size, t);
-    style.letter_spacing = interpolate_length(from.letter_spacing, to.letter_spacing, t);
-    style.word_spacing = interpolate_length(from.word_spacing, to.word_spacing, t);
-    style.text_indent = interpolate_length(from.text_indent, to.text_indent, t);
+    style.rare_text_mut().letter_spacing =
+        interpolate_length(from.letter_spacing(), to.letter_spacing(), t);
+    style.rare_text_mut().word_spacing =
+        interpolate_length(from.word_spacing(), to.word_spacing(), t);
+    style.rare_text_mut().text_indent = interpolate_length(from.text_indent(), to.text_indent(), t);
 
     style.width = interpolate_length(from.width, to.width, t);
     style.height = interpolate_length(from.height, to.height, t);
@@ -445,8 +583,8 @@ pub fn interpolate_style(from: &ComputedStyle, to: &ComputedStyle, t: f32) -> Co
     style.border_right_width = lerp(from.border_right_width, to.border_right_width, t);
     style.border_bottom_width = lerp(from.border_bottom_width, to.border_bottom_width, t);
     style.border_left_width = lerp(from.border_left_width, to.border_left_width, t);
-    style.outline_width = lerp(from.outline_width, to.outline_width, t);
-    style.outline_offset = lerp(from.outline_offset, to.outline_offset, t);
+    style.rare_layout_mut().outline_width = lerp(from.outline_width(), to.outline_width(), t);
+    style.rare_layout_mut().outline_offset = lerp(from.outline_offset(), to.outline_offset(), t);
 
     style.border_top_left_radius = lerp(from.border_top_left_radius, to.border_top_left_radius, t);
     style.border_top_right_radius =
@@ -462,38 +600,37 @@ pub fn interpolate_style(from: &ComputedStyle, to: &ComputedStyle, t: f32) -> Co
         t,
     );
 
-    style.row_gap = interpolate_length(from.row_gap, to.row_gap, t);
-    style.column_gap = interpolate_length(from.column_gap, to.column_gap, t);
-    style.flex_basis = interpolate_length(from.flex_basis, to.flex_basis, t);
-    style.flex_grow = lerp(from.flex_grow, to.flex_grow, t);
-    style.flex_shrink = lerp(from.flex_shrink, to.flex_shrink, t);
+    style.rare_flex_mut().row_gap = interpolate_length(from.row_gap(), to.row_gap(), t);
+    style.rare_flex_mut().column_gap = interpolate_length(from.column_gap(), to.column_gap(), t);
+    style.rare_flex_mut().flex_basis = interpolate_length(from.flex_basis(), to.flex_basis(), t);
+    style.rare_flex_mut().flex_grow = lerp(from.flex_grow(), to.flex_grow(), t);
+    style.rare_flex_mut().flex_shrink = lerp(from.flex_shrink(), to.flex_shrink(), t);
 
-    style.transform = interpolate_transform(&from.transform, &to.transform, t);
-    style.transform_origin_x =
-        interpolate_length(from.transform_origin_x, to.transform_origin_x, t);
-    style.transform_origin_y =
-        interpolate_length(from.transform_origin_y, to.transform_origin_y, t);
-    style.transform_origin_z =
-        interpolate_length(from.transform_origin_z, to.transform_origin_z, t);
-    style.filter = interpolate_filter_list(&from.filter, &to.filter, t);
-    style.backdrop_filter = interpolate_filter_list(&from.backdrop_filter, &to.backdrop_filter, t);
-    style.clip_path = interpolate_clip_path(&from.clip_path, &to.clip_path, t);
+    style.rare_box_mut().transform = interpolate_transform(from.transform(), to.transform(), t);
+    style.rare_box_mut().transform_origin_x =
+        interpolate_length(from.transform_origin_x(), to.transform_origin_x(), t);
+    style.rare_box_mut().transform_origin_y =
+        interpolate_length(from.transform_origin_y(), to.transform_origin_y(), t);
+    style.rare_box_mut().transform_origin_z =
+        interpolate_length(from.transform_origin_z(), to.transform_origin_z(), t);
+    style.rare_box_mut().filter = interpolate_filter_list(from.filter(), to.filter(), t);
+    style.rare_box_mut().backdrop_filter =
+        interpolate_filter_list(from.backdrop_filter(), to.backdrop_filter(), t);
+    style.rare_box_mut().clip_path = interpolate_clip_path(from.clip_path(), to.clip_path(), t);
 
-    if let Some(fs) = from.text_shadow
-        && let Some(ts) = to.text_shadow
-    {
-        style.text_shadow = Some(crate::values::TextShadow {
+    if let (Some(fs), Some(ts)) = (from.text_shadow(), to.text_shadow()) {
+        style.rare_text_mut().text_shadow = Some(crate::values::TextShadow {
             offset_x: lerp(fs.offset_x, ts.offset_x, t),
             offset_y: lerp(fs.offset_y, ts.offset_y, t),
             blur_radius: lerp(fs.blur_radius, ts.blur_radius, t),
             color: interpolate_color(fs.color, ts.color, t),
         });
     } else if t >= 0.5 {
-        style.text_shadow = to.text_shadow;
+        style.rare_text_mut().text_shadow = to.text_shadow().cloned();
     }
 
-    if let (Some(fb), Some(tb)) = (from.box_shadow, to.box_shadow) {
-        style.box_shadow = Some(crate::values::BoxShadow {
+    if let (Some(fb), Some(tb)) = (from.box_shadow(), to.box_shadow()) {
+        style.rare_box_mut().box_shadow = Some(crate::values::BoxShadow {
             offset_x: lerp(fb.offset_x, tb.offset_x, t),
             offset_y: lerp(fb.offset_y, tb.offset_y, t),
             blur_radius: lerp(fb.blur_radius, tb.blur_radius, t),
@@ -502,13 +639,13 @@ pub fn interpolate_style(from: &ComputedStyle, to: &ComputedStyle, t: f32) -> Co
             inset: fb.inset,
         });
     } else if t >= 0.5 {
-        style.box_shadow = to.box_shadow;
+        style.rare_box_mut().box_shadow = to.box_shadow().cloned();
     }
 
-    if let (Some(a), Some(b)) = (from.aspect_ratio, to.aspect_ratio) {
-        style.aspect_ratio = Some(lerp(a, b, t));
+    if let (Some(a), Some(b)) = (from.aspect_ratio(), to.aspect_ratio()) {
+        style.rare_box_mut().aspect_ratio = Some(lerp(a, b, t));
     } else if t >= 0.5 {
-        style.aspect_ratio = to.aspect_ratio;
+        style.rare_box_mut().aspect_ratio = to.aspect_ratio();
     }
 
     // Discrete properties flip at the midpoint.
@@ -518,19 +655,19 @@ pub fn interpolate_style(from: &ComputedStyle, to: &ComputedStyle, t: f32) -> Co
         style.visibility = to.visibility;
         style.z_index = to.z_index;
         style.background_image = to.background_image.clone();
-        style.background_gradient = to.background_gradient.clone();
+        style.rare_box_mut().background_gradient = to.background_gradient().cloned();
         style.background_repeat = to.background_repeat;
         style.background_size = to.background_size;
         style.border_top_style = to.border_top_style;
         style.border_right_style = to.border_right_style;
         style.border_bottom_style = to.border_bottom_style;
         style.border_left_style = to.border_left_style;
-        style.mix_blend_mode = to.mix_blend_mode;
-        style.background_blend_mode = to.background_blend_mode;
-        style.mask_image = to.mask_image.clone();
-        style.mask_mode = to.mask_mode;
-        style.will_change = to.will_change;
-        style.will_change_properties = to.will_change_properties.clone();
+        style.rare_box_mut().mix_blend_mode = to.mix_blend_mode();
+        style.rare_box_mut().background_blend_mode = to.background_blend_mode();
+        style.rare_box_mut().mask_image = to.mask_image().map(|s| s.to_string());
+        style.rare_box_mut().mask_mode = to.mask_mode();
+        style.rare_animation_mut().will_change = to.will_change();
+        style.rare_animation_mut().will_change_properties = to.will_change_properties().to_vec();
     }
 
     style

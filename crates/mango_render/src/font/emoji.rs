@@ -44,7 +44,7 @@ pub fn is_zero_width_or_format(ch: char) -> bool {
 pub struct ColorEmojiBitmap {
     pub width: u32,
     pub height: u32,
-    pub pixels: Vec<u32>,
+    pub pixels: std::sync::Arc<[u32]>,
 }
 
 static EMOJI_CACHE: OnceLock<RwLock<HashMap<(char, u32), ColorEmojiBitmap>>> = OnceLock::new();
@@ -279,6 +279,6 @@ pub fn rasterize_color_emoji(ch: char, s: u32) -> ColorEmojiBitmap {
     ColorEmojiBitmap {
         width: s,
         height: s,
-        pixels,
+        pixels: pixels.into(),
     }
 }

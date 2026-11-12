@@ -1,13 +1,17 @@
 //! CSS property declaration and shorthand expansion dispatch.
 
 use super::shorthands::*;
+use crate::property_id::CssPropertyId;
 use crate::values::Value;
+use smol_str::SmolStr;
 
 /// A single CSS property-value declaration pair (e.g. `color: red !important;`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Declaration {
     /// Normalized lowercase property name.
-    pub name: String,
+    pub name: SmolStr,
+    /// Strongly-typed property identifier, if recognized.
+    pub property_id: Option<CssPropertyId>,
     /// Parsed property value.
     pub value: Value,
     /// Whether the declaration was annotated with `!important`.
@@ -15,15 +19,28 @@ pub struct Declaration {
 }
 
 impl Declaration {
-    pub fn new(name: impl Into<String>, value: Value, important: bool) -> Self {
-        let name_str = name.into();
-        let name = if name_str.starts_with("--") {
-            name_str
+    pub fn new(name: impl Into<SmolStr>, value: Value, important: bool) -> Self {
+        let name_smol = name.into();
+        let name = if name_smol.starts_with("--") {
+            name_smol
+        } else if name_smol.bytes().any(|b| b.is_ascii_uppercase()) {
+            SmolStr::new(name_smol.to_ascii_lowercase())
         } else {
-            name_str.to_ascii_lowercase()
+            name_smol
         };
+        let property_id = CssPropertyId::from_name(name.as_str());
         Self {
             name,
+            property_id,
+            value,
+            important,
+        }
+    }
+
+    pub fn from_id(id: CssPropertyId, value: Value, important: bool) -> Self {
+        Self {
+            name: SmolStr::new_static(id.name()),
+            property_id: Some(id),
             value,
             important,
         }

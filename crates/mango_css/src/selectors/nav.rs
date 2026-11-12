@@ -14,12 +14,17 @@ pub fn is_descendant_of(mut node_id: NodeId, ancestor_id: NodeId, doc: &Document
 }
 
 /// Returns the parent element of `node_id` if it is an Element node.
+///
+/// A node directly inside a shadow root has the host as its parent for selector
+/// matching, which is what makes `:host > child` work inside a shadow tree.
 pub fn parent_element(node_id: NodeId, doc: &Document) -> Option<NodeId> {
     let node = doc.get(node_id)?;
     let parent_id = node.parent?;
     let parent = doc.get(parent_id)?;
     if matches!(parent.data, NodeData::Element(_)) {
         Some(parent_id)
+    } else if matches!(parent.data, NodeData::DocumentFragment) {
+        doc.get_host_for_shadow_root(parent_id)
     } else {
         None
     }

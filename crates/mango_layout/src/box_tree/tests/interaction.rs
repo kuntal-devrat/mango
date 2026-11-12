@@ -183,7 +183,7 @@ fn test_hit_testing_border_radius_corner_clipping() {
 fn test_hit_testing_clip_path_clipping() {
     let mut style = ComputedStyle::default();
     style.display = Display::Block;
-    style.clip_path = mango_css::values::ClipPath::Circle {
+    style.rare_box_mut().clip_path = mango_css::values::ClipPath::Circle {
         radius: Length::Px(20.0),
         center_x: Length::Px(50.0),
         center_y: Length::Px(50.0),
@@ -263,7 +263,7 @@ fn test_hit_testing_clip_rect_property() {
     let mut style = ComputedStyle::default();
     style.display = Display::Block;
     style.position = Position::Absolute;
-    style.clip = mango_css::values::ClipRect::Rect {
+    style.rare_box_mut().clip = mango_css::values::ClipRect::Rect {
         top: Length::Px(10.0),
         right: Length::Px(50.0),
         bottom: Length::Px(50.0),

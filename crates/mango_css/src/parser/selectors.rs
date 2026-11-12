@@ -219,8 +219,32 @@ impl CssParser {
             Token::OpenBracket => {
                 self.advance(); // consume `[`
                 self.skip_whitespace_and_comments();
+                // Attribute selectors may carry a namespace prefix: `[ns|attr]`,
+                // `[*|attr]` or `[|attr]`. Mango does not track per-attribute
+                // namespaces, so the local name is what matching uses.
                 let attr_name = match self.advance() {
-                    Token::Ident(name) => name,
+                    Token::Ident(name) => {
+                        let is_namespace = matches!(self.peek(), Token::Delim('|'))
+                            && !matches!(self.tokens.get(self.cursor + 1), Some(Token::Delim('=')));
+                        if is_namespace {
+                            self.advance();
+                            match self.advance() {
+                                Token::Ident(local) => local,
+                                _ => return None,
+                            }
+                        } else {
+                            name
+                        }
+                    }
+                    Token::Delim('*') | Token::Delim('|') => {
+                        if matches!(self.peek(), Token::Delim('|')) {
+                            self.advance();
+                        }
+                        match self.advance() {
+                            Token::Ident(local) => local,
+                            _ => return None,
+                        }
+                    }
                     _ => return None,
                 };
                 self.skip_whitespace_and_comments();

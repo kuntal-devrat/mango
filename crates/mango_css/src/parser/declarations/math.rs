@@ -80,11 +80,6 @@ impl CssParser {
         Some((Value::Length(length), close_idx + 1))
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn parse_calc_call(&self, tokens: &[Token]) -> Option<(Value, usize)> {
-        self.parse_math_call(tokens)
-    }
-
     pub(crate) fn parse_math_inner(
         fn_name: &str,
         tokens: &[&Token],

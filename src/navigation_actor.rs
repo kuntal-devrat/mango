@@ -11,15 +11,16 @@
 //! bumping the epoch abandons stale queued commands immediately and the
 //! document pipeline checks the epoch between each bounded fetch batch.
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::browser::types::fetch_with_timeout;
-use crate::browser::{PreparedDocument, prepare_document_pipeline_cancellable};
+use crate::browser::{
+    PreparedDocument, prepare_document_pipeline_cancellable,
+};
 use mango_net::{ResourceLoader, Url};
 
 /// Number of background navigation workers (fixed pool, no per-nav spawn).
@@ -170,9 +171,50 @@ pub enum NavResult {
     },
 }
 
+struct NavCommandQueue {
+    queue: Mutex<VecDeque<NavCommand>>,
+    condvar: Condvar,
+    shutdown: AtomicBool,
+}
+
+impl NavCommandQueue {
+    fn new() -> Self {
+        Self {
+            queue: Mutex::new(VecDeque::new()),
+            condvar: Condvar::new(),
+            shutdown: AtomicBool::new(false),
+        }
+    }
+
+    fn push(&self, cmd: NavCommand) {
+        if let Ok(mut q) = self.queue.lock() {
+            q.push_back(cmd);
+            self.condvar.notify_one();
+        }
+    }
+
+    fn pop(&self) -> Option<NavCommand> {
+        let mut q = self.queue.lock().ok()?;
+        loop {
+            if self.shutdown.load(Ordering::Relaxed) {
+                return None;
+            }
+            if let Some(cmd) = q.pop_front() {
+                return Some(cmd);
+            }
+            q = self.condvar.wait(q).ok()?;
+        }
+    }
+
+    fn shutdown(&self) {
+        self.shutdown.store(true, Ordering::Relaxed);
+        self.condvar.notify_all();
+    }
+}
+
 /// Handle to the Navigation Actor owned by `BrowserChrome`.
 pub struct NavigationActorHandle {
-    cmd_tx: Sender<NavCommand>,
+    cmd_queue: Arc<NavCommandQueue>,
     result_rx: Receiver<NavResult>,
     #[allow(dead_code)]
     result_tx: Sender<NavResult>,
@@ -187,28 +229,27 @@ impl NavigationActorHandle {
     /// queue. Workers process navigations synchronously (fetch + prepare) and
     /// cooperatively abort when their epoch is superseded.
     pub fn spawn(loader: ResourceLoader) -> Self {
-        let (cmd_tx, cmd_rx) = channel::<NavCommand>();
+        let cmd_queue = Arc::new(NavCommandQueue::new());
         let (result_tx, result_rx) = channel::<NavResult>();
         let epochs = Arc::new(EpochTracker::new());
-        let shared_rx = Arc::new(Mutex::new(cmd_rx));
 
         let mut workers = Vec::with_capacity(NAV_WORKER_COUNT);
         for worker_id in 0..NAV_WORKER_COUNT {
-            let shared_rx = shared_rx.clone();
+            let cmd_queue = cmd_queue.clone();
             let result_tx = result_tx.clone();
             let loader = loader.clone();
             let epochs = epochs.clone();
             let handle = std::thread::Builder::new()
                 .name(format!("mango-nav-worker-{worker_id}"))
                 .spawn(move || {
-                    Self::worker_loop(loader, shared_rx, result_tx, epochs);
+                    Self::worker_loop(loader, cmd_queue, result_tx, epochs);
                 })
                 .expect("failed to spawn navigation worker");
             workers.push(handle);
         }
 
         Self {
-            cmd_tx,
+            cmd_queue,
             result_rx,
             result_tx,
             epochs,
@@ -218,26 +259,11 @@ impl NavigationActorHandle {
 
     fn worker_loop(
         loader: ResourceLoader,
-        shared_rx: Arc<Mutex<Receiver<NavCommand>>>,
+        cmd_queue: Arc<NavCommandQueue>,
         result_tx: Sender<NavResult>,
         epochs: Arc<EpochTracker>,
     ) {
-        loop {
-            // Receive the next command with bounded timeout so the Mutex is not
-            // held indefinitely, preventing worker starvation across the pool.
-            let cmd = {
-                let Ok(guard) = shared_rx.lock() else {
-                    break;
-                };
-                match guard.recv_timeout(Duration::from_millis(50)) {
-                    Ok(c) => Some(c),
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-                }
-            };
-            let Some(cmd) = cmd else {
-                continue;
-            };
+        while let Some(cmd) = cmd_queue.pop() {
             match cmd {
                 NavCommand::Shutdown => break,
                 NavCommand::Cancel => {
@@ -268,103 +294,96 @@ impl NavigationActorHandle {
                     let result_tx_cb = result_tx.clone();
                     let cancel_flag_cb = cancel_flag.clone();
 
-                    match fetch_with_timeout(
-                        {
-                            let loader = loader.clone();
-                            let url = url.clone();
-                            move || {
-                                let mut boundary_tail = Vec::new();
-                                let mut paint_boundary_seen = false;
-                                loader.fetch_document_streaming(&url, move |chunk| {
-                                    if !cancel_flag_cb.is_current(tab_id, epoch) {
-                                        return false;
-                                    }
-                                    let _new_hints = inc_parser_cb
-                                        .lock()
-                                        .expect("inc_parser lock")
-                                        .feed_bytes(chunk);
+                    let mut boundary_tail = Vec::new();
+                    let mut paint_boundary_seen = false;
+                    let fetch_res = loader.fetch_document_streaming(&url, move |chunk| {
+                        if !cancel_flag_cb.is_current(tab_id, epoch) {
+                            return false;
+                        }
+                        let _new_hints = inc_parser_cb
+                            .lock()
+                            .expect("inc_parser lock")
+                            .feed_bytes(chunk);
 
-                                    // Take one cheap source snapshot when the
-                                    // first paint boundary arrives. Parsing and
-                                    // resource preparation run on a separate
-                                    // bounded pool so the network reader can
-                                    // continue consuming response chunks.
-                                    if !early_fcp_cb.load(Ordering::Relaxed) {
-                                        if !paint_boundary_seen {
-                                            let mut scan = Vec::with_capacity(
-                                                boundary_tail.len() + chunk.len(),
-                                            );
-                                            scan.extend_from_slice(&boundary_tail);
-                                            scan.extend_from_slice(chunk);
-                                            paint_boundary_seen =
-                                                contains_ascii_case_insensitive(&scan, b"</head>")
-                                                    || contains_ascii_case_insensitive(
-                                                        &scan,
-                                                        b"<body",
-                                                    );
-                                            if !paint_boundary_seen {
-                                                let keep = scan.len().min(6);
-                                                boundary_tail.clear();
-                                                boundary_tail.extend_from_slice(
-                                                    &scan[scan.len() - keep..],
-                                                );
-                                            }
-                                        }
-                                        let snapshot = {
-                                            let guard =
-                                                inc_parser_cb.lock().expect("inc_parser lock");
-                                            let source = guard.accumulated_html().as_bytes();
-                                            if source.len() < 512 || !paint_boundary_seen {
-                                                None
-                                            } else {
-                                                Some(guard.snapshot_html())
-                                            }
-                                        };
-                                        if let Some(snapshot) = snapshot
-                                            && early_fcp_cb
-                                                .compare_exchange(
-                                                    false,
-                                                    true,
-                                                    Ordering::AcqRel,
-                                                    Ordering::Relaxed,
-                                                )
-                                                .is_ok()
-                                        {
-                                            let loader = loader_cb.clone();
-                                            let page_url = url_cb.clone();
-                                            let result_tx = result_tx_cb.clone();
-                                            let cancel_flag = cancel_flag_cb.clone();
-                                            progressive_prep_pool().spawn(move || {
-                                                let partial_doc =
-                                                    mango_html::parse_html(&snapshot);
-                                                let prep =
-                                                    crate::browser::prepare_document_pipeline_from_doc(
-                                                        &loader,
-                                                        partial_doc,
-                                                        page_url,
-                                                        &|| !cancel_flag.is_current(tab_id, epoch),
-                                                    );
-                                                if cancel_flag.is_current(tab_id, epoch) {
-                                                    let _ = result_tx.send(
-                                                        NavResult::ProgressiveReady {
-                                                            tab_id,
-                                                            prep,
-                                                            epoch,
-                                                        },
-                                                    );
-                                                    mango_core::wake_event_loop();
-                                                }
-                                            });
-                                        }
-                                    }
-
-                                    true
-                                })
+                        // Take one cheap source snapshot when the
+                        // first paint boundary arrives. Parsing and
+                        // resource preparation run on a separate
+                        // bounded pool so the network reader can
+                        // continue consuming response chunks.
+                        if !early_fcp_cb.load(Ordering::Relaxed) {
+                            if !paint_boundary_seen {
+                                let mut scan = Vec::with_capacity(
+                                    boundary_tail.len() + chunk.len(),
+                                );
+                                scan.extend_from_slice(&boundary_tail);
+                                scan.extend_from_slice(chunk);
+                                paint_boundary_seen =
+                                    contains_ascii_case_insensitive(&scan, b"</head>")
+                                        || contains_ascii_case_insensitive(
+                                            &scan,
+                                            b"<body",
+                                        );
+                                if !paint_boundary_seen {
+                                    let keep = scan.len().min(6);
+                                    boundary_tail.clear();
+                                    boundary_tail.extend_from_slice(
+                                        &scan[scan.len() - keep..],
+                                    );
+                                }
                             }
-                        },
-                        NAV_FETCH_TIMEOUT,
-                    ) {
-                        Ok(Ok(doc_res)) => {
+                            let snapshot = {
+                                let guard =
+                                    inc_parser_cb.lock().expect("inc_parser lock");
+                                let source = guard.accumulated_html().as_bytes();
+                                if source.len() < 512 || !paint_boundary_seen {
+                                    None
+                                } else {
+                                    Some(guard.snapshot_html())
+                                }
+                            };
+                            if let Some(snapshot) = snapshot
+                                && early_fcp_cb
+                                    .compare_exchange(
+                                        false,
+                                        true,
+                                        Ordering::AcqRel,
+                                        Ordering::Relaxed,
+                                    )
+                                    .is_ok()
+                            {
+                                let loader = loader_cb.clone();
+                                let page_url = url_cb.clone();
+                                let result_tx = result_tx_cb.clone();
+                                let cancel_flag = cancel_flag_cb.clone();
+                                progressive_prep_pool().spawn(move || {
+                                    let partial_doc =
+                                        mango_html::parse_html(&snapshot);
+                                    let prep =
+                                        crate::browser::prepare_document_pipeline_from_doc(
+                                            &loader,
+                                            partial_doc,
+                                            page_url,
+                                            &|| !cancel_flag.is_current(tab_id, epoch),
+                                        );
+                                    if cancel_flag.is_current(tab_id, epoch) {
+                                        let _ = result_tx.send(
+                                            NavResult::ProgressiveReady {
+                                                tab_id,
+                                                prep,
+                                                epoch,
+                                            },
+                                        );
+                                        mango_core::wake_event_loop();
+                                    }
+                                });
+                            }
+                        }
+
+                        true
+                    });
+
+                    match fetch_res {
+                        Ok(doc_res) => {
                             if should_cancel() {
                                 continue;
                             }
@@ -383,24 +402,12 @@ impl NavigationActorHandle {
                                 mango_core::wake_event_loop();
                             }
                         }
-                        Ok(Err(e)) => {
+                        Err(e) => {
                             if epochs.is_current(tab_id, epoch) {
                                 let _ = result_tx.send(NavResult::Error {
                                     tab_id,
                                     url,
                                     message: e.to_string(),
-                                    push_history,
-                                    epoch,
-                                });
-                                mango_core::wake_event_loop();
-                            }
-                        }
-                        Err(timeout_msg) => {
-                            if epochs.is_current(tab_id, epoch) {
-                                let _ = result_tx.send(NavResult::Error {
-                                    tab_id,
-                                    url,
-                                    message: timeout_msg,
                                     push_history,
                                     epoch,
                                 });
@@ -424,15 +431,9 @@ impl NavigationActorHandle {
                         let epochs = epochs.clone();
                         move || !epochs.is_current(tab_id, epoch)
                     };
-                    match fetch_with_timeout(
-                        {
-                            let loader = loader.clone();
-                            let url = url.clone();
-                            move || loader.post_document(&url, &body, &content_type)
-                        },
-                        NAV_FETCH_TIMEOUT,
-                    ) {
-                        Ok(Ok(doc_res)) => {
+                    let post_res = loader.post_document(&url, &body, &content_type);
+                    match post_res {
+                        Ok(doc_res) => {
                             if should_cancel() {
                                 continue;
                             }
@@ -452,24 +453,12 @@ impl NavigationActorHandle {
                                 mango_core::wake_event_loop();
                             }
                         }
-                        Ok(Err(e)) => {
+                        Err(e) => {
                             if epochs.is_current(tab_id, epoch) {
                                 let _ = result_tx.send(NavResult::Error {
                                     tab_id,
                                     url,
                                     message: e.to_string(),
-                                    push_history,
-                                    epoch,
-                                });
-                                mango_core::wake_event_loop();
-                            }
-                        }
-                        Err(timeout_msg) => {
-                            if epochs.is_current(tab_id, epoch) {
-                                let _ = result_tx.send(NavResult::Error {
-                                    tab_id,
-                                    url,
-                                    message: timeout_msg,
                                     push_history,
                                     epoch,
                                 });
@@ -485,7 +474,7 @@ impl NavigationActorHandle {
     /// Requests navigation to a new URL.
     pub fn navigate(&self, tab_id: usize, url: Url, push_history: bool) {
         let epoch = self.epochs.begin(tab_id);
-        let _ = self.cmd_tx.send(NavCommand::Navigate {
+        self.cmd_queue.push(NavCommand::Navigate {
             tab_id,
             url,
             push_history,
@@ -503,7 +492,7 @@ impl NavigationActorHandle {
         push_history: bool,
     ) {
         let epoch = self.epochs.begin(tab_id);
-        let _ = self.cmd_tx.send(NavCommand::Post {
+        self.cmd_queue.push(NavCommand::Post {
             tab_id,
             url,
             body,
@@ -524,7 +513,7 @@ impl NavigationActorHandle {
     /// different is sufficient to invalidate them.
     pub fn cancel(&self) {
         self.epochs.invalidate_all();
-        let _ = self.cmd_tx.send(NavCommand::Cancel);
+        self.cmd_queue.push(NavCommand::Cancel);
     }
 
     /// Polls for completed navigation results without blocking.
@@ -560,7 +549,7 @@ impl NavigationActorHandle {
     /// Cancels only the in-flight navigation for one tab.
     pub fn cancel_tab(&self, tab_id: usize) {
         self.epochs.invalidate(tab_id);
-        let _ = self.cmd_tx.send(NavCommand::Cancel);
+        self.cmd_queue.push(NavCommand::Cancel);
     }
 
     /// Injects a navigation result directly into the result channel for testing.
@@ -581,9 +570,7 @@ impl NavigationActorHandle {
     /// Gracefully signals all navigation workers to terminate and awaits their completion.
     pub fn shutdown(&mut self) {
         self.cancel();
-        for _ in 0..self._workers.len() {
-            let _ = self.cmd_tx.send(NavCommand::Shutdown);
-        }
+        self.cmd_queue.shutdown();
         while let Some(worker) = self._workers.pop() {
             let _ = worker.join();
         }

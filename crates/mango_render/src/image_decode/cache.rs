@@ -26,6 +26,43 @@ pub(crate) struct BoundedImageStore<K: std::hash::Hash + Eq + Clone> {
     pub(crate) max_bytes: usize,
 }
 
+/// Pixel memory held by the process-wide decoded image caches.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ImageCacheMemory {
+    pub decoded_bytes: usize,
+    pub scaled_bytes: usize,
+    pub animated_bytes: usize,
+}
+
+/// Reports decoded pixel storage so live-page diagnostics can separate image
+/// cache growth from DOM, layout, and runtime memory.
+pub fn image_cache_memory() -> ImageCacheMemory {
+    let decoded_bytes = global_image_cache()
+        .lock()
+        .map(|cache| cache.total_bytes)
+        .unwrap_or(0);
+    let scaled_bytes = global_scaled_cache()
+        .lock()
+        .map(|cache| cache.total_bytes)
+        .unwrap_or(0);
+    let animated_bytes = global_animated_cache()
+        .lock()
+        .map(|cache| {
+            cache
+                .values()
+                .flat_map(|image| image.frames.iter())
+                .map(|frame| frame.image.pixels.len() * std::mem::size_of::<u32>())
+                .sum()
+        })
+        .unwrap_or(0);
+
+    ImageCacheMemory {
+        decoded_bytes,
+        scaled_bytes,
+        animated_bytes,
+    }
+}
+
 impl<K: std::hash::Hash + Eq + Clone> BoundedImageStore<K> {
     pub(crate) fn new(max_bytes: usize) -> Self {
         Self {
@@ -116,6 +153,13 @@ impl<K: std::hash::Hash + Eq + Clone> BoundedImageStore<K> {
                 self.total_bytes += entry_bytes;
             }
             self.touch(idx);
+            while (self.total_bytes > self.max_bytes || self.map.len() > 1024)
+                && !self.map.is_empty()
+            {
+                if self.pop_lru().is_none() {
+                    break;
+                }
+            }
             return;
         }
 
@@ -235,21 +279,33 @@ impl<K: std::hash::Hash + Eq + Clone> BoundedImageStore<K> {
     }
 }
 
-// 64MB budget for decoded images
+// 256MB budget for decoded images
 static DECODED_IMAGE_CACHE: std::sync::OnceLock<Mutex<BoundedImageStore<String>>> =
     std::sync::OnceLock::new();
 static DECODE_IN_FLIGHT: std::sync::OnceLock<Mutex<HashSet<String>>> = std::sync::OnceLock::new();
 
-// 32MB budget for scaled image variants
+// 128MB budget for scaled image variants
 static SCALED_IMAGE_CACHE: std::sync::OnceLock<Mutex<BoundedImageStore<(String, u32, u32)>>> =
     std::sync::OnceLock::new();
 
 fn global_image_cache() -> &'static Mutex<BoundedImageStore<String>> {
-    DECODED_IMAGE_CACHE.get_or_init(|| Mutex::new(BoundedImageStore::new(64 * 1024 * 1024)))
+    DECODED_IMAGE_CACHE.get_or_init(|| Mutex::new(BoundedImageStore::new(256 * 1024 * 1024)))
 }
 
 fn global_scaled_cache() -> &'static Mutex<BoundedImageStore<(String, u32, u32)>> {
-    SCALED_IMAGE_CACHE.get_or_init(|| Mutex::new(BoundedImageStore::new(32 * 1024 * 1024)))
+    SCALED_IMAGE_CACHE.get_or_init(|| Mutex::new(BoundedImageStore::new(128 * 1024 * 1024)))
+}
+
+static RENDER_IMAGE_POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+
+fn render_image_pool() -> &'static rayon::ThreadPool {
+    RENDER_IMAGE_POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .thread_name(|i| format!("mango-render-img-{i}"))
+            .build()
+            .unwrap_or_else(|_| rayon::ThreadPoolBuilder::new().build().unwrap())
+    })
 }
 
 fn in_flight_set() -> &'static Mutex<HashSet<String>> {
@@ -276,6 +332,21 @@ pub fn cache_scaled_image(key: &str, target_w: u32, target_h: u32, img: DecodedI
     }
 }
 
+/// Trims only transient, page-shaped caches after a navigation.
+///
+/// The decoded/animated image stores, text-measurement cache, and parsed SVG
+/// documents are already byte-bounded and expensive to rebuild. Clearing them
+/// on every navigation (as `prune_image_caches` does) threw away warm resources
+/// and made repeated navigation progressively slower. Scaled variants are the
+/// one cache that is keyed to a specific page's layout dimensions, so they are
+/// cheap to drop and the most useful to reclaim.
+pub fn trim_transient_caches_after_navigation() {
+    if let Ok(mut cache) = global_scaled_cache().lock() {
+        cache.clear();
+    }
+    crate::svg::prune_svg_render_cache();
+}
+
 /// Prunes intermediate scaled image variants, decoded images, animated images, and SVG caches to conserve memory across navigations.
 pub fn prune_image_caches() {
     if let Ok(mut cache) = global_scaled_cache().lock() {
@@ -298,6 +369,12 @@ pub fn get_or_resize_cached(
     target_w: u32,
     target_h: u32,
 ) -> DecodedImage {
+    if target_w == 0 || target_h == 0 {
+        return DecodedImage::new(0, 0, Vec::new());
+    }
+    if img.width == target_w && img.height == target_h {
+        return img.clone();
+    }
     if let Some(scaled) = get_scaled_image(key, target_w, target_h) {
         return scaled;
     }
@@ -318,28 +395,25 @@ pub fn decode_image_async(key: String, bytes: Vec<u8>) {
         return; // Decode already in progress
     }
 
-    std::thread::Builder::new()
-        .name("mango-img-decode".to_string())
-        .spawn(move || {
-            if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-                if let Some(anim) = decode_animated_gif(&bytes) {
-                    if anim.frames.len() > 1 {
-                        cache_animated_image(&key, anim.clone());
-                    }
-                    if let Some(first) = anim.frames.first() {
-                        cache_image(&key, first.image.clone());
-                    }
-                } else if let Some(decoded) = decode_image_bytes(&bytes) {
-                    cache_image(&key, decoded);
+    render_image_pool().spawn(move || {
+        if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+            if let Some(anim) = decode_animated_gif(&bytes) {
+                if anim.frames.len() > 1 {
+                    cache_animated_image(&key, anim.clone());
+                }
+                if let Some(first) = anim.frames.first() {
+                    cache_image(&key, first.image.clone());
                 }
             } else if let Some(decoded) = decode_image_bytes(&bytes) {
                 cache_image(&key, decoded);
             }
-            if let Ok(mut in_flight) = in_flight_set().lock() {
-                in_flight.remove(&key);
-            }
-        })
-        .ok();
+        } else if let Some(decoded) = decode_image_bytes(&bytes) {
+            cache_image(&key, decoded);
+        }
+        if let Ok(mut in_flight) = in_flight_set().lock() {
+            in_flight.remove(&key);
+        }
+    });
 }
 
 /// Retrieves a decoded image from cache, or initiates background decoding

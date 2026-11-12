@@ -16,13 +16,19 @@ impl BrowserChrome {
         self.frame_counter = self.frame_counter.wrapping_add(1);
         let w = width as f32;
         let h = height as f32;
+        let content_x = if self.sidebar_expanded {
+            SIDEBAR_WIDTH
+        } else {
+            0.0
+        };
         let content_y = HEADER_HEIGHT + 1.0;
+        let content_w = (w - content_x).max(10.0);
         let content_h = (h - HEADER_HEIGHT - STATUS_BAR_HEIGHT - 1.0).max(10.0);
         let scroll_h = self.scrollable_height();
         let chrome_dl = self.build_chrome_display_list((width, height));
 
         // 1. Page Content Layer (unscrolled coordinates, tiled)
-        self.layer_tree.page_layer.bounds = Rect::new(0.0, content_y, w, content_h);
+        self.layer_tree.page_layer.bounds = Rect::new(content_x, content_y, content_w, content_h);
         self.layer_tree.page_layer.scroll_offset = (0.0, self.scroll_y);
 
         if self.page_dirty || self.layer_tree.page_layer.display_list.is_empty() {
@@ -35,13 +41,21 @@ impl BrowserChrome {
             } else {
                 DisplayList::new()
             };
-            self.layer_tree.page_layer.display_list = page_raw;
-            self.layer_tree.page_layer.invalidate_all();
+
+            let diff = self.layer_tree.page_layer.display_list.diff(&page_raw);
+            if diff.has_changes() || self.layer_tree.page_layer.display_list.is_empty() {
+                self.layer_tree.page_layer.display_list = page_raw;
+                if let Some(damage) = diff.damage_rect() {
+                    self.layer_tree.page_layer.invalidate_rect(damage);
+                } else {
+                    self.layer_tree.page_layer.invalidate_all();
+                }
+            }
             self.page_dirty = false;
         }
 
         if let Some(grid) = &mut self.layer_tree.page_layer.tile_grid {
-            grid.update_content_size(w, scroll_h);
+            grid.update_content_size(content_w.max(w), scroll_h.max(content_h));
         }
 
         // 2. Chrome UI Layer
@@ -79,6 +93,9 @@ impl BrowserChrome {
             .rasterize_if_dirty(Color::TRANSPARENT, self.frame_counter);
         if let Some(overlay) = &mut self.layer_tree.overlay_layer {
             overlay.rasterize_if_dirty(Color::TRANSPARENT, self.frame_counter);
+        }
+        for promoted in &mut self.layer_tree.promoted_layers {
+            promoted.rasterize_if_dirty(Color::TRANSPARENT, self.frame_counter);
         }
         let raster_pending = self
             .layer_tree

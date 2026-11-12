@@ -3,6 +3,9 @@
 //! Translates high-level Mango [`DisplayList`] commands into hardware-accelerated
 //! WebRender display items and manages spatial hierarchies, clip chains, and image uploads.
 
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
 use webrender::api::units::*;
 use webrender::api::*;
 use webrender::{RenderApi, Transaction};
@@ -17,7 +20,30 @@ pub struct BuiltFrame {
     pub pipeline_id: PipelineId,
     pub display_list: BuiltDisplayList,
     pub transient_images: Vec<ImageKey>,
+    pub used_image_cache_keys: HashSet<(usize, u32, u32)>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TextRasterKey {
+    text: smol_str::SmolStr,
+    color: [u8; 4],
+    font_size_bits: u32,
+    weight: crate::font::FontWeight,
+    family: crate::font::FontFamily,
+    style: crate::font::FontStyle,
+    letter_spacing_bits: u32,
+    font_epoch: u64,
+}
+
+#[derive(Clone)]
+pub struct CachedTextImage {
+    pub image_key: ImageKey,
+    pub width: f32,
+    pub height: f32,
+    pub last_used_frame: u64,
+}
+
+pub type TextRasterCache = HashMap<TextRasterKey, CachedTextImage>;
 
 /// Translates a [`DisplayList`] into WebRender display items.
 pub fn build_webrender_display_list(
@@ -27,6 +53,9 @@ pub fn build_webrender_display_list(
     height: u32,
     api: &RenderApi,
     txn: &mut Transaction,
+    image_cache: &mut HashMap<(usize, u32, u32), (Arc<[u32]>, ImageKey)>,
+    text_cache: &mut TextRasterCache,
+    frame_id: u64,
 ) -> BuiltFrame {
     let mut builder = DisplayListBuilder::new(pipeline_id);
     builder.begin();
@@ -35,6 +64,7 @@ pub fn build_webrender_display_list(
     let mut spatial_stack = vec![root_spatial];
     let mut clip_stack = vec![ClipChainId::INVALID];
     let mut transient_images = Vec::new();
+    let mut used_image_cache_keys = HashSet::new();
 
     let viewport_rect = LayoutRect::from_origin_and_size(
         LayoutPoint::zero(),
@@ -190,8 +220,17 @@ pub fn build_webrender_display_list(
                         (sw, sh)
                     };
 
-                    let img_key = upload_pixels(api, txn, src_w, src_h, pixels);
-                    transient_images.push(img_key);
+                    let cache_key = (Arc::as_ptr(pixels) as *const u32 as usize, src_w, src_h);
+                    let img_key = if let Some((_, key)) = image_cache.get(&cache_key) {
+                        *key
+                    } else {
+                        let key = upload_pixels(api, txn, src_w, src_h, pixels);
+                        // Keep the backing allocation alive while the GPU key is cached;
+                        // otherwise the allocator may reuse its address for different pixels.
+                        image_cache.insert(cache_key, (Arc::clone(pixels), key));
+                        key
+                    };
+                    used_image_cache_keys.insert(cache_key);
                     let bounds = LayoutRect::from_origin_and_size(
                         to_layout_point(*x, *y),
                         to_layout_size(*w, *h),
@@ -200,7 +239,7 @@ pub fn build_webrender_display_list(
                         &common,
                         bounds,
                         ImageRendering::Auto,
-                        AlphaType::PremultipliedAlpha,
+                        AlphaType::Alpha,
                         img_key,
                         ColorF::WHITE,
                     );
@@ -225,7 +264,7 @@ pub fn build_webrender_display_list(
                             &common,
                             bounds,
                             ImageRendering::Auto,
-                            AlphaType::PremultipliedAlpha,
+                            AlphaType::Alpha,
                             img_key,
                             ColorF::new(1.0, 1.0, 1.0, *opacity),
                         );
@@ -246,23 +285,7 @@ pub fn build_webrender_display_list(
                 letter_spacing,
             } => {
                 if color.a > 0 && *font_size > 0.5 && !text.is_empty() {
-                    let fm = font_manager();
-                    let (tw, th) = fm.measure_text_with_spacing(
-                        text,
-                        *font_size,
-                        *weight,
-                        *family,
-                        *letter_spacing,
-                    );
-                    let u_w = tw.ceil().max(1.0) as u32;
-                    let u_h = th.ceil().max(1.0) as u32;
-                    let mut text_buf = vec![0u32; (u_w * u_h) as usize];
-                    fm.rasterize_text_clipped(
-                        &mut text_buf,
-                        u_w,
-                        u_h,
-                        0,
-                        0,
+                    let (tw, th, img_key) = cached_text_image(
                         text,
                         *color,
                         *font_size,
@@ -270,11 +293,11 @@ pub fn build_webrender_display_list(
                         *family,
                         *style,
                         *letter_spacing,
-                        mango_core::Rect::new(0.0, 0.0, tw, th),
+                        api,
+                        txn,
+                        text_cache,
+                        frame_id,
                     );
-
-                    let img_key = upload_pixels(api, txn, u_w, u_h, &text_buf);
-                    transient_images.push(img_key);
                     let bounds = LayoutRect::from_origin_and_size(
                         to_layout_point(*x, *y),
                         to_layout_size(tw, th),
@@ -283,7 +306,7 @@ pub fn build_webrender_display_list(
                         &common,
                         bounds,
                         ImageRendering::Auto,
-                        AlphaType::PremultipliedAlpha,
+                        AlphaType::Alpha,
                         img_key,
                         ColorF::WHITE,
                     );
@@ -303,23 +326,7 @@ pub fn build_webrender_display_list(
                 letter_spacing,
             } => {
                 if color.a > 0 && *font_size > 0.5 && !text.is_empty() {
-                    let fm = font_manager();
-                    let (tw, th) = fm.measure_text_with_spacing(
-                        text,
-                        *font_size,
-                        *weight,
-                        *family,
-                        *letter_spacing,
-                    );
-                    let u_w = tw.ceil().max(1.0) as u32;
-                    let u_h = th.ceil().max(1.0) as u32;
-                    let mut text_buf = vec![0u32; (u_w * u_h) as usize];
-                    fm.rasterize_text_clipped(
-                        &mut text_buf,
-                        u_w,
-                        u_h,
-                        0,
-                        0,
+                    let (tw, th, img_key) = cached_text_image(
                         text,
                         *color,
                         *font_size,
@@ -327,11 +334,11 @@ pub fn build_webrender_display_list(
                         *family,
                         *style,
                         *letter_spacing,
-                        mango_core::Rect::new(0.0, 0.0, tw, th),
+                        api,
+                        txn,
+                        text_cache,
+                        frame_id,
                     );
-
-                    let img_key = upload_pixels(api, txn, u_w, u_h, &text_buf);
-                    transient_images.push(img_key);
                     let bounds = LayoutRect::from_origin_and_size(
                         to_layout_point(*x, *y),
                         to_layout_size(tw, th),
@@ -340,7 +347,7 @@ pub fn build_webrender_display_list(
                         &common,
                         bounds,
                         ImageRendering::Auto,
-                        AlphaType::PremultipliedAlpha,
+                        AlphaType::Alpha,
                         img_key,
                         ColorF::WHITE,
                     );
@@ -361,7 +368,7 @@ pub fn build_webrender_display_list(
                         &common,
                         to_layout_rect(rect),
                         ImageRendering::Auto,
-                        AlphaType::PremultipliedAlpha,
+                        AlphaType::Alpha,
                         img_key,
                         ColorF::WHITE,
                     );
@@ -379,23 +386,7 @@ pub fn build_webrender_display_list(
                 ..
             } => {
                 if *font_size > 0.5 && !text.is_empty() {
-                    let fm = font_manager();
-                    let (tw, th) = fm.measure_text_with_spacing(
-                        text,
-                        *font_size,
-                        *weight,
-                        *family,
-                        *letter_spacing,
-                    );
-                    let u_w = tw.ceil().max(1.0) as u32;
-                    let u_h = th.ceil().max(1.0) as u32;
-                    let mut text_buf = vec![0u32; (u_w * u_h) as usize];
-                    fm.rasterize_text_clipped(
-                        &mut text_buf,
-                        u_w,
-                        u_h,
-                        0,
-                        0,
+                    let (tw, th, img_key) = cached_text_image(
                         text,
                         mango_core::Color::rgba(255, 255, 255, 255),
                         *font_size,
@@ -403,11 +394,11 @@ pub fn build_webrender_display_list(
                         *family,
                         crate::font::FontStyle::Normal,
                         *letter_spacing,
-                        mango_core::Rect::new(0.0, 0.0, tw, th),
+                        api,
+                        txn,
+                        text_cache,
+                        frame_id,
                     );
-
-                    let img_key = upload_pixels(api, txn, u_w, u_h, &text_buf);
-                    transient_images.push(img_key);
                     let bounds = LayoutRect::from_origin_and_size(
                         to_layout_point(*x, *y),
                         to_layout_size(tw, th),
@@ -416,7 +407,7 @@ pub fn build_webrender_display_list(
                         &common,
                         bounds,
                         ImageRendering::Auto,
-                        AlphaType::PremultipliedAlpha,
+                        AlphaType::Alpha,
                         img_key,
                         ColorF::WHITE,
                     );
@@ -497,7 +488,71 @@ pub fn build_webrender_display_list(
         pipeline_id,
         display_list: built_dl,
         transient_images,
+        used_image_cache_keys,
     }
+}
+
+fn cached_text_image(
+    text: &str,
+    color: mango_core::Color,
+    font_size: f32,
+    weight: crate::font::FontWeight,
+    family: crate::font::FontFamily,
+    style: crate::font::FontStyle,
+    letter_spacing: f32,
+    api: &RenderApi,
+    txn: &mut Transaction,
+    cache: &mut TextRasterCache,
+    frame_id: u64,
+) -> (f32, f32, ImageKey) {
+    let key = TextRasterKey {
+        text: smol_str::SmolStr::new(text),
+        color: [color.r, color.g, color.b, color.a],
+        font_size_bits: font_size.to_bits(),
+        weight,
+        family,
+        style,
+        letter_spacing_bits: letter_spacing.to_bits(),
+        font_epoch: crate::font::web_font_epoch(),
+    };
+    if let Some(entry) = cache.get_mut(&key) {
+        entry.last_used_frame = frame_id;
+        return (entry.width, entry.height, entry.image_key);
+    }
+
+    let fm = font_manager();
+    let (text_width, text_height) =
+        fm.measure_text_with_spacing(text, font_size, weight, family, letter_spacing);
+
+    let width = text_width.ceil().max(1.0) as u32;
+    let height = text_height.ceil().max(1.0) as u32;
+    let mut pixels = vec![0u32; (width * height) as usize];
+    fm.rasterize_text_rgba_clipped(
+        &mut pixels,
+        width,
+        height,
+        0,
+        0,
+        text,
+        color,
+        font_size,
+        weight,
+        family,
+        style,
+        letter_spacing,
+        mango_core::Rect::new(0.0, 0.0, text_width, text_height),
+    );
+    let image_key = upload_pixels(api, txn, width, height, &pixels);
+    cache.insert(
+        key,
+        CachedTextImage {
+            image_key,
+            width: text_width,
+            height: text_height,
+            last_used_frame: frame_id,
+        },
+    );
+    (text_width, text_height, image_key)
 }
 
 /// Uploads RGBA8/BGRA8 pixels to WebRender.
@@ -511,13 +566,10 @@ fn upload_pixels(
     let key = api.generate_image_key();
     let mut bytes = Vec::with_capacity((width * height * 4) as usize);
     for &p in pixels.iter().take((width * height) as usize) {
-        let mut a = ((p >> 24) & 0xFF) as u8;
+        let a = ((p >> 24) & 0xFF) as u8;
         let r = ((p >> 16) & 0xFF) as u8;
         let g = ((p >> 8) & 0xFF) as u8;
         let b = (p & 0xFF) as u8;
-        if a == 0 && (r != 0 || g != 0 || b != 0) {
-            a = 255;
-        }
         bytes.push(r);
         bytes.push(g);
         bytes.push(b);

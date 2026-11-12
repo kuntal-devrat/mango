@@ -27,14 +27,14 @@ pub use animation::{
 };
 pub use cascade::{
     ColorSchemePreference, ContrastPreference, HoverType, IndexedContainerRule, IndexedRule,
-    MatchedDeclaration, MediaEnvironment, Origin, PointerType, ReducedMotionPreference,
+    MatchedDeclaration, MediaEnvironment, Origin, PageStyleIndex, PointerType, ReducedMotionPreference,
     RegisteredKeyframes, RegisteredProperty, RuleIndex, compare_layer_paths,
-    current_media_environment, find_container_size_for_node, matches_container_query,
+    current_document_base_dir, current_media_environment, find_container_size_for_node, matches_container_query,
     matches_media_query, matches_media_query_env, matches_media_query_size, resolve_cascade,
     resolve_cascade_with_index, resolve_cascade_with_shadow_index,
     resolve_cascade_with_shadow_index_details, resolve_pseudo_element_cascade,
     resolve_pseudo_element_cascade_with_index, resolve_pseudo_element_cascade_with_shadow_index,
-    set_device_pixel_ratio, set_hover, set_media_environment, set_pointer,
+    set_current_document_base_dir, set_device_pixel_ratio, set_hover, set_media_environment, set_pointer,
     set_prefers_color_scheme, set_prefers_contrast, set_prefers_reduced_motion,
     user_agent_rule_index, user_agent_stylesheet,
 };
@@ -89,7 +89,8 @@ pub use values::{
     JustifyContent, JustifyItems, JustifySelf, Length, LineClamp, OverflowWrap, Position, Resize,
     ScrollbarWidth, TableLayout, TextAlign, TextDecoration, TextDecorationLine,
     TextDecorationStyle, TextDecorationThickness, TextEmphasisStyle, TextTransform, Value,
-    WordBreak, WritingMode, get_current_viewport, set_current_viewport,
+    WordBreak, WritingMode, get_context_container_size, get_current_viewport,
+    set_context_container_size, set_current_viewport,
 };
 
 // ── Compile-time thread-safety assertions ──────────────────────────────

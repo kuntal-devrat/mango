@@ -65,11 +65,8 @@ pub(crate) fn layout_vertical_inline_children(
         })
         .unwrap_or(mango_css::values::TextAlign::Left);
 
-    let col_count_opt = container.style.as_ref().and_then(|s| s.column_count);
-    let col_width_opt = container
-        .style
-        .as_ref()
-        .and_then(|s| s.column_width.as_ref());
+    let col_count_opt = container.style.as_ref().and_then(|s| s.column_count());
+    let col_width_opt = container.style.as_ref().and_then(|s| s.column_width());
     let font_size = container
         .style
         .as_ref()
@@ -78,7 +75,7 @@ pub(crate) fn layout_vertical_inline_children(
     let gap = container
         .style
         .as_ref()
-        .map(|s| s.column_gap.to_px(font_size, 16.0, container_height))
+        .map(|s| s.column_gap().to_px(font_size, 16.0, container_height))
         .unwrap_or(0.0);
     let resolved_cols = match (col_count_opt, col_width_opt) {
         (Some(c), Some(w_len)) => {
@@ -110,9 +107,7 @@ pub(crate) fn layout_vertical_inline_children(
 
     let max_col_h = col_inline_size;
 
-    if container.raw_children.is_none() {
-        container.raw_children = Some(std::mem::take(&mut container.children));
-    }
+    let source_children = std::mem::take(&mut container.children);
 
     let initial_bidi_override = container.style.as_ref().and_then(|s| match s.unicode_bidi {
         mango_css::values::UnicodeBidi::BidiOverride
@@ -120,33 +115,29 @@ pub(crate) fn layout_vertical_inline_children(
         _ => None,
     });
     let mut atoms: Vec<InlineAtom> = Vec::new();
-    if let Some(source_children) = container.raw_children.as_deref() {
-        for child in source_children {
-            collect_inline_atoms(
-                child,
-                &mut atoms,
-                child.link_target.as_deref(),
-                child.link_frame.as_deref(),
-                container_width,
-                max_col_h,
-                initial_bidi_override,
-            );
-        }
+    for child in &source_children {
+        collect_inline_atoms(
+            child,
+            &mut atoms,
+            child.link_target.as_deref(),
+            child.link_frame.as_deref(),
+            container_width,
+            max_col_h,
+            initial_bidi_override,
+        );
     }
 
     if atoms.is_empty() {
         let mut oof_children = Vec::new();
-        if let Some(source_children) = container.raw_children.as_deref() {
-            for sc in source_children {
-                let is_oof = sc.style.as_ref().is_some_and(|s| {
-                    matches!(
-                        s.position,
-                        mango_css::values::Position::Absolute | mango_css::values::Position::Fixed
-                    )
-                });
-                if is_oof {
-                    oof_children.push(sc.clone());
-                }
+        for sc in &source_children {
+            let is_oof = sc.style.as_ref().is_some_and(|s| {
+                matches!(
+                    s.position,
+                    mango_css::values::Position::Absolute | mango_css::values::Position::Fixed
+                )
+            });
+            if is_oof {
+                oof_children.push(sc.clone());
             }
         }
         container.children = oof_children;
@@ -227,7 +218,7 @@ pub(crate) fn layout_vertical_inline_children(
                 let atom_family = font_family_for(&atom.style);
                 let letter_spacing_px =
                     atom.style
-                        .letter_spacing
+                        .letter_spacing()
                         .to_px(font_size, 16.0, container_width);
 
                 if is_space {
@@ -245,9 +236,11 @@ pub(crate) fn layout_vertical_inline_children(
                     if !is_nowrap && cur_y + space_adv > container_y + max_col_h {
                         continue;
                     }
-                    let mut box_node =
-                        LayoutBox::new(BoxType::TextNode(text), Some(atom.style.clone()));
-                    box_node.link_target = atom.link_target.clone();
+                    let mut box_node = LayoutBox::new(
+                        BoxType::TextNode(text.to_string()),
+                        Some(atom.style.clone()),
+                    );
+                    box_node.link_target = atom.link_target.as_ref().map(|s| s.to_string());
                     box_node.node_id = atom.owner_inline_id;
                     box_node.dimensions.content.origin = Point::new(0.0, cur_y);
                     box_node.dimensions.content.size = mango_core::Size::new(base_col_w, space_adv);
@@ -308,7 +301,7 @@ pub(crate) fn layout_vertical_inline_children(
 
                     let mut box_node =
                         LayoutBox::new(BoxType::TextNode(ch_str), Some(atom.style.clone()));
-                    box_node.link_target = atom.link_target.clone();
+                    box_node.link_target = atom.link_target.as_ref().map(|s| s.to_string());
                     box_node.node_id = atom.owner_inline_id;
                     box_node.dimensions.content.origin = Point::new(0.0, cur_y);
                     box_node.dimensions.content.size = mango_core::Size::new(base_col_w, glyph_adv);
@@ -388,13 +381,26 @@ pub(crate) fn layout_vertical_inline_children(
     let mut max_line_h = 0.0f32;
 
     let get_line_x = |idx: usize, widths: &[f32]| -> f32 {
+        let col_w = widths.first().copied().unwrap_or(base_col_w);
         match writing_mode {
             WritingMode::VerticalRl | WritingMode::SidewaysRl => {
-                let sum_to_idx: f32 = widths.iter().take(idx + 1).sum();
+                let sum_to_idx: f32 = if idx < widths.len() {
+                    widths.iter().take(idx + 1).sum()
+                } else {
+                    let known: f32 = widths.iter().sum();
+                    let extra = (idx + 1 - widths.len()) as f32 * col_w;
+                    known + extra
+                };
                 container_x + eff_container_w - sum_to_idx
             }
             _ => {
-                let sum_before_idx: f32 = widths.iter().take(idx).sum();
+                let sum_before_idx: f32 = if idx <= widths.len() {
+                    widths.iter().take(idx).sum()
+                } else {
+                    let known: f32 = widths.iter().sum();
+                    let extra = (idx - widths.len()) as f32 * col_w;
+                    known + extra
+                };
                 container_x + sum_before_idx
             }
         }
@@ -476,19 +482,29 @@ pub(crate) fn layout_vertical_inline_children(
         }
 
         // Compute segment bounds along vertical inline axis
-        let mut cur_top = if text_align == mango_css::values::TextAlign::Center {
-            container_y + (eff_col_h - line.height).max(0.0) / 2.0
-        } else if is_rtl {
-            container_y + eff_col_h - line.height
-        } else {
-            container_y
-        };
-
         let mut seg_bounds = Vec::new();
-        for &(_, _, _, seg_h) in &seg_ranges {
-            let seg_bottom = cur_top + seg_h;
-            seg_bounds.push((cur_top, seg_bottom));
-            cur_top = seg_bottom;
+        if is_rtl {
+            let mut cur_bottom = if text_align == mango_css::values::TextAlign::Center {
+                container_y + eff_col_h - (eff_col_h - line.height).max(0.0) / 2.0
+            } else {
+                container_y + eff_col_h
+            };
+            for &(_, _, _, seg_h) in &seg_ranges {
+                let seg_top = cur_bottom - seg_h;
+                seg_bounds.push((seg_top, cur_bottom));
+                cur_bottom = seg_top;
+            }
+        } else {
+            let mut cur_top = if text_align == mango_css::values::TextAlign::Center {
+                container_y + (eff_col_h - line.height).max(0.0) / 2.0
+            } else {
+                container_y
+            };
+            for &(_, _, _, seg_h) in &seg_ranges {
+                let seg_bottom = cur_top + seg_h;
+                seg_bounds.push((cur_top, seg_bottom));
+                cur_top = seg_bottom;
+            }
         }
 
         for (seg_i, &(s_idx, e_idx, seg_rtl, _)) in seg_ranges.iter().enumerate() {
@@ -507,17 +523,19 @@ pub(crate) fn layout_vertical_inline_children(
                     )
                 );
 
-                if !is_oof {
-                    let b_h = b.dimensions.content.size.height;
-                    if seg_rtl {
+                if seg_rtl {
+                    if !is_oof {
+                        let b_h = b.dimensions.content.size.height;
                         seg_cursor -= b_h;
                         b.dimensions.content.origin.y = seg_cursor;
                     } else {
                         b.dimensions.content.origin.y = seg_cursor;
-                        seg_cursor += b_h;
                     }
                 } else {
                     b.dimensions.content.origin.y = seg_cursor;
+                    if !is_oof {
+                        seg_cursor += b.dimensions.content.size.height;
+                    }
                 }
 
                 if is_oof {
@@ -645,6 +663,7 @@ pub(crate) fn layout_vertical_inline_children(
 
     super::container::resolve_inline_containing_blocks(
         container,
+        &source_children,
         &mut positioned_boxes,
         writing_mode,
         _float_ctx,

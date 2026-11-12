@@ -109,14 +109,7 @@ pub(crate) fn sample_bilinear(pixels: &[u32], src_w: u32, src_h: u32, sx: f32, s
     let w01 = (1.0 - fx) * fy;
     let w11 = fx * fy;
 
-    let eff_a = |px: u32| -> f32 {
-        let a = ((px >> 24) & 0xFF) as u32;
-        if a == 0 && (px & 0x00FF_FFFF) != 0 {
-            255.0
-        } else {
-            a as f32
-        }
-    };
+    let eff_a = |px: u32| -> f32 { ((px >> 24) & 0xFF) as f32 };
     let a00 = eff_a(p00);
     let a10 = eff_a(p10);
     let a01 = eff_a(p01);

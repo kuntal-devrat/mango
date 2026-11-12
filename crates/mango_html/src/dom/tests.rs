@@ -73,23 +73,23 @@ fn test_dom_element_string_interning() {
     let node3 = doc.get(e3).unwrap();
 
     let atom1 = match &node1.data {
-        NodeData::Element(el) => el.tag_atom.unwrap(),
+        NodeData::Element(el) => el.tag_name.clone(),
         _ => unreachable!(),
     };
     let atom2 = match &node2.data {
-        NodeData::Element(el) => el.tag_atom.unwrap(),
+        NodeData::Element(el) => el.tag_name.clone(),
         _ => unreachable!(),
     };
     let atom3 = match &node3.data {
-        NodeData::Element(el) => el.tag_atom.unwrap(),
+        NodeData::Element(el) => el.tag_name.clone(),
         _ => unreachable!(),
     };
 
     // Identical tags share the exact same interned handle
     assert_eq!(atom1, atom2);
     assert_ne!(atom1, atom3);
-    assert_eq!(doc.resolve_atom(atom1), "div");
-    assert_eq!(doc.resolve_atom(atom3), "span");
+    assert_eq!(doc.resolve_atom(&atom1), "div");
+    assert_eq!(doc.resolve_atom(&atom3), "span");
 }
 
 #[test]

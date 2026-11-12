@@ -184,11 +184,26 @@ pub fn user_agent_stylesheet() -> &'static Stylesheet {
                 font-size: 13px;
                 box-sizing: border-box;
             }
-            input, select, textarea {
+            input, textarea {
                 background-color: #ffffff;
                 border: 1px solid #767676;
                 border-radius: 3px;
                 padding: 3px 6px;
+            }
+            select {
+                appearance: auto;
+                background-color: #ffffff;
+                border: 1px solid #767676;
+                border-radius: 3px;
+                padding: 2px 24px 2px 8px;
+                padding-inline-end: 24px;
+                box-sizing: border-box;
+                cursor: default;
+                color: #000000;
+            }
+            select[multiple], select[size]:not([size="1"]) {
+                padding: 3px 6px;
+                padding-inline-end: 6px;
             }
             iframe {
                 display: inline-block;
@@ -212,7 +227,8 @@ pub fn user_agent_stylesheet() -> &'static Stylesheet {
                 height: 36px;
             }
             :focus-visible {
-                outline: 2px solid #0078d7;
+                outline: 2px solid #005fcc;
+                outline-offset: 1px;
             }
             input[type="checkbox"], input[type="radio"] {
                 border-top-width: 0px;
@@ -230,13 +246,18 @@ pub fn user_agent_stylesheet() -> &'static Stylesheet {
                 display: none;
             }
             button, input[type="submit"], input[type="button"], input[type="reset"] {
-                background-color: #f0f0f0;
+                appearance: auto;
+                background-color: #efefef;
                 border: 1px solid #767676;
-                border-radius: 4px;
-                padding: 4px 12px;
-                cursor: pointer;
+                border-radius: 3px;
+                padding: 1px 6px;
+                cursor: default;
                 text-align: center;
                 color: #000000;
+            }
+            button:active, input[type="submit"]:active, input[type="button"]:active, input[type="reset"]:active {
+                background-color: #e5e5e5;
+                border-color: #555555;
             }
             img {
                 display: inline-block;

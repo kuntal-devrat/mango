@@ -4,7 +4,10 @@ use mango_css::values::{BoxSizing, Display, Length};
 
 use crate::box_tree::LayoutBox;
 
-use super::types::{is_table_cell, is_table_row, is_table_row_group};
+use super::types::{
+    is_table_caption, is_table_cell, is_table_col, is_table_colgroup, is_table_row,
+    is_table_row_group,
+};
 
 pub fn get_node_horizontal_spacing(node: &LayoutBox, _font_size: f32) -> f32 {
     if let Some(s) = &node.style {
@@ -97,7 +100,7 @@ pub fn measure_box_content_intrinsic_widths_with_height(
     )
 }
 
-pub(crate) fn measure_box_intrinsic_widths_with_height(
+pub fn measure_box_intrinsic_widths_with_height(
     node: &LayoutBox,
     default_font_size: f32,
     default_weight: mango_render::FontWeight,
@@ -125,24 +128,37 @@ fn measure_box_intrinsic_widths_internal(
     containing_height: Option<f32>,
     ignore_own_explicit_width: bool,
 ) -> (f32, f32) {
+    crate::scratchpad::with_intrinsic_measuring(|| {
+        measure_box_intrinsic_widths_body(
+            node,
+            default_font_size,
+            default_weight,
+            default_family,
+            memo,
+            containing_height,
+            ignore_own_explicit_width,
+        )
+    })
+}
+
+fn measure_box_intrinsic_widths_body(
+    node: &LayoutBox,
+    default_font_size: f32,
+    default_weight: mango_render::FontWeight,
+    default_family: mango_render::FontFamily,
+    memo: &mut HashMap<usize, (f32, f32)>,
+    containing_height: Option<f32>,
+    ignore_own_explicit_width: bool,
+) -> (f32, f32) {
     // A percentage-height flex subtree has different intrinsic width when its
     // containing block height changes only if aspect-ratio or replaced sizing is present.
-    let node_key = (node as *const LayoutBox as usize)
+    let node_key = (node.box_id as usize)
         ^ (if ignore_own_explicit_width {
             0x5555_5555
         } else {
             0
         });
-    let has_aspect_ratio = node
-        .style
-        .as_ref()
-        .is_some_and(|s| s.aspect_ratio.is_some())
-        || node.box_type.is_replaced();
-    let height_key = if has_aspect_ratio {
-        containing_height.map(f32::to_bits).unwrap_or(0)
-    } else {
-        0
-    };
+    let height_key = containing_height.map(f32::to_bits).unwrap_or(0);
     let key = node_key.rotate_left(17) ^ height_key as usize;
     if let Some(&res) = memo.get(&key) {
         return res;
@@ -215,7 +231,7 @@ fn measure_box_intrinsic_widths_internal(
         let letter_spacing = node
             .style
             .as_ref()
-            .map(|s| s.letter_spacing.to_px(s.font_size, s.root_font_size, 0.0))
+            .map(|s| s.letter_spacing().to_px(s.font_size, s.root_font_size, 0.0))
             .unwrap_or(0.0);
         let mut max_word_w = 0.0f32;
         let mut max_line_w = 0.0f32;
@@ -440,6 +456,19 @@ fn measure_box_intrinsic_widths_internal(
                 _ => 16.0,
             }
         });
+        // Intrinsic replaced sizes still participate in the CSS min/max
+        // constraints. In particular, an SVG or image with `max-width`
+        // must not force a flex item's automatic minimum to its uncapped
+        // natural bitmap width.
+        let mut min_content_w = fixed_w;
+        let mut max_content_w = fixed_w;
+        super::balance::apply_min_max_width_bounds(
+            node,
+            font_size,
+            &mut min_content_w,
+            &mut max_content_w,
+        );
+
         let is_border_box = node
             .style
             .as_ref()
@@ -456,11 +485,22 @@ fn measure_box_intrinsic_widths_internal(
             } else {
                 node.dimensions.margin.left + node.dimensions.margin.right
             };
-            fixed_w + m_h
+            min_content_w + m_h
         } else {
-            fixed_w + spacing
+            min_content_w + spacing
         };
-        let res = (total_w, total_w);
+        let total_max_w = if is_border_box {
+            max_content_w
+                + if let Some(s) = &node.style {
+                    s.margin_left.to_px(s.font_size, s.root_font_size, 0.0)
+                        + s.margin_right.to_px(s.font_size, s.root_font_size, 0.0)
+                } else {
+                    node.dimensions.margin.left + node.dimensions.margin.right
+                }
+        } else {
+            max_content_w + spacing
+        };
+        let res = (total_w, total_max_w.max(total_w));
         memo.insert(key, res);
         return res;
     }
@@ -480,6 +520,23 @@ fn measure_box_intrinsic_widths_internal(
                 return res;
             }
             _ => {}
+        }
+        if let Some(ratio) = style.aspect_ratio().filter(|&r| r > 0.0) {
+            let base_h = containing_height
+                .filter(|&h| h > 0.0)
+                .unwrap_or(node.dimensions.content.size.height);
+            let h = match style.height {
+                Length::Px(px) if px > 0.0 => Some(px),
+                Length::Percent(p) if base_h > 0.0 => Some((p / 100.0) * base_h),
+                _ => None,
+            };
+            if let Some(h_val) = h {
+                let non_content_h = get_node_horizontal_spacing(node, font_size);
+                let w = h_val * ratio;
+                let res = (w + non_content_h, w + non_content_h);
+                memo.insert(key, res);
+                return res;
+            }
         }
     }
 
@@ -519,79 +576,239 @@ fn measure_box_intrinsic_widths_internal(
         return res;
     }
 
-    // 3. Nested table intrinsic measurement
+    // 3. Table intrinsic measurement (CSS 2.1 § 17.5.2 & CSS Tables 3 § 3)
     if node.tag_name.as_deref() == Some("table")
-        || node.style.as_ref().map(|s| s.display) == Some(Display::Table)
+        || matches!(
+            node.style.as_ref().map(|s| s.display),
+            Some(Display::Table)
+        )
     {
-        let mut explicit_table_w = None;
-        if let Some(w_attr) = node.get_attribute("width") {
-            let trimmed = w_attr.trim().trim_end_matches("px");
-            if let Ok(val) = trimmed.parse::<f32>()
-                && val > 0.0
-            {
-                explicit_table_w = Some(val);
-            }
-        }
-        if explicit_table_w.is_none()
-            && let Some(style) = &node.style
-        {
-            match style.width {
-                Length::Px(px) if px > 0.0 => explicit_table_w = Some(px),
-                _ => {}
+        let mut caption_min_w = 0.0f32;
+        let mut caption_max_w = 0.0f32;
+
+        for child in &node.children {
+            if is_table_caption(child) {
+                let (c_min, c_max) = measure_box_intrinsic_widths(
+                    child,
+                    default_font_size,
+                    default_weight,
+                    default_family,
+                    memo,
+                );
+                let h_spacing = get_node_horizontal_spacing(child, font_size);
+                caption_min_w = caption_min_w.max(c_min + h_spacing);
+                caption_max_w = caption_max_w.max(c_max + h_spacing);
             }
         }
 
-        // Measure columns in the nested table
+        let col_specs = super::standalone::extract_colgroup_specs(node, 10000.0);
         let mut n_cols_min: Vec<f32> = Vec::new();
         let mut n_cols_max: Vec<f32> = Vec::new();
-
-        let mut visit_nested_row = |row: &LayoutBox| {
-            let mut c_idx = 0;
-            for cell in &row.children {
-                if is_table_cell(cell) {
-                    let span = cell
-                        .get_attribute("colspan")
-                        .and_then(|s| s.trim().parse::<usize>().ok())
-                        .unwrap_or(1)
-                        .max(1);
-                    while n_cols_min.len() < c_idx + span {
-                        n_cols_min.push(0.0);
-                        n_cols_max.push(0.0);
-                    }
-                    if span == 1 {
-                        let (c_min, c_max) = measure_box_intrinsic_widths(
-                            cell,
-                            default_font_size,
-                            default_weight,
-                            default_family,
-                            memo,
-                        );
-                        n_cols_min[c_idx] = n_cols_min[c_idx].max(c_min);
-                        n_cols_max[c_idx] = n_cols_max[c_idx].max(c_max);
-                    }
-                    c_idx += span;
+        for (i, spec) in col_specs.iter().enumerate() {
+            if let Some(w) = spec {
+                while n_cols_min.len() <= i {
+                    n_cols_min.push(0.0);
+                    n_cols_max.push(0.0);
                 }
+                n_cols_min[i] = n_cols_min[i].max(*w);
+                n_cols_max[i] = n_cols_max[i].max(*w);
+            }
+        }
+
+        let mut multi_col_cells: Vec<(usize, usize, f32, f32)> = Vec::new();
+
+        let mut visit_row_cells = |cells: &[&LayoutBox]| {
+            let mut c_idx = 0;
+            for cell in cells {
+                let span = cell
+                    .get_attribute("colspan")
+                    .and_then(|s| s.trim().parse::<usize>().ok())
+                    .unwrap_or(1)
+                    .max(1);
+                while n_cols_min.len() < c_idx + span {
+                    n_cols_min.push(0.0);
+                    n_cols_max.push(0.0);
+                }
+                let (c_min, mut c_max) = measure_box_intrinsic_widths(
+                    cell,
+                    default_font_size,
+                    default_weight,
+                    default_family,
+                    memo,
+                );
+                if let Some(w_attr) = cell.get_attribute("width") {
+                    let w_str = w_attr.trim();
+                    if !w_str.ends_with('%') {
+                        let num_str = w_str.strip_suffix("px").unwrap_or(w_str).trim();
+                        if let Ok(px) = num_str.parse::<f32>()
+                            && px > 0.0
+                        {
+                            c_max = c_max.max(px);
+                        }
+                    }
+                }
+                if let Some(s) = &cell.style {
+                    match s.width {
+                        Length::Px(px) if px > 0.0 => c_max = c_max.max(px),
+                        _ => {}
+                    }
+                }
+
+                if span == 1 {
+                    n_cols_min[c_idx] = n_cols_min[c_idx].max(c_min);
+                    n_cols_max[c_idx] = n_cols_max[c_idx].max(c_max);
+                } else {
+                    multi_col_cells.push((c_idx, span, c_min, c_max));
+                }
+                c_idx += span;
             }
         };
 
+        let mut current_implicit_row: Vec<&LayoutBox> = Vec::new();
+
         for child in &node.children {
+            if is_table_caption(child) || is_table_col(child) || is_table_colgroup(child) {
+                if !current_implicit_row.is_empty() {
+                    visit_row_cells(&current_implicit_row);
+                    current_implicit_row.clear();
+                }
+                continue;
+            }
             if is_table_row_group(child) {
+                if !current_implicit_row.is_empty() {
+                    visit_row_cells(&current_implicit_row);
+                    current_implicit_row.clear();
+                }
+                let mut group_implicit_row: Vec<&LayoutBox> = Vec::new();
                 for r in &child.children {
                     if is_table_row(r) {
-                        visit_nested_row(r);
+                        if !group_implicit_row.is_empty() {
+                            visit_row_cells(&group_implicit_row);
+                            group_implicit_row.clear();
+                        }
+                        let row_cells: Vec<&LayoutBox> = r.children.iter().collect();
+                        visit_row_cells(&row_cells);
+                    } else if is_table_cell(r) {
+                        group_implicit_row.push(r);
+                    } else if !is_table_caption(r) && !is_table_col(r) && !is_table_colgroup(r) {
+                        group_implicit_row.push(r);
                     }
                 }
+                if !group_implicit_row.is_empty() {
+                    visit_row_cells(&group_implicit_row);
+                }
             } else if is_table_row(child) {
-                visit_nested_row(child);
+                if !current_implicit_row.is_empty() {
+                    visit_row_cells(&current_implicit_row);
+                    current_implicit_row.clear();
+                }
+                let row_cells: Vec<&LayoutBox> = child.children.iter().collect();
+                visit_row_cells(&row_cells);
+            } else if is_table_cell(child) {
+                current_implicit_row.push(child);
+            } else {
+                current_implicit_row.push(child);
+            }
+        }
+        if !current_implicit_row.is_empty() {
+            visit_row_cells(&current_implicit_row);
+        }
+
+        for (c_idx, span, c_min, c_max) in multi_col_cells {
+            let current_span_min: f32 = (0..span).map(|k| n_cols_min[c_idx + k]).sum();
+            if c_min > current_span_min {
+                let extra = (c_min - current_span_min) / span as f32;
+                for k in 0..span {
+                    n_cols_min[c_idx + k] += extra;
+                }
+            }
+            let current_span_max: f32 = (0..span).map(|k| n_cols_max[c_idx + k]).sum();
+            if c_max > current_span_max {
+                let extra = (c_max - current_span_max) / span as f32;
+                for k in 0..span {
+                    n_cols_max[c_idx + k] += extra;
+                }
             }
         }
 
+        let is_collapse = node
+            .style
+            .as_ref()
+            .map(|s| s.border_collapse() == mango_css::values::BorderCollapse::Collapse)
+            .unwrap_or(false);
+        let border_spacing = if is_collapse {
+            0.0
+        } else if let Some(cs) = node
+            .get_attribute("cellspacing")
+            .and_then(|s| s.trim().parse::<f32>().ok())
+        {
+            cs
+        } else if let Some(s) = &node.style {
+            s.border_spacing()
+        } else {
+            0.0
+        };
+
+        let num_cols = n_cols_min.len();
+        let total_spacing = if is_collapse || num_cols == 0 {
+            0.0
+        } else {
+            (num_cols + 1) as f32 * border_spacing
+        };
+
+        let grid_min = if num_cols > 0 {
+            n_cols_min.iter().sum::<f32>() + total_spacing
+        } else {
+            0.0
+        };
+        let grid_max = if num_cols > 0 {
+            n_cols_max.iter().sum::<f32>() + total_spacing
+        } else {
+            0.0
+        };
+
+        let total_content_min = grid_min.max(caption_min_w);
+        let total_content_max = grid_max.max(caption_max_w);
+
         let non_content_h = get_node_horizontal_spacing(node, font_size);
 
-        let table_min = n_cols_min.iter().sum::<f32>() + non_content_h;
-        let table_max = explicit_table_w.unwrap_or(n_cols_max.iter().sum::<f32>() + non_content_h);
+        let mut table_min = total_content_min + non_content_h;
+        let mut table_max = total_content_max + non_content_h;
 
-        let res = (table_min.max(1.0), table_max.max(table_min));
+        if !ignore_own_explicit_width {
+            let mut explicit_table_w = None;
+            if let Some(w_attr) = node.get_attribute("width") {
+                let trimmed = w_attr.trim().trim_end_matches("px");
+                if let Ok(val) = trimmed.parse::<f32>()
+                    && val > 0.0
+                {
+                    explicit_table_w = Some(val);
+                }
+            }
+            if explicit_table_w.is_none()
+                && let Some(style) = &node.style
+            {
+                match style.width {
+                    Length::Px(px) if px > 0.0 => explicit_table_w = Some(px),
+                    _ => {}
+                }
+            }
+            if let Some(ew) = explicit_table_w {
+                table_max = table_max.max(ew + non_content_h);
+            }
+
+            if let Some(style) = &node.style {
+                if let Length::Px(min_w) = style.min_width {
+                    table_min = table_min.max(min_w);
+                    table_max = table_max.max(min_w);
+                }
+                if let Length::Px(max_w) = style.max_width {
+                    table_max = table_max.min(max_w).max(table_min);
+                }
+            }
+        }
+
+        let res = (table_min.max(0.0), table_max.max(table_min));
         memo.insert(key, res);
         return res;
     }
@@ -653,18 +870,8 @@ fn measure_box_intrinsic_widths_internal(
                 })
                 .unwrap_or(false);
 
-        let is_vertical = node
-            .style
-            .as_ref()
-            .map(|s| s.writing_mode.is_vertical())
-            .unwrap_or(false);
-
         if is_child_inline {
-            if is_vertical {
-                current_line_max = current_line_max.max(c_max);
-            } else {
-                current_line_max += c_max;
-            }
+            current_line_max += c_max;
         } else {
             max_w = max_w.max(current_line_max);
             current_line_max = 0.0;
@@ -686,7 +893,12 @@ fn measure_box_intrinsic_widths_internal(
             mango_css::values::WhiteSpace::Nowrap | mango_css::values::WhiteSpace::Pre
         )
     });
-    if is_nowrap {
+    let is_vertical = node
+        .style
+        .as_ref()
+        .map(|s| s.writing_mode.is_vertical())
+        .unwrap_or(false);
+    if is_nowrap || is_vertical {
         min_w = min_w.max(max_w);
     }
     if let Some(style) = &node.style {
@@ -716,11 +928,7 @@ pub(crate) fn child_style_height(node: &LayoutBox, containing_height: Option<f32
         style
             .height
             .to_px_with_viewport(style.font_size, style.root_font_size, base, base);
-    if resolved > 0.0 {
-        resolved
-    } else {
-        node.dimensions.content.size.height.max(0.0)
-    }
+    if resolved > 0.0 { resolved } else { base }
 }
 
 pub use super::cells::cell_intrinsic_metrics;

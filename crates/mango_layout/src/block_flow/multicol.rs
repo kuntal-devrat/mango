@@ -6,6 +6,7 @@ use crate::dimensions::Dimensions;
 use crate::float::FloatContext;
 
 use super::container::layout_block_children;
+use super::margins::collapse_margins;
 use super::positioned::{
     center_button_children, layout_positioned_children, layout_positioned_children_with_cb,
     shift_descendants,
@@ -77,7 +78,7 @@ pub(crate) fn layout_multicol_children(
         let is_span_all = child
             .style
             .as_ref()
-            .is_some_and(|s| s.column_span == ColumnSpan::All);
+            .is_some_and(|s| s.column_span() == ColumnSpan::All);
         if is_span_all {
             if !pending_normal.is_empty() {
                 chunks.push(MulticolChunk::Columns(std::mem::take(&mut pending_normal)));
@@ -93,10 +94,14 @@ pub(crate) fn layout_multicol_children(
 
     let mut result_children = Vec::new();
     let mut current_offset = container_block_origin;
+    let mut prev_spanner_margin_bottom: Option<f32> = None;
 
     for chunk in chunks {
         match chunk {
             MulticolChunk::Columns(mut items) => {
+                if let Some(prev_mb) = prev_spanner_margin_bottom.take() {
+                    current_offset += prev_mb;
+                }
                 let col_cb = if is_vertical {
                     Dimensions {
                         content: Rect::new(
@@ -166,7 +171,7 @@ pub(crate) fn layout_multicol_children(
                     let break_inside = item
                         .style
                         .as_ref()
-                        .map_or(BreakInside::Auto, |s| s.break_inside);
+                        .map_or(BreakInside::Auto, |s| s.break_inside());
 
                     if is_vertical {
                         let item_w = item.dimensions.border_box().width();
@@ -215,11 +220,11 @@ pub(crate) fn layout_multicol_children(
                             fragmented_items.push(item);
                         }
                     } else {
-                        let can_fragment = break_inside == BreakInside::Auto
+                        let can_fragment_children = break_inside == BreakInside::Auto
                             && item.children.len() > 1
                             && item.dimensions.margin_box().height() > target_col_h * 0.8;
 
-                        if can_fragment {
+                        if can_fragment_children {
                             let mut sub_children = std::mem::take(&mut item.children);
                             let mid = sub_children.len().div_ceil(2);
                             let second_half = sub_children.split_off(mid);
@@ -293,28 +298,42 @@ pub(crate) fn layout_multicol_children(
                 center_button_children(&mut span_child);
                 layout_positioned_children(&mut span_child, float_ctx);
 
+                if let Some(prev_mb) = prev_spanner_margin_bottom.take() {
+                    let collapsed = collapse_margins(prev_mb, span_child.dimensions.margin.top);
+                    current_offset += collapsed;
+                } else {
+                    current_offset += span_child.dimensions.margin.top;
+                }
+
                 let new_x = if is_vertical {
                     container_block_origin + span_child.dimensions.margin.left
                 } else {
                     container_inline_origin + span_child.dimensions.margin.left
                 };
-                let new_y = if is_vertical {
-                    current_offset + span_child.dimensions.margin.top
-                } else {
-                    current_offset + span_child.dimensions.margin.top
-                };
+                let new_y = current_offset;
                 let dx = new_x - span_child.dimensions.content.x();
                 let dy = new_y - span_child.dimensions.content.y();
                 span_child.dimensions.content.origin = Point::new(new_x, new_y);
                 shift_descendants(&mut span_child, dx, dy);
 
-                current_offset += if is_vertical {
-                    span_child.dimensions.margin_box().height()
-                } else {
-                    span_child.dimensions.margin_box().height()
-                };
+                current_offset += span_child.dimensions.border_box().height();
+                prev_spanner_margin_bottom = Some(span_child.dimensions.margin.bottom);
                 result_children.push(span_child);
             }
+        }
+    }
+
+    if let Some(last_mb) = prev_spanner_margin_bottom {
+        let parent_has_bottom_trim = box_node
+            .style
+            .as_ref()
+            .map(|s| {
+                let mt = s.margin_trim();
+                mt.split_whitespace().any(|t| t == "block" || t == "block-end")
+            })
+            .unwrap_or(false);
+        if !parent_has_bottom_trim {
+            current_offset += last_mb;
         }
     }
 
@@ -433,7 +452,7 @@ fn layout_multicol_segment(
             let break_inside = child
                 .style
                 .as_ref()
-                .map_or(BreakInside::Auto, |s| s.break_inside);
+                .map_or(BreakInside::Auto, |s| s.break_inside());
             let avoids_break = matches!(
                 break_inside,
                 BreakInside::Avoid | BreakInside::AvoidColumn | BreakInside::AvoidPage

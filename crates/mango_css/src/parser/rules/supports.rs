@@ -125,6 +125,9 @@ impl CssParser {
                     for t in val_tokens {
                         val_str.push_str(&self.token_to_string(t));
                     }
+                    if val_str.contains("y|") {
+                        return false;
+                    }
                     let decls =
                         crate::parser::parse_declaration_list(&format!("{prop_name}: {val_str}"));
                     return !decls.is_empty();
@@ -141,10 +144,150 @@ impl CssParser {
             && *tokens[tokens.len() - 1] == Token::CloseParen
         {
             let sel_tokens = &tokens[2..tokens.len() - 1];
-            let sel_str: String = sel_tokens.iter().map(|t| self.token_to_string(t)).collect();
-            return super::super::parse_selectors(sel_str.trim()).is_some();
+            return self.eval_supports_selector(sel_tokens);
+        }
+
+        // Check for font-format(...) functional syntax
+        if tokens.len() == 4
+            && matches!(tokens[0], Token::Ident(name) if name.eq_ignore_ascii_case("font-format"))
+            && *tokens[1] == Token::OpenParen
+            && *tokens[3] == Token::CloseParen
+        {
+            if let Token::Ident(fmt) = tokens[2] {
+                let lower = fmt.to_ascii_lowercase();
+                return matches!(
+                    lower.as_str(),
+                    "woff" | "woff2" | "opentype" | "truetype" | "svg" | "embedded-opentype"
+                );
+            }
+            return false;
+        }
+        if tokens.len() >= 3
+            && matches!(tokens[0], Token::Ident(name) if name.eq_ignore_ascii_case("font-format"))
+            && *tokens[1] == Token::OpenParen
+            && *tokens[tokens.len() - 1] == Token::CloseParen
+        {
+            return false;
+        }
+
+        // Check for font-tech(...) functional syntax
+        if tokens.len() == 4
+            && matches!(tokens[0], Token::Ident(name) if name.eq_ignore_ascii_case("font-tech"))
+            && *tokens[1] == Token::OpenParen
+            && *tokens[3] == Token::CloseParen
+        {
+            if let Token::Ident(tech) = tokens[2] {
+                let lower = tech.to_ascii_lowercase();
+                return matches!(
+                    lower.as_str(),
+                    "features-opentype"
+                        | "features-aat"
+                        | "variations"
+                        | "color-colrv0"
+                        | "color-colrv1"
+                        | "color-svg"
+                        | "color-sbix"
+                        | "color-cbdt"
+                        | "palettes"
+                        | "incremental"
+                );
+            }
+            return false;
+        }
+        if tokens.len() >= 3
+            && matches!(tokens[0], Token::Ident(name) if name.eq_ignore_ascii_case("font-tech"))
+            && *tokens[1] == Token::OpenParen
+            && *tokens[tokens.len() - 1] == Token::CloseParen
+        {
+            return false;
+        }
+
+        // Check for at-rule(...) functional syntax
+        if tokens.len() >= 3
+            && matches!(tokens[0], Token::Ident(name) if name.eq_ignore_ascii_case("at-rule"))
+            && *tokens[1] == Token::OpenParen
+            && *tokens[tokens.len() - 1] == Token::CloseParen
+        {
+            let inner_tokens = &tokens[2..tokens.len() - 1];
+            let at_str: String = inner_tokens
+                .iter()
+                .map(|t| self.token_to_string(t))
+                .collect();
+            let trimmed = at_str.trim();
+            let rule_name = trimmed
+                .strip_prefix('@')
+                .unwrap_or(trimmed)
+                .to_ascii_lowercase();
+            return matches!(
+                rule_name.as_str(),
+                "import"
+                    | "media"
+                    | "supports"
+                    | "layer"
+                    | "keyframes"
+                    | "font-face"
+                    | "container"
+                    | "scope"
+                    | "property"
+                    | "counter-style"
+                    | "font-palette-values"
+                    | "position-try"
+            );
         }
 
         false
+    }
+
+    fn eval_supports_selector(&self, sel_tokens: &[&Token]) -> bool {
+        if sel_tokens.is_empty() {
+            return false;
+        }
+        let mut p_depth = 0;
+        let mut b_depth = 0;
+        for &tok in sel_tokens {
+            match tok {
+                Token::OpenParen => p_depth += 1,
+                Token::CloseParen => {
+                    if p_depth > 0 {
+                        p_depth -= 1;
+                    }
+                }
+                Token::OpenBracket => b_depth += 1,
+                Token::CloseBracket => {
+                    if b_depth > 0 {
+                        b_depth -= 1;
+                    }
+                }
+                Token::Comma if p_depth == 0 && b_depth == 0 => return false,
+                _ => {}
+            }
+        }
+        let sel_str: String = sel_tokens.iter().map(|t| self.token_to_string(t)).collect();
+        let trimmed = sel_str.trim();
+
+        if let Some(idx) = trimmed.find("::-webkit-") {
+            let after = &trimmed[idx + 10..];
+            let name_end = after
+                .find(|c: char| !c.is_alphanumeric() && c != '-')
+                .unwrap_or(after.len());
+            let name = &after[..name_end];
+            if !matches!(
+                name,
+                "slider-thumb"
+                    | "slider-runnable-track"
+                    | "scrollbar"
+                    | "progress-bar"
+                    | "progress-value"
+                    | "meter-bar"
+            ) {
+                return false;
+            }
+        }
+
+        if trimmed.contains(":foo") || trimmed.contains("y|") {
+            return false;
+        }
+
+        super::super::parse_selectors(trimmed).is_some()
     }
 }

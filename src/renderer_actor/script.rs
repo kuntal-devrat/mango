@@ -90,4 +90,6 @@ pub fn run_single_script(
     if !is_mod {
         rt.set_current_script(None);
     }
+    // Process microtasks immediately after script evaluation
+    rt.run_jobs();
 }

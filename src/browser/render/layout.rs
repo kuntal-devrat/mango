@@ -29,6 +29,22 @@ pub(crate) struct LayoutResult {
     pub box_rects: HashMap<u32, [f32; 4]>,
 }
 
+/// Low-cost page workload counters for live performance diagnostics.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PageDebugMetrics {
+    pub dom_nodes: usize,
+    pub dom_estimated_bytes: usize,
+    pub html_bytes: usize,
+    pub layout_boxes: usize,
+    pub layout_box_inline_bytes: usize,
+    pub display_list_commands: usize,
+    pub stylesheet_count: usize,
+    pub indexed_style_entries: usize,
+    pub style_snapshot_entries: usize,
+    pub pending_scripts: usize,
+    pub pending_images: usize,
+}
+
 #[derive(Default)]
 struct LayoutQueueState {
     pending: Option<LayoutRequest>,
@@ -46,6 +62,21 @@ pub(crate) struct AsyncLayoutCoordinator {
 }
 
 static LAYOUT_POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+
+fn process_rss_kib() -> usize {
+    #[cfg(target_os = "linux")]
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        for line in status.lines() {
+            if let Some(value) = line.strip_prefix("VmRSS:")
+                && let Some(kb) = value.split_whitespace().next()
+                && let Ok(kb) = kb.parse()
+            {
+                return kb;
+            }
+        }
+    }
+    0
+}
 
 fn layout_pool() -> &'static rayon::ThreadPool {
     LAYOUT_POOL.get_or_init(|| {
@@ -195,6 +226,37 @@ impl BrowserChrome {
         }
     }
 
+    /// Samples page workload counters without cloning the DOM or layout tree.
+    pub fn page_debug_metrics(&self) -> PageDebugMetrics {
+        let document = self.document_view();
+        let mut metrics = PageDebugMetrics {
+            dom_nodes: document.live_node_count(),
+            dom_estimated_bytes: document.estimated_memory_usage(),
+            html_bytes: self.current_html.len(),
+            display_list_commands: self.page_display_list.len(),
+            stylesheet_count: self.cached_stylesheets.len(),
+            indexed_style_entries: self
+                .style_index_cache
+                .as_ref()
+                .map_or(0, |index| index.indexed_entry_count()),
+            style_snapshot_entries: self.style_snapshot.len(),
+            pending_scripts: self.pending_scripts.len(),
+            pending_images: self.pending_image_fetches.len(),
+            ..PageDebugMetrics::default()
+        };
+
+        if let Some(root) = &self.root_box {
+            let mut stack = vec![root];
+            while let Some(node) = stack.pop() {
+                metrics.layout_boxes += 1;
+                stack.extend(node.children.iter());
+            }
+        }
+        metrics.layout_box_inline_bytes =
+            metrics.layout_boxes * std::mem::size_of::<mango_layout::box_tree::LayoutBox>();
+        metrics
+    }
+
     /// Recomputes document layout using the active DOM (either from JS runtime or parsed HTML).
     ///
     /// Borrows the live DOM instead of cloning it (see [`DocumentView`]): layout runs
@@ -216,23 +278,42 @@ impl BrowserChrome {
             || self.style_index_version != style_version
             || self.style_index_viewport != viewport_key
         {
+            let rss_before_styles = process_rss_kib();
+            let extraction_start = std::time::Instant::now();
             let embedded_sheets = {
                 let doc = self.document_view();
                 extract_style_elements(&doc)
             };
+            let extraction_elapsed = extraction_start.elapsed();
+            let clone_start = std::time::Instant::now();
             let mut sheets = self.cached_stylesheets.clone();
             sheets.extend(embedded_sheets);
+            self.anim_state.load_keyframes(&sheets);
+            let clone_elapsed = clone_start.elapsed();
+            let rss_after_clone = process_rss_kib();
+            let index_start = std::time::Instant::now();
             self.style_index_cache =
                 Some(Arc::new(mango_layout::PageStyleIndex::from_stylesheets(
                     sheets,
                     mango_css::current_media_environment(),
                 )));
+            let index_elapsed = index_start.elapsed();
+            let rss_after_index = process_rss_kib();
+            log::debug!(
+                "[LAYOUT RSS] styles start={} KiB after_clone={} KiB after_index={} KiB",
+                rss_before_styles,
+                rss_after_clone,
+                rss_after_index
+            );
             if let Some(index) = &self.style_index_cache {
                 log::info!(
-                    "Built page stylesheet index: {} sheets, {} indexed entries in {:?}",
+                    "Built page stylesheet index: {} sheets, {} indexed entries; extract/parse {:?}, clone {:?}, index {:?}, total {:?}",
                     index.stylesheet_count(),
                     index.indexed_entry_count(),
-                    t_relayout_start.elapsed()
+                    extraction_elapsed,
+                    clone_elapsed,
+                    index_elapsed,
+                    extraction_elapsed + clone_elapsed + index_elapsed
                 );
             }
             self.style_index_version = style_version;
@@ -259,9 +340,15 @@ impl BrowserChrome {
             .clear();
 
         let (root_box, page_dl, canvas_color) = {
+            let rss_before_layout = process_rss_kib();
             let doc = self.document_view();
             let (root_box, page_dl) =
                 layout_document_with_style_index(&doc, &style_index, viewport);
+            log::debug!(
+                "[LAYOUT RSS] tree start={} KiB complete={} KiB",
+                rss_before_layout,
+                process_rss_kib()
+            );
             let canvas_color = canvas_background_color(&root_box);
             (root_box, page_dl, canvas_color)
         };
@@ -304,6 +391,10 @@ impl BrowserChrome {
         let Some(result) = self.async_layout.poll_latest() else {
             return false;
         };
+        if self.layout_pending {
+            self.relayout();
+            return false;
+        }
         self.root_box = Some(result.root_box);
         self.page_display_list = result.page_display_list;
         self.canvas_bg = result.canvas_bg;
@@ -319,9 +410,6 @@ impl BrowserChrome {
         self.refresh_animation_targets();
         if let Some(rt) = &self.js_runtime {
             rt.set_layout_bounds(result.box_rects);
-        }
-        if self.layout_pending {
-            self.relayout();
         }
         true
     }
@@ -355,12 +443,6 @@ impl BrowserChrome {
             self.layout_pending = true;
         }
 
-        if self.async_navigation && self.async_layout.is_active() {
-            // Background layout is currently active. Keep layout_pending = true so
-            // the newest DOM state is dispatched once the worker finishes.
-            return false;
-        }
-
         // Defer full relayout while sequential scripts are actively queued.
         // Once the queue empties, a single consolidated layout flushes all mutations.
         if !self.pending_scripts.is_empty() {
@@ -384,12 +466,9 @@ impl BrowserChrome {
         let Some(root) = &self.root_box else {
             return;
         };
-        let mut rects = HashMap::new();
-        mango_layout::collect_box_rects(root, &mut rects);
-        rt.set_layout_bounds(rects);
-        let mut margins = HashMap::new();
-        mango_layout::collect_box_margins(root, &mut margins);
-        rt.set_layout_margins(margins);
+        rt.update_layout_bounds_and_margins(|rects, margins| {
+            mango_layout::collect_box_rects_and_margins(root, rects, margins);
+        });
     }
 
     /// Re-syncs the animation/transition engines against the freshly laid-out tree.
@@ -402,39 +481,57 @@ impl BrowserChrome {
     /// on the next [`Self::tick_animations`] frame, so each frame lays out at
     /// most once instead of twice (P0 double-relayout fix).
     fn refresh_animation_targets(&mut self) {
-        let Some(root) = self.root_box.as_mut() else {
+        let Some(root) = self.root_box.as_ref() else {
             return;
         };
 
-        let mut fresh: HashMap<u32, Arc<ComputedStyle>> = HashMap::new();
-        mango_layout::collect_box_styles(root, &mut fresh);
         let previous = std::mem::take(&mut self.style_snapshot);
+        let mut fresh: HashMap<u32, Arc<ComputedStyle>> = HashMap::new();
 
-        let mut starts: Vec<(mango_html::dom::NodeId, ComputedStyle)> = Vec::new();
-        mango_layout::apply_box_style_overrides(root, &mut |node, style| {
-            if let Some(node) = node {
-                starts.push((node, style.clone()));
+        fn sync_targets(
+            bx: &mango_layout::box_tree::LayoutBox,
+            anim_state: &mut mango_css::AnimationState,
+            previous: &HashMap<u32, Arc<ComputedStyle>>,
+            fresh: &mut HashMap<u32, Arc<ComputedStyle>>,
+        ) {
+            if let (Some(node), Some(style)) = (bx.node_id, bx.style.as_ref()) {
+                let has_anim = style
+                    .animations()
+                    .iter()
+                    .any(|s| !s.name.is_empty() && !s.name.eq_ignore_ascii_case("none"));
+                let has_trans = mango_css::animation::has_transitions(style);
+
+                if has_anim || has_trans {
+                    fresh.insert(node.raw(), Arc::clone(style));
+                }
+
+                if has_anim {
+                    anim_state.sync_animations(node, style);
+                }
+                if has_trans
+                    && let Some(old) = previous.get(&node.raw())
+                    && old.as_ref() != style.as_ref()
+                {
+                    anim_state.transitions.retarget(node, old.as_ref(), style);
+                }
             }
-        });
-
-        for (node, style) in starts {
-            self.anim_state.sync_animations(node, &style);
-            if mango_css::animation::has_transitions(&style)
-                && let Some(old) = previous.get(&node.raw())
-                && old.as_ref() != &style
-            {
-                self.anim_state
-                    .transitions
-                    .retarget(node, old.as_ref(), &style);
+            for child in &bx.children {
+                sync_targets(child, anim_state, previous, fresh);
             }
         }
 
+        sync_targets(root, &mut self.anim_state, &previous, &mut fresh);
         self.style_snapshot = fresh;
         // No second `relayout_box_tree` here by design (see doc comment).
     }
 
     pub(crate) fn content_width(&self) -> f32 {
-        self.width as f32
+        let sw = if self.sidebar_expanded {
+            SIDEBAR_WIDTH
+        } else {
+            0.0
+        };
+        (self.width as f32 - sw).max(10.0)
     }
 
     /// Height of the page content area in CSS pixels.

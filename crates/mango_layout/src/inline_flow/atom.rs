@@ -1,13 +1,14 @@
 use std::sync::Arc;
 
 use mango_css::computed::ComputedStyle;
+use smol_str::SmolStr;
 
 use crate::box_tree::LayoutBox;
 
 /// An atomic inline fragment kind: either text (word/space), an atomic box (inline-block/replaced), or a forced line break.
 #[derive(Debug, Clone)]
 pub enum InlineAtomKind {
-    Text { text: String, is_space: bool },
+    Text { text: SmolStr, is_space: bool },
     AtomicBox(Box<LayoutBox>),
     OutOfFlow(Box<LayoutBox>),
     Float(Box<LayoutBox>),
@@ -24,8 +25,8 @@ pub struct InlineAtom {
     pub style: Arc<ComputedStyle>,
     pub width: f32,
     pub height: f32,
-    pub link_target: Option<String>,
-    pub link_frame: Option<String>,
+    pub link_target: Option<SmolStr>,
+    pub link_frame: Option<SmolStr>,
     pub owner_inline_id: Option<mango_html::dom::NodeId>,
 }
 

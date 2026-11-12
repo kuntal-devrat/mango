@@ -7,20 +7,54 @@
         return s || null;
     }
 
+    function _unwrapScopeParens(s) {
+        s = s.trim();
+        if (!s.startsWith('(') || !s.endsWith(')')) return null;
+        var inner = s.slice(1, -1).trim();
+        if (!inner) return null;
+        if (/::(?:before|after|marker|placeholder|file-selector-button)\b/i.test(inner)) return null;
+        if (/\bslotted\s*\(/i.test(inner)) return null;
+        if (/<|>{2,}/.test(inner)) return null;
+        return inner;
+    }
+
     function _parseScopePrelude(prelude) {
         prelude = String(prelude || '').trim();
         if (!prelude) return { start: null, end: null };
-        var toIdx = prelude.search(/\bto\b/i);
+
         var startStr = null;
         var endStr = null;
-        if (toIdx !== -1) {
-            var left = prelude.slice(0, toIdx).trim();
-            var right = prelude.slice(toIdx + 2).trim();
-            if (left) startStr = _unwrapParens(left);
-            if (right) endStr = _unwrapParens(right);
+
+        if (prelude.startsWith('(')) {
+            var depth = 0;
+            var closeIdx = -1;
+            for (var i = 0; i < prelude.length; i++) {
+                if (prelude[i] === '(') depth++;
+                else if (prelude[i] === ')') {
+                    depth--;
+                    if (depth === 0) { closeIdx = i; break; }
+                }
+            }
+            if (closeIdx === -1) return null;
+            var startPart = prelude.slice(0, closeIdx + 1);
+            startStr = _unwrapScopeParens(startPart);
+            if (startStr === null) return null;
+
+            var rest = prelude.slice(closeIdx + 1).trim();
+            if (rest) {
+                if (!/^to\b/i.test(rest)) return null;
+                var afterTo = rest.slice(2).trim();
+                endStr = _unwrapScopeParens(afterTo);
+                if (endStr === null) return null;
+            }
+        } else if (/^to\b/i.test(prelude)) {
+            var afterTo = prelude.slice(2).trim();
+            endStr = _unwrapScopeParens(afterTo);
+            if (endStr === null) return null;
         } else {
-            startStr = _unwrapParens(prelude);
+            return null;
         }
+
         return { start: startStr, end: endStr };
     }
 
@@ -120,6 +154,11 @@
                     var r = _createAtRuleBlock(header, body, parentRule, parentSheet);
                     if (r) rules.push(r);
                     continue;
+                } else if (i === len && depth === 0) {
+                    var statement = str.slice(start, i).trim();
+                    var r = _createAtRuleStatement(statement, parentRule, parentSheet);
+                    if (r) rules.push(r);
+                    continue;
                 } else {
                     break;
                 }
@@ -202,10 +241,35 @@
         return rules;
     }
 
+    function _isValidLayerIdent(ident) {
+        if (!ident) return false;
+        return /^(-[a-zA-Z_]|--|[a-zA-Z_])[a-zA-Z0-9_-]*$/.test(ident);
+    }
+
+    function _isValidLayerName(name) {
+        if (!name) return false;
+        var parts = name.split('.');
+        for (var i = 0; i < parts.length; i++) {
+            var p = parts[i].trim();
+            if (p !== parts[i] || !_isValidLayerIdent(p)) return false;
+        }
+        return true;
+    }
+
     function _createAtRuleStatement(statement, parentRule, parentSheet) {
         if (statement.startsWith('@layer')) {
             var afterLayer = statement.slice(6).trim();
-            var names = afterLayer.split(',').map(function(s) { return s.trim(); }).filter(Boolean);
+            if (afterLayer.endsWith(';')) afterLayer = afterLayer.slice(0, -1).trim();
+            var rawNames = afterLayer.split(',');
+            var names = [];
+            for (var i = 0; i < rawNames.length; i++) {
+                var n = rawNames[i].trim();
+                if (!n || !_isValidLayerName(n)) {
+                    return null;
+                }
+                names.push(n);
+            }
+            if (names.length === 0) return null;
             var r = new CSSLayerStatementRule(names);
             r.parentRule = parentRule || null;
             r.parentStyleSheet = parentSheet || null;
@@ -225,7 +289,7 @@
                     if ((rawUrl.startsWith('"') && rawUrl.endsWith('"')) || (rawUrl.startsWith("'") && rawUrl.endsWith("'"))) {
                         rawUrl = rawUrl.slice(1, -1);
                     }
-                    urlStr = "url('" + rawUrl + "')";
+                    urlStr = 'url("' + rawUrl + '")';
                     rest = afterImport.slice(closeParen + 1).trim();
                 }
             } else if (afterImport.startsWith('"') || afterImport.startsWith("'")) {
@@ -233,7 +297,7 @@
                 var endQ = afterImport.indexOf(q, 1);
                 if (endQ !== -1) {
                     rawUrl = afterImport.slice(1, endQ);
-                    urlStr = "url('" + rawUrl + "')";
+                    urlStr = 'url("' + rawUrl + '")';
                     rest = afterImport.slice(endQ + 1).trim();
                 }
             }
@@ -295,6 +359,7 @@
         if (header.startsWith('@scope')) {
             var prelude = header.slice(6).trim();
             var parsedPrelude = _parseScopePrelude(prelude);
+            if (!parsedPrelude) return null;
             var scopeRule = new CSSScopeRule(parsedPrelude.start, parsedPrelude.end);
             scopeRule.parentRule = parentRule || null;
             scopeRule.parentStyleSheet = parentSheet || null;
@@ -307,6 +372,9 @@
 
         if (header.startsWith('@layer')) {
             var name = header.slice(6).trim();
+            if (name && !_isValidLayerName(name)) {
+                return null;
+            }
             var layerRule = new CSSLayerBlockRule(name);
             layerRule.parentRule = parentRule || null;
             layerRule.parentStyleSheet = parentSheet || null;
@@ -331,6 +399,12 @@
 
         if (header.startsWith('@supports')) {
             var cond = header.slice(9).trim();
+            cond = cond.replace(/at-rule\(\s*(@[^)]+?)\s*\)/g, function(_, rule) {
+                rule = rule.replace(/--\\(?:31\s*|3([0-9])\s*)/g, function(m, d) {
+                    return '--' + (d || '1');
+                });
+                return 'at-rule(' + rule.trim() + ')';
+            });
             var supportsRule = new CSSSupportsRule(cond);
             supportsRule.parentRule = parentRule || null;
             supportsRule.parentStyleSheet = parentSheet || null;
@@ -356,6 +430,29 @@
                 }
             }
             return tryRule;
+        }
+
+        if (header.startsWith('@counter-style')) {
+            var csName = header.slice(14).trim();
+            var csRule = new CSSCounterStyleRule(csName, body);
+            csRule.parentRule = parentRule || null;
+            csRule.parentStyleSheet = parentSheet || null;
+            return csRule;
+        }
+
+        if (header.startsWith('@font-face')) {
+            var ffRule = new CSSFontFaceRule(body);
+            ffRule.parentRule = parentRule || null;
+            ffRule.parentStyleSheet = parentSheet || null;
+            return ffRule;
+        }
+
+        if (header.startsWith('@font-feature-values')) {
+            var ffvFam = header.slice(20).trim();
+            var ffvRule = new CSSFontFeatureValuesRule(ffvFam, body);
+            ffvRule.parentRule = parentRule || null;
+            ffvRule.parentStyleSheet = parentSheet || null;
+            return ffvRule;
         }
 
         if (header.startsWith('@page')) {
@@ -452,6 +549,8 @@
 
     CSSStyleSheet.prototype.replaceSync = function(text) {
         var str = String(text);
+        this._rawText = str;
+        this._hasManualRules = false;
         this._lastParsedText = str;
         this._rules.length = 0;
         var parsed = _parseCssStatements(str, null, this);
@@ -476,7 +575,7 @@
         var rStr = String(rule).trim();
 
         if (this._ownerNode && !this._hasManualRules) {
-            var curText = this._ownerNode.textContent || '';
+            var curText = (typeof globalThis._getChildTextContent === 'function') ? globalThis._getChildTextContent(this._ownerNode) : (this._ownerNode.textContent || '');
             if (curText !== this._lastParsedText && typeof this._syncFromOwnerNode === 'function') {
                 this._syncFromOwnerNode();
             }
@@ -485,35 +584,24 @@
 
         if (rStr.startsWith('@layer')) {
             var afterLayer = rStr.slice(6).trim();
-            if (afterLayer.endsWith(';')) {
-                var statementContent = afterLayer.slice(0, -1).trim();
-                if (!statementContent) {
-                    throw new DOMException("Failed to execute 'insertRule' on 'CSSStyleSheet': Invalid @layer statement", "SyntaxError");
-                }
-                var names = statementContent.split(',');
-                for (var i = 0; i < names.length; i++) {
-                    var n = names[i].trim();
-                    if (!n) throw new DOMException("Failed to execute 'insertRule': empty layer name", "SyntaxError");
-                    var parts = n.split('.');
-                    for (var j = 0; j < parts.length; j++) {
-                        var p = parts[j].trim();
-                        if (p !== parts[j] || !/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(p)) {
-                            throw new DOMException("Failed to execute 'insertRule': invalid layer name", "SyntaxError");
-                        }
-                    }
-                }
-            } else if (afterLayer.indexOf('{') !== -1) {
+            if (afterLayer.endsWith(';')) afterLayer = afterLayer.slice(0, -1).trim();
+            if (afterLayer.indexOf('{') !== -1) {
                 var header = afterLayer.slice(0, afterLayer.indexOf('{')).trim();
                 if (header.indexOf(',') !== -1) {
                     throw new DOMException("Failed to execute 'insertRule': @layer block cannot have multiple layer names", "SyntaxError");
                 }
-                if (header) {
-                    var parts = header.split('.');
-                    for (var j = 0; j < parts.length; j++) {
-                        var p = parts[j].trim();
-                        if (p !== parts[j] || !/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(p)) {
-                            throw new DOMException("Failed to execute 'insertRule': invalid layer name", "SyntaxError");
-                        }
+                if (header && !_isValidLayerName(header)) {
+                    throw new DOMException("Failed to execute 'insertRule': invalid layer name", "SyntaxError");
+                }
+            } else {
+                if (!afterLayer) {
+                    throw new DOMException("Failed to execute 'insertRule' on 'CSSStyleSheet': Invalid @layer statement", "SyntaxError");
+                }
+                var names = afterLayer.split(',');
+                for (var i = 0; i < names.length; i++) {
+                    var n = names[i].trim();
+                    if (!n || !_isValidLayerName(n)) {
+                        throw new DOMException("Failed to execute 'insertRule': invalid layer name", "SyntaxError");
                     }
                 }
             }
@@ -528,6 +616,24 @@
             throw new DOMException("Failed to execute 'insertRule': invalid rule syntax", "SyntaxError");
         }
         var newRule = parsed[0];
+
+        var isImport = (newRule instanceof globalThis.CSSImportRule);
+        var isLayerStmt = (newRule instanceof globalThis.CSSLayerStatementRule);
+        if (isImport) {
+            for (var k = 0; k < index; k++) {
+                var prev = this._rules[k];
+                if (!(prev instanceof globalThis.CSSImportRule) && !(prev instanceof globalThis.CSSLayerStatementRule)) {
+                    throw new DOMException("Failed to execute 'insertRule': @import rules must precede all rules except @layer statements", "HierarchyRequestError");
+                }
+            }
+        } else if (!isLayerStmt) {
+            for (var k = index; k < this._rules.length; k++) {
+                if (this._rules[k] instanceof globalThis.CSSImportRule) {
+                    throw new DOMException("Failed to execute 'insertRule': Cannot insert rule before @import rules", "HierarchyRequestError");
+                }
+            }
+        }
+
         newRule.parentStyleSheet = this;
         this._rules.splice(index, 0, newRule);
         this._onMutate();
@@ -569,42 +675,54 @@
     }
 
     // ── Export Globals ───────────────────────────────────────────────────────
-    globalThis.CSSRule = CSSRule;
-    globalThis.CSSRuleList = CSSRuleList;
-    globalThis.CSSGroupingRule = CSSGroupingRule;
-    globalThis.CSSConditionRule = CSSConditionRule;
-    globalThis.CSSMediaRule = CSSMediaRule;
-    globalThis.CSSSupportsRule = CSSSupportsRule;
-    globalThis.CSSLayerBlockRule = CSSLayerBlockRule;
-    globalThis.CSSLayerStatementRule = CSSLayerStatementRule;
-    globalThis.CSSScopeRule = CSSScopeRule;
-    globalThis.CSSStyleRule = CSSStyleRule;
-    globalThis.CSSNestedDeclarations = CSSNestedDeclarations;
-    globalThis.CSSPositionTryRule = CSSPositionTryRule;
-    globalThis.CSSPageRule = CSSPageRule;
-    globalThis.CSSKeyframesRule = CSSKeyframesRule;
-    globalThis.CSSKeyframeRule = CSSKeyframeRule;
-    globalThis.CSSImportRule = CSSImportRule;
-    globalThis.CSSStyleSheet = CSSStyleSheet;
+    function _exportInterface(name, iface) {
+        if (!iface) return;
+        try {
+            Object.defineProperty(globalThis, name, {
+                value: iface,
+                writable: true,
+                enumerable: false,
+                configurable: true
+            });
+        } catch(e) { globalThis[name] = iface; }
+        if (typeof window !== 'undefined' && window !== globalThis) {
+            try {
+                Object.defineProperty(window, name, {
+                    value: iface,
+                    writable: true,
+                    enumerable: false,
+                    configurable: true
+                });
+            } catch(e) { window[name] = iface; }
+        }
+    }
 
-    if (typeof window !== 'undefined') {
-        window.CSSRule = CSSRule;
-        window.CSSRuleList = CSSRuleList;
-        window.CSSGroupingRule = CSSGroupingRule;
-        window.CSSConditionRule = CSSConditionRule;
-        window.CSSMediaRule = CSSMediaRule;
-        window.CSSSupportsRule = CSSSupportsRule;
-        window.CSSLayerBlockRule = CSSLayerBlockRule;
-        window.CSSLayerStatementRule = CSSLayerStatementRule;
-        window.CSSScopeRule = CSSScopeRule;
-        window.CSSStyleRule = CSSStyleRule;
-        window.CSSNestedDeclarations = CSSNestedDeclarations;
-        window.CSSPositionTryRule = CSSPositionTryRule;
-        window.CSSPageRule = CSSPageRule;
-        window.CSSKeyframesRule = CSSKeyframesRule;
-        window.CSSKeyframeRule = CSSKeyframeRule;
-        window.CSSImportRule = CSSImportRule;
-        window.CSSStyleSheet = CSSStyleSheet;
+    var _INTERFACES = {
+        CSSRule: CSSRule,
+        CSSRuleList: CSSRuleList,
+        CSSGroupingRule: CSSGroupingRule,
+        CSSConditionRule: CSSConditionRule,
+        CSSMediaRule: CSSMediaRule,
+        CSSSupportsRule: CSSSupportsRule,
+        CSSLayerBlockRule: CSSLayerBlockRule,
+        CSSLayerStatementRule: CSSLayerStatementRule,
+        CSSScopeRule: CSSScopeRule,
+        CSSStyleRule: CSSStyleRule,
+        CSSNestedDeclarations: CSSNestedDeclarations,
+        CSSPositionTryRule: CSSPositionTryRule,
+        CSSPositionTryDescriptors: typeof CSSPositionTryDescriptors !== 'undefined' ? CSSPositionTryDescriptors : null,
+        CSSCounterStyleRule: typeof CSSCounterStyleRule !== 'undefined' ? CSSCounterStyleRule : null,
+        CSSFontFaceRule: typeof CSSFontFaceRule !== 'undefined' ? CSSFontFaceRule : null,
+        CSSFontFeatureValuesRule: typeof CSSFontFeatureValuesRule !== 'undefined' ? CSSFontFeatureValuesRule : null,
+        CSSPageRule: CSSPageRule,
+        CSSKeyframesRule: CSSKeyframesRule,
+        CSSKeyframeRule: CSSKeyframeRule,
+        CSSImportRule: CSSImportRule,
+        CSSStyleSheet: CSSStyleSheet
+    };
+
+    for (var iname in _INTERFACES) {
+        _exportInterface(iname, _INTERFACES[iname]);
     }
     if (typeof _upgradeAllCachedWrappers === 'function') {
         _upgradeAllCachedWrappers();

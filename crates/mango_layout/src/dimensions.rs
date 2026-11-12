@@ -119,36 +119,19 @@ impl Dimensions {
     /// Returns the border box with coordinates and dimensions rounded to device pixels (Chromium Blink `PixelSnappedBorderBoxRect`).
     #[inline]
     pub fn pixel_snapped_border_box(&self) -> Rect {
-        let b = self.border_box();
-        Rect::new(
-            b.x().round(),
-            b.y().round(),
-            b.width().round().max(0.0),
-            b.height().round().max(0.0),
-        )
+        self.border_box().pixel_snapped()
     }
 
     /// Returns the content box with coordinates and dimensions rounded to device pixels.
     #[inline]
     pub fn pixel_snapped_content_box(&self) -> Rect {
-        Rect::new(
-            self.content.x().round(),
-            self.content.y().round(),
-            self.content.width().round().max(0.0),
-            self.content.height().round().max(0.0),
-        )
+        self.content.pixel_snapped()
     }
 
     /// Returns the padding box with coordinates and dimensions rounded to device pixels.
     #[inline]
     pub fn pixel_snapped_padding_box(&self) -> Rect {
-        let p = self.padding_box();
-        Rect::new(
-            p.x().round(),
-            p.y().round(),
-            p.width().round().max(0.0),
-            p.height().round().max(0.0),
-        )
+        self.padding_box().pixel_snapped()
     }
 
     /// Translates this box by `(dx, dy)`.

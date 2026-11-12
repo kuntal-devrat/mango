@@ -13,19 +13,19 @@ pub enum PseudoPart {
 pub fn create_pseudo_styled_node(
     host_node_id: NodeId,
     doc: &Document,
-    mut style: ComputedStyle,
+    style: ComputedStyle,
     counter_ctx: &mut CounterContext,
 ) -> Option<StyledNode> {
-    let has_content = style.content.is_some()
+    let has_content = style.content().is_some()
         || style
-            .content_items
+            .content_items()
             .as_ref()
             .is_some_and(|items| !items.is_empty());
     let mut parts = Vec::new();
     let mut text_acc = String::new();
     let quotes = style.effective_quotes().to_vec();
 
-    if let Some(items) = style.content_items.take() {
+    if let Some(items) = style.content_items().take() {
         for item in items {
             match item {
                 ContentItem::String(s) => text_acc.push_str(&s),
@@ -87,12 +87,12 @@ pub fn create_pseudo_styled_node(
                     if !text_acc.is_empty() {
                         parts.push(PseudoPart::Text(std::mem::take(&mut text_acc)));
                     }
-                    parts.push(PseudoPart::Image(url));
+                    parts.push(PseudoPart::Image(url.clone()));
                 }
             }
         }
-    } else if let Some(legacy_text) = style.content.take() {
-        text_acc.push_str(&legacy_text);
+    } else if let Some(legacy_text) = style.content() {
+        text_acc.push_str(legacy_text);
     }
 
     if !text_acc.is_empty() {
@@ -110,14 +110,16 @@ pub fn create_pseudo_styled_node(
         match parts.into_iter().next() {
             Some(PseudoPart::Text(text)) => {
                 if style.display == Display::Inline {
-                    Some(StyledNode::with_text(None, style, text))
+                    Some(StyledNode::with_text(Some(host_node_id), style, text))
                 } else {
-                    let mut pseudo_node = StyledNode::new(None, style.clone());
+                    let mut pseudo_node = StyledNode::new(Some(host_node_id), style.clone());
                     let mut inline_style = style;
                     inline_style.display = Display::Inline;
-                    pseudo_node
-                        .children
-                        .push(StyledNode::with_text(None, inline_style, text));
+                    pseudo_node.children.push(StyledNode::with_text(
+                        Some(host_node_id),
+                        inline_style,
+                        text,
+                    ));
                     Some(pseudo_node)
                 }
             }
@@ -126,32 +128,34 @@ pub fn create_pseudo_styled_node(
                 if img_style.display == Display::Inline {
                     img_style.display = Display::InlineBlock;
                 }
-                let mut img_node = StyledNode::new(None, img_style);
+                let mut img_node = StyledNode::new(Some(host_node_id), img_style);
                 img_node.tag_name = Some("img".into());
-                img_node.attributes = vec![("src".into(), url)];
+                img_node.attributes = vec![("src".into(), url)].into();
                 Some(img_node)
             }
             None => None,
         }
     } else {
-        let mut pseudo_node = StyledNode::new(None, style.clone());
+        let mut pseudo_node = StyledNode::new(Some(host_node_id), style.clone());
         for part in parts {
             match part {
                 PseudoPart::Text(t) => {
                     let mut inline_style = style.clone();
                     inline_style.display = Display::Inline;
-                    pseudo_node
-                        .children
-                        .push(StyledNode::with_text(None, inline_style, t));
+                    pseudo_node.children.push(StyledNode::with_text(
+                        Some(host_node_id),
+                        inline_style,
+                        t,
+                    ));
                 }
                 PseudoPart::Image(url) => {
                     let mut img_style = style.clone();
                     if img_style.display == Display::Inline {
                         img_style.display = Display::InlineBlock;
                     }
-                    let mut img_node = StyledNode::new(None, img_style);
+                    let mut img_node = StyledNode::new(Some(host_node_id), img_style);
                     img_node.tag_name = Some("img".into());
-                    img_node.attributes = vec![("src".into(), url)];
+                    img_node.attributes = vec![("src".into(), url)].into();
                     pseudo_node.children.push(img_node);
                 }
             }

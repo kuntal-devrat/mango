@@ -21,11 +21,33 @@
         return { map: map, names: names };
     }
 
+    function _bumpDOMVersion() {
+        if (typeof globalThis !== 'undefined') {
+            globalThis._domMutationVersion = (globalThis._domMutationVersion || 0) + 1;
+        }
+    }
+    try { globalThis._bumpDOMVersion = _bumpDOMVersion; } catch(e) {}
+
     function _createHTMLCollection(getItemsFn) {
         var proto = (typeof globalThis.HTMLCollection !== 'undefined') ? globalThis.HTMLCollection.prototype : Object.prototype;
         var base = Object.create(proto);
+        var cachedItems = null;
+        var cachedVersion = -1;
+        var cachedNamed = null;
+
+        function getItems() {
+            var curVer = (typeof globalThis !== 'undefined' && globalThis._domMutationVersion) || 0;
+            if (cachedItems !== null && cachedVersion === curVer) {
+                return cachedItems;
+            }
+            cachedItems = getItemsFn() || [];
+            cachedVersion = curVer;
+            cachedNamed = null;
+            return cachedItems;
+        }
+
         base[Symbol.iterator] = function() {
-            var items = getItemsFn() || [];
+            var items = getItems();
             var i = 0;
             return {
                 next: function() {
@@ -46,9 +68,9 @@
                     if ('value' in desc) return desc.value;
                 }
                 if (prop === 'length') {
-                    return (getItemsFn() || []).length;
+                    return getItems().length;
                 }
-                var items = getItemsFn() || [];
+                var items = getItems();
                 if (typeof prop === 'string') {
                     var idx = Number(prop);
                     if (Number.isInteger(idx) && idx >= 0 && String(idx) === prop) {
@@ -59,8 +81,8 @@
                     return target[prop];
                 }
                 if (typeof prop === 'string') {
-                    var named = _getNamedMap(items);
-                    if (named.map.hasOwnProperty(prop)) return named.map[prop];
+                    if (!cachedNamed) cachedNamed = _getNamedMap(items);
+                    if (cachedNamed.map.hasOwnProperty(prop)) return cachedNamed.map[prop];
                 }
                 return undefined;
             },
@@ -75,27 +97,27 @@
                 return true;
             },
             has: function(target, prop) {
-                var items = getItemsFn() || [];
+                var items = getItems();
                 if (prop === 'length') return true;
                 if (typeof prop === 'string') {
                     var idx = Number(prop);
                     if (Number.isInteger(idx) && idx >= 0 && String(idx) === prop) {
                         return idx < items.length;
                     }
-                    var named = _getNamedMap(items);
-                    if (named.map.hasOwnProperty(prop)) return true;
+                    if (!cachedNamed) cachedNamed = _getNamedMap(items);
+                    if (cachedNamed.map.hasOwnProperty(prop)) return true;
                 }
                 return prop in target;
             },
             ownKeys: function(target) {
-                var items = getItemsFn() || [];
+                var items = getItems();
                 var keys = [];
                 for (var i = 0; i < items.length; i++) {
                     keys.push(String(i));
                 }
-                var named = _getNamedMap(items);
-                for (var n = 0; n < named.names.length; n++) {
-                    if (keys.indexOf(named.names[n]) === -1) keys.push(named.names[n]);
+                if (!cachedNamed) cachedNamed = _getNamedMap(items);
+                for (var n = 0; n < cachedNamed.names.length; n++) {
+                    if (keys.indexOf(cachedNamed.names[n]) === -1) keys.push(cachedNamed.names[n]);
                 }
                 var targetKeys = Object.getOwnPropertyNames(target);
                 for (var t = 0; t < targetKeys.length; t++) {
@@ -106,7 +128,7 @@
             getOwnPropertyDescriptor: function(target, prop) {
                 var own = Object.getOwnPropertyDescriptor(target, prop);
                 if (own) return own;
-                var items = getItemsFn() || [];
+                var items = getItems();
                 if (prop === 'length') {
                     return { value: items.length, writable: false, enumerable: false, configurable: true };
                 }
@@ -118,9 +140,9 @@
                         }
                         return undefined;
                     }
-                    var named = _getNamedMap(items);
-                    if (named.map.hasOwnProperty(prop)) {
-                        return { value: named.map[prop], writable: false, enumerable: false, configurable: true };
+                    if (!cachedNamed) cachedNamed = _getNamedMap(items);
+                    if (cachedNamed.map.hasOwnProperty(prop)) {
+                        return { value: cachedNamed.map[prop], writable: false, enumerable: false, configurable: true };
                     }
                 }
                 return Object.getOwnPropertyDescriptor(target, prop);
@@ -132,6 +154,18 @@
     function _createNodeList(getItemsFn) {
         var proto = (typeof globalThis.NodeList !== 'undefined') ? globalThis.NodeList.prototype : Object.prototype;
         var base = Object.create(proto);
+        var cachedItems = null;
+        var cachedVersion = -1;
+
+        function getItems() {
+            var curVer = (typeof globalThis !== 'undefined' && globalThis._domMutationVersion) || 0;
+            if (cachedItems !== null && cachedVersion === curVer) {
+                return cachedItems;
+            }
+            cachedItems = getItemsFn() || [];
+            cachedVersion = curVer;
+            return cachedItems;
+        }
 
         return new Proxy(base, {
             get: function(target, prop, receiver) {
@@ -141,12 +175,23 @@
                     if ('value' in desc) return desc.value;
                 }
                 if (prop === 'length') {
-                    return (getItemsFn() || []).length;
+                    // `length` is an accessor on NodeList.prototype in the spec, so a
+                    // tampered prototype (or a replaced one) must win over our default.
+                    var owner = Object.getPrototypeOf(target);
+                    while (owner) {
+                        var lengthDesc = Object.getOwnPropertyDescriptor(owner, 'length');
+                        if (lengthDesc) {
+                            if (typeof lengthDesc.get === 'function') return lengthDesc.get.call(receiver);
+                            if ('value' in lengthDesc) return lengthDesc.value;
+                        }
+                        owner = Object.getPrototypeOf(owner);
+                    }
+                    return getItems().length;
                 }
+                var items = getItems();
                 if (typeof prop === 'string') {
                     var idx = Number(prop);
                     if (Number.isInteger(idx) && idx >= 0 && String(idx) === prop) {
-                        var items = getItemsFn() || [];
                         return items[idx];
                     }
                 }
@@ -160,13 +205,13 @@
                 if (typeof prop === 'string') {
                     var idx = Number(prop);
                     if (Number.isInteger(idx) && idx >= 0 && String(idx) === prop) {
-                        return idx < (getItemsFn() || []).length;
+                        return idx < getItems().length;
                     }
                 }
                 return prop in target;
             },
             ownKeys: function(target) {
-                var items = getItemsFn() || [];
+                var items = getItems();
                 var keys = [];
                 for (var i = 0; i < items.length; i++) {
                     keys.push(String(i));
@@ -177,12 +222,12 @@
             getOwnPropertyDescriptor: function(target, prop) {
                 var own = Object.getOwnPropertyDescriptor(target, prop);
                 if (own) return own;
+                var items = getItems();
                 if (prop === 'length') {
-                    return { value: (getItemsFn() || []).length, writable: false, enumerable: false, configurable: true };
+                    return { value: items.length, writable: false, enumerable: false, configurable: true };
                 }
                 var idx = Number(prop);
                 if (Number.isInteger(idx) && idx >= 0 && String(idx) === prop) {
-                    var items = getItemsFn() || [];
                     if (idx < items.length) {
                         return { value: items[idx], writable: false, enumerable: true, configurable: true };
                     }
@@ -191,5 +236,5 @@
             }
         });
     }
-    try { globalThis._createHTMLCollection = _createHTMLCollection; } catch(e) {}
+    try { globalThis._createNodeList = _createNodeList; } catch(e) {}
 

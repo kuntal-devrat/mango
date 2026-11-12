@@ -85,10 +85,10 @@ pub fn calculate_inline_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32
                 ) = if let Some(s) = style {
                     let bold = crate::inline_flow::is_bold_weight(s.font_weight, s.font_size);
                     let ls = s
-                        .letter_spacing
+                        .letter_spacing()
                         .to_px(s.font_size, s.root_font_size, max_width);
                     let ws = s
-                        .word_spacing
+                        .word_spacing()
                         .to_px(s.font_size, s.root_font_size, max_width);
                     (
                         s.font_size,

@@ -7,13 +7,14 @@
 pub fn trim_allocator_memory() {
     #[cfg(not(target_env = "msvc"))]
     {
-        // SAFETY: Calling mi_collect is thread-safe and instructs mimalloc to release
-        // freed heap chunks back to the OS via madvise/VirtualFree.
-        unsafe extern "C" {
-            fn mi_collect(force: bool);
-        }
+        // SAFETY: Dynamically query for mi_collect if mimalloc is active in the process.
+        // This avoids linker errors in test harnesses where the global allocator is the system allocator.
         unsafe {
-            mi_collect(true);
+            let sym = libc::dlsym(libc::RTLD_DEFAULT, b"mi_collect\0".as_ptr() as *const _);
+            if !sym.is_null() {
+                let mi_collect: unsafe extern "C" fn(bool) = std::mem::transmute(sym);
+                mi_collect(true);
+            }
         }
     }
 

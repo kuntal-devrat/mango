@@ -95,6 +95,7 @@ pub struct JsRuntime {
     pub(crate) pending_nav: web_apis::SharedPendingNav,
     pub(crate) pending_open: web_apis::SharedPendingOpenWindow,
     pub(crate) pending_scroll: web_apis::SharedPendingScroll,
+    pub(crate) raf_pending: web_apis::SharedRafPending,
     /// Shared localStorage backing store — the browser may persist this to disk.
     pub local_storage: SharedLocalStorage,
     /// Shared sessionStorage backing store — tab-scoped, in-memory.
@@ -105,15 +106,15 @@ pub struct JsRuntime {
     pub(crate) layout_margins: dom_bindings::LayoutMargins,
     /// Cached parsed stylesheets for getComputedStyle.
     pub(crate) cached_stylesheets: dom_bindings::CachedStylesheets,
+    /// Current window/viewport scroll offset.
+    pub(crate) viewport_scroll: dom_bindings::ViewportScroll,
     /// On-demand layout provider callback invoked when measurement APIs query dirty DOM.
     pub(crate) layout_callback: dom_bindings::LayoutCallback,
+    /// Hit-test provider callback invoked when `document.elementFromPoint` queries geometry.
+    pub(crate) hit_test_callback: dom_bindings::HitTestCallback,
     /// Shared cookie jar backing `document.cookie` — owned by the browser so
     /// it can be persisted to the profile.
     pub(crate) cookie_jar: dom_bindings::CookieStore,
-    /// Set of DOM nodes currently in the `:hover` chain (target and its ancestors).
-    pub(crate) hovered_nodes: std::collections::HashSet<mango_html::dom::NodeId>,
-    /// Set of DOM nodes currently in the `:active` chain (target and its ancestors).
-    pub(crate) active_nodes: std::collections::HashSet<mango_html::dom::NodeId>,
     /// Thread-safe manager for Web Workers.
     pub worker_manager: crate::worker::WorkerManager,
     /// Thread-safe manager for WebSockets.
@@ -273,10 +274,13 @@ impl JsRuntime {
         let pending_nav: web_apis::SharedPendingNav = Rc::new(RefCell::new(None));
         let pending_open: web_apis::SharedPendingOpenWindow = Rc::new(RefCell::new(None));
         let pending_scroll: web_apis::SharedPendingScroll = Rc::new(RefCell::new(None));
+        let raf_pending: web_apis::SharedRafPending = Rc::new(std::cell::Cell::new(false));
         let layout_bounds = dom_bindings::LayoutBounds::new();
         let layout_margins = dom_bindings::LayoutMargins::new();
         let cached_stylesheets = dom_bindings::CachedStylesheets::new();
+        let viewport_scroll: dom_bindings::ViewportScroll = Rc::new(RefCell::new((0.0, 0.0)));
         let layout_callback: dom_bindings::LayoutCallback = Rc::new(RefCell::new(None));
+        let hit_test_callback: dom_bindings::HitTestCallback = Rc::new(RefCell::new(None));
         let worker_manager = crate::worker::WorkerManager::new();
         let ws_manager = mango_net::WebSocketManager::new();
         let broadcast_channel_hub = crate::broadcast_channel::BroadcastChannelHub::new();
@@ -289,7 +293,10 @@ impl JsRuntime {
             deno_core::v8::V8::set_flags_from_string("--max-old-space-size=1024 --expose-gc");
         });
 
+        let snapshot = crate::runtime::snapshot::get_or_create_v8_snapshot();
+
         let mut runtime = deno_core::JsRuntime::new(deno_core::RuntimeOptions {
+            startup_snapshot: Some(snapshot),
             extensions: vec![crate::ops::init_extension()],
             // A page isolate is a bounded execution resource (1 GB ceiling).
             create_params: Some(
@@ -316,12 +323,15 @@ impl JsRuntime {
             state.put(pending_nav.clone());
             state.put(pending_open.clone());
             state.put(pending_scroll.clone());
+            state.put(raf_pending.clone());
             state.put(crate::ops::web::OpLocalStorage(local_storage.clone()));
             state.put(crate::ops::web::OpSessionStorage(session_storage.clone()));
             state.put(layout_bounds.clone());
             state.put(layout_margins.clone());
             state.put(cached_stylesheets.clone());
+            state.put(viewport_scroll.clone());
             state.put(layout_callback.clone());
+            state.put(hit_test_callback.clone());
             state.put(cookie_jar.clone());
             state.put(worker_manager.clone());
             state.put(ws_manager.clone());
@@ -331,31 +341,77 @@ impl JsRuntime {
             state.put(crate::ops::dom::PageUrl(page_url.to_string()));
         }
 
-        // Install prelude, DOM shim, and Web APIs shim. `JsRuntime::new`
+        // Initialize page location and viewport dimensions from snapshot. `JsRuntime::new`
         // leaves the isolate entered; keep that balanced even on panic.
         {
             let _isolate_guard = IsolateExitGuard::new(runtime.v8_isolate());
-            if let Err(e) = runtime.execute_script("<prelude>", crate::ops::PRELUDE_JS) {
-                eprintln!("Failed to install Mango prelude: {e}");
-                panic!("Failed to install Mango prelude: {e}");
-            }
-            if let Err(e) = runtime.execute_script("<dom_shim>", crate::dom_bindings::DOM_SHIM) {
-                eprintln!("Failed to install Mango DOM shim: {e}");
-                panic!("Failed to install Mango DOM shim: {e}");
-            }
-            let web_shim = crate::web_apis::build_web_apis_shim(page_url);
-            if let Err(e) = runtime.execute_script("<web_apis>", web_shim) {
-                eprintln!("Failed to install Mango Web APIs shim: {e}");
-                panic!("Failed to install Mango Web APIs shim: {e}");
-            }
 
-            // Set viewport width and height
-            let _ = runtime.execute_script(
-                "<viewport>",
-                format!(
-                    "globalThis.innerWidth = {viewport_width}; globalThis.innerHeight = {viewport_height}; if (typeof globalThis.window !== 'undefined') {{ globalThis.window.innerWidth = {viewport_width}; globalThis.window.innerHeight = {viewport_height}; }}"
-                ),
+            let safe_url = page_url.replace('\\', "\\\\").replace('"', "\\\"");
+            let init_script = format!(
+                r#"if (typeof _mangoSetLocation === 'function') _mangoSetLocation("{safe_url}");
+globalThis.innerWidth = {viewport_width};
+globalThis.innerHeight = {viewport_height};
+if (typeof globalThis.window !== 'undefined') {{
+    globalThis.window.innerWidth = {viewport_width};
+    globalThis.window.innerHeight = {viewport_height};
+}}
+(function() {{
+    if (typeof Window !== 'undefined' && Window.prototype && typeof EventTarget !== 'undefined' && EventTarget.prototype) {{
+        var _inLookup = false;
+        var _wp = new Proxy(EventTarget.prototype, {{
+            has: function(t, p) {{
+                if (_inLookup) return p in t;
+                if (typeof p === 'string' && p.length > 0 && typeof document !== 'undefined') {{
+                    if (p in t) return true;
+                    if (p.charCodeAt(0) === 95) return false;
+                    _inLookup = true;
+                    try {{
+                        if (typeof document.getElementById === 'function') {{
+                            var el = document.getElementById(p);
+                            if (el) {{ _inLookup = false; return true; }}
+                        }}
+                        if (typeof document.getElementsByName === 'function') {{
+                            var l = document.getElementsByName(p);
+                            if (l && l.length > 0) {{ _inLookup = false; return true; }}
+                        }}
+                    }} catch(e) {{}}
+                    finally {{ _inLookup = false; }}
+                }}
+                return p in t;
+            }},
+            get: function(t, p, r) {{
+                if (_inLookup) return Reflect.get(t, p, r);
+                if (typeof p === 'string' && p.length > 0 && typeof document !== 'undefined') {{
+                    if (p in t) return Reflect.get(t, p, r);
+                    if (p.charCodeAt(0) === 95) return undefined;
+                    _inLookup = true;
+                    try {{
+                        if (typeof document.getElementById === 'function') {{
+                            var el = document.getElementById(p);
+                            if (el) {{ _inLookup = false; return el; }}
+                        }}
+                        if (typeof document.getElementsByName === 'function') {{
+                            var l = document.getElementsByName(p);
+                            if (l && l.length > 0) {{
+                                _inLookup = false;
+                                return l.length === 1 ? l[0] : l;
+                            }}
+                        }}
+                    }} catch(e) {{}}
+                    finally {{ _inLookup = false; }}
+                }}
+                return Reflect.get(t, p, r);
+            }}
+        }});
+        try {{
+            Object.setPrototypeOf(Window.prototype, _wp);
+        }} catch(e) {{}}
+    }}
+}})();"#
             );
+            if let Err(e) = runtime.execute_script("<init>", init_script) {
+                eprintln!("Failed to initialize Mango page globals: {e}");
+            }
         }
 
         Self {
@@ -368,15 +424,16 @@ impl JsRuntime {
             pending_nav,
             pending_open,
             pending_scroll,
+            raf_pending,
             local_storage,
             session_storage,
             layout_bounds,
             layout_margins,
             cached_stylesheets,
+            viewport_scroll,
             layout_callback,
+            hit_test_callback,
             cookie_jar,
-            hovered_nodes: std::collections::HashSet::new(),
-            active_nodes: std::collections::HashSet::new(),
             worker_manager,
             ws_manager,
             broadcast_channel_hub,

@@ -19,7 +19,7 @@
                 this.setAttribute('draggable', val ? 'true' : 'false');
             },
             // <dialog> surface
-            get open() { return this.hasAttribute('open'); },
+            get open() { return this.hasAttributeNS ? this.hasAttributeNS(null, 'open') : this.hasAttribute('open'); },
             set open(val) {
                 if (val) this.setAttribute('open', '');
                 else this.removeAttribute('open');
@@ -286,8 +286,7 @@
             get __shady_native_childNodes() { return this.childNodes; },
             insertAdjacentElement: function(position, element) {
                 var pos = String(position).toLowerCase();
-                var parentId = _getParent(this._nodeId);
-                var parentObj = parentId !== null ? _wrapElement(parentId) : null;
+                var parentObj = this.parentNode;
                 if (pos === 'beforeend') {
                     this.appendChild(element);
                 } else if (pos === 'afterbegin') {
@@ -314,8 +313,7 @@
                 }
                 var container = _wrapElement(_createFragment());
                 container.innerHTML = String(html);
-                var parentId = _getParent(this._nodeId);
-                var parentObj = parentId !== null ? _wrapElement(parentId) : null;
+                var parentObj = this.parentNode;
                 if (pos === 'beforeend') {
                     this.appendChild(container);
                 } else if (pos === 'afterbegin') {
@@ -329,90 +327,25 @@
                 }
             },
             insertAdjacentText: function(position, text) {
+                var pos = String(position).toLowerCase();
+                if (pos !== 'beforebegin' && pos !== 'afterbegin' && pos !== 'beforeend' && pos !== 'afterend') {
+                    var err = typeof DOMException !== 'undefined' ? new DOMException("The value provided ('" + position + "') is not one of 'beforebegin', 'afterbegin', 'beforeend', or 'afterend'.", "SyntaxError") : new SyntaxError("The value provided ('" + position + "') is not one of 'beforebegin', 'afterbegin', 'beforeend', or 'afterend'.");
+                    err.name = "SyntaxError";
+                    throw err;
+                }
                 var node = _wrapElement(_origCTN(String(text)));
-                return this.insertAdjacentElement(position, node);
-            },
-            setAttribute: function(name, value) {
-                var oldVal = _getAttribute(this._nodeId, name);
-                _setAttribute(this._nodeId, name, String(value));
-                var lower = String(name).toLowerCase();
-                if (lower === 'style' && this._style && !this._style._syncing) {
-                    this._style._syncing = true;
-                    try { this._style.cssText = String(value); } finally { this._style._syncing = false; }
+                var parentObj = this.parentNode;
+                if (pos === 'beforeend') {
+                    this.appendChild(node);
+                } else if (pos === 'afterbegin') {
+                    this.insertBefore(node, this.firstChild);
+                } else if (pos === 'beforebegin') {
+                    if (!parentObj) return;
+                    parentObj.insertBefore(node, this);
+                } else if (pos === 'afterend') {
+                    if (!parentObj) return;
+                    parentObj.insertBefore(node, this.nextSibling);
                 }
-                if (lower === 'id') {
-                    var idVal = String(value);
-                    if (idVal && !(idVal in globalThis)) {
-                        var self = this;
-                        try {
-                            Object.defineProperty(globalThis, idVal, {
-                                get: function() { return self; },
-                                configurable: true,
-                                enumerable: false
-                            });
-                        } catch (e) {}
-                    }
-                }
-                if (this.tagName && this.tagName.toLowerCase() === 'canvas') {
-                    if (lower === 'width' || lower === 'height') {
-                        _canvasResize(this._nodeId, this.width, this.height);
-                    }
-                }
-                _invokeAttributeChangedCallback(this, String(name), oldVal, String(value));
-                if (typeof globalThis !== 'undefined' && globalThis._reportDOMMutation) {
-                    globalThis._reportDOMMutation({
-                        type: 'attributes',
-                        target: this,
-                        attributeName: String(name),
-                        oldValue: oldVal
-                    });
-                }
-            },
-            getAttribute: function(name) { return _getAttribute(this._nodeId, name); },
-            hasAttribute: function(name) { return _getAttribute(this._nodeId, name) !== null; },
-            removeAttribute: function(name) {
-                var oldVal = _getAttribute(this._nodeId, name);
-                _removeAttribute(this._nodeId, name);
-                if (this._nsAttrs) delete this._nsAttrs[name];
-                var lower = String(name).toLowerCase();
-                if (lower === 'style' && this._style && !this._style._syncing) {
-                    this._style._syncing = true;
-                    try { this._style.cssText = ""; } finally { this._style._syncing = false; }
-                }
-                if (oldVal !== null) {
-                    _invokeAttributeChangedCallback(this, String(name), oldVal, null);
-                }
-                if (typeof globalThis !== 'undefined' && globalThis._reportDOMMutation) {
-                    globalThis._reportDOMMutation({
-                        type: 'attributes',
-                        target: this,
-                        attributeName: String(name),
-                        oldValue: oldVal
-                    });
-                }
-            },
-            getAttributeNS: function(ns, localName) {
-                var a = this.getAttributeNodeNS ? this.getAttributeNodeNS(ns, localName) : null;
-                return a ? a.value : null;
-            },
-            setAttributeNS: function(ns, name, value) {
-                if (arguments.length < 3) throw new TypeError("Failed to execute 'setAttributeNS': 3 arguments required");
-                if (!this._nsAttrs) this._nsAttrs = {};
-                var info = (typeof _validateAndExtractNamespace === 'function')
-                    ? _validateAndExtractNamespace(ns, name)
-                    : { namespaceURI: ns || null, prefix: (String(name).indexOf(':') !== -1 ? String(name).split(':')[0] : null), localName: (String(name).indexOf(':') !== -1 ? String(name).split(':')[1] : String(name)), qualifiedName: String(name) };
-                this._nsAttrs[info.qualifiedName] = { namespaceURI: info.namespaceURI, prefix: info.prefix, localName: info.localName, value: String(value) };
-                this.setAttribute(info.qualifiedName, value);
-            },
-            removeAttributeNS: function(ns, localName) {
-                var a = this.getAttributeNodeNS ? this.getAttributeNodeNS(ns, localName) : null;
-                if (a) {
-                    if (this._nsAttrs) delete this._nsAttrs[a.name];
-                    this.removeAttribute(a.name);
-                }
-            },
-            hasAttributeNS: function(ns, localName) {
-                return (this.getAttributeNodeNS ? this.getAttributeNodeNS(ns, localName) : null) !== null;
             },
             get shadowRoot() {
                 if (this._shadowRootInstance !== undefined) {
@@ -428,13 +361,11 @@
                     Object.defineProperty(sr, 'adoptedStyleSheets', {
                         get: function() { return this._adoptedStyleSheets; },
                         set: function(sheets) {
-                            if (!Array.isArray(sheets)) throw new TypeError("adoptedStyleSheets must be an Array");
-                            for (var i = 0; i < sheets.length; i++) {
-                                if (!(sheets[i] instanceof globalThis.CSSStyleSheet)) {
-                                    throw new TypeError("Items in adoptedStyleSheets must be CSSStyleSheet instances");
-                                }
+                            if (typeof globalThis._setAdoptedForTarget === 'function') {
+                                globalThis._setAdoptedForTarget(this, sheets);
+                            } else {
+                                this._adoptedStyleSheets = sheets.slice();
                             }
-                            this._adoptedStyleSheets = sheets.slice();
                         },
                         configurable: true,
                         enumerable: true
@@ -473,13 +404,11 @@
                 Object.defineProperty(sr, 'adoptedStyleSheets', {
                     get: function() { return this._adoptedStyleSheets; },
                     set: function(sheets) {
-                        if (!Array.isArray(sheets)) throw new TypeError("adoptedStyleSheets must be an Array");
-                        for (var i = 0; i < sheets.length; i++) {
-                            if (!(sheets[i] instanceof globalThis.CSSStyleSheet)) {
-                                throw new TypeError("Items in adoptedStyleSheets must be CSSStyleSheet instances");
-                            }
+                        if (typeof globalThis._setAdoptedForTarget === 'function') {
+                            globalThis._setAdoptedForTarget(this, sheets);
+                        } else {
+                            this._adoptedStyleSheets = sheets.slice();
                         }
-                        this._adoptedStyleSheets = sheets.slice();
                     },
                     configurable: true,
                     enumerable: true
@@ -495,7 +424,7 @@
                     if (srId) sr = _wrapElement(srId);
                 }
                 if (!sr) return null;
-                var slotName = this.getAttribute ? (this.getAttribute('slot') || '') : '';
+                var slotName = this.slot || (this.getAttributeNS ? (this.getAttributeNS(null, 'slot') || '') : (this.getAttribute ? (this.getAttribute('slot') || '') : ''));
                 var slots = sr.querySelectorAll ? sr.querySelectorAll('slot') : [];
                 for (var i = 0; i < slots.length; i++) {
                     var s = slots[i];
@@ -532,7 +461,7 @@
                     for (var i = 0; i < host.childNodes.length; i++) {
                         var child = host.childNodes[i];
                         if (child.nodeType === 1) { // Element
-                            var childSlot = (child.getAttribute && child.getAttribute('slot')) || '';
+                            var childSlot = child.slot || (child.getAttributeNS ? (child.getAttributeNS(null, 'slot') || '') : (child.getAttribute ? (child.getAttribute('slot') || '') : ''));
                             if (childSlot === slotName) {
                                 assigned.push(child);
                             }
@@ -622,6 +551,12 @@
                 return off;
             },
             animate: function(keyframes, options) {
+                if (typeof globalThis._elementAnimate === 'function') {
+                    return globalThis._elementAnimate(this, keyframes, options);
+                }
+                if (typeof globalThis.Animation === 'function') {
+                    return new globalThis.Animation();
+                }
                 return {
                     play: function() {},
                     pause: function() {},
@@ -636,6 +571,18 @@
                     oncancel: null,
                     finished: (typeof Promise !== 'undefined') ? Promise.resolve(this) : null
                 };
+            },
+            getAnimations: function() {
+                return (this._animations || []).filter(function(a) { return a.playState !== 'idle'; });
+            },
+            matchContainer: function(input) {
+                if (typeof globalThis._elementMatchContainer === 'function') {
+                    return globalThis._elementMatchContainer(this, input);
+                }
+                if (typeof Element !== 'undefined' && Element.prototype && Element.prototype.matchContainer) {
+                    return Element.prototype.matchContainer.call(this, input);
+                }
+                throw new TypeError("matchContainer is not implemented");
             },
             get popover() {
                 var attr = this.getAttribute('popover');
@@ -670,10 +617,15 @@
                 globalThis._popoverStack = globalThis._popoverStack || [];
                 if (this.popover === 'auto') {
                     var toClose = [];
+                    var anchorId = this.getAttribute('anchor');
+                    var anchorEl = anchorId ? (typeof document !== 'undefined' ? document.getElementById(anchorId) : null) : null;
                     for (var i = globalThis._popoverStack.length - 1; i >= 0; i--) {
                         var p = globalThis._popoverStack[i];
-                        if (p && p.popover === 'auto' && !p.contains(this)) {
-                            toClose.push(p);
+                        if (p && p.popover === 'auto') {
+                            var isAncestor = p.contains(this) || (anchorEl && p.contains(anchorEl));
+                            if (!isAncestor) {
+                                toClose.push(p);
+                            }
                         }
                     }
                     for (var i = 0; i < toClose.length; i++) {

@@ -64,15 +64,39 @@ impl<'a> RuleIndex<'a> {
                     }
                 }
                 Rule::Container(container_rule) => {
+                    let initial_scope: Arc<[ScopeDef<'a>]> = if let Some(scop_id) = scoping_element
+                    {
+                        Arc::from([ScopeDef {
+                            root: None,
+                            limit: None,
+                            scoping_element: Some(scop_id),
+                        }])
+                    } else {
+                        Arc::from([])
+                    };
                     for style_rule in &container_rule.rules {
                         *order += 1;
+                        let expanded_declarations = crate::cascade::types::expand_rule_declarations(
+                            &style_rule.declarations,
+                        );
                         self.container_rules.push(IndexedContainerRule {
                             name: container_rule.name.clone(),
                             query: container_rule.query.clone(),
                             style_rule,
                             origin,
                             source_order: *order,
+                            expanded_declarations,
+                            layer_path: Arc::from([]),
+                            scope_chain: initial_scope.clone(),
                         });
+                    }
+                }
+                Rule::Import(import) => {
+                    if let Some(ref lname) = import.layer {
+                        let _ = self.resolve_layer_path(
+                            if lname.is_empty() { None } else { Some(lname.as_str()) },
+                            &[],
+                        );
                     }
                 }
                 Rule::Property(prop_rule) => {
@@ -200,12 +224,18 @@ impl<'a> RuleIndex<'a> {
                 Rule::Container(container_rule) => {
                     for style_rule in &container_rule.rules {
                         *order += 1;
+                        let expanded_declarations = crate::cascade::types::expand_rule_declarations(
+                            &style_rule.declarations,
+                        );
                         self.container_rules.push(IndexedContainerRule {
                             name: container_rule.name.clone(),
                             query: container_rule.query.clone(),
                             style_rule,
                             origin,
                             source_order: *order,
+                            expanded_declarations,
+                            layer_path: layer_path.clone(),
+                            scope_chain: scope_chain.clone(),
                         });
                     }
                 }
@@ -341,6 +371,32 @@ impl<'a> RuleIndex<'a> {
                         scoping_element,
                     );
                 }
+                Rule::Container(container_rule) => {
+                    for style_rule in &container_rule.rules {
+                        *order += 1;
+                        let expanded_declarations = crate::cascade::types::expand_rule_declarations(
+                            &style_rule.declarations,
+                        );
+                        self.container_rules.push(IndexedContainerRule {
+                            name: container_rule.name.clone(),
+                            query: container_rule.query.clone(),
+                            style_rule,
+                            origin,
+                            source_order: *order,
+                            expanded_declarations,
+                            layer_path: layer_path.clone(),
+                            scope_chain: scope_chain.clone(),
+                        });
+                    }
+                }
+                Rule::Keyframes(kf) => {
+                    *order += 1;
+                    self.add_keyframes_rule(kf, layer_path.clone(), *order);
+                }
+                Rule::Property(prop_rule) => {
+                    *order += 1;
+                    self.add_property_rule(prop_rule, layer_path.clone(), *order);
+                }
                 _ => {}
             }
         }
@@ -356,8 +412,30 @@ impl<'a> RuleIndex<'a> {
     ) {
         *order += 1;
         let rule_order = *order;
+        let expanded_declarations =
+            crate::cascade::types::expand_rule_declarations(&style_rule.declarations);
 
         for complex_sel in &style_rule.selectors.selectors {
+            for s in complex_sel.head.simple_selectors.iter().chain(
+                complex_sel
+                    .tail
+                    .iter()
+                    .flat_map(|(_, c)| c.simple_selectors.iter()),
+            ) {
+                if let crate::selectors::SimpleSelector::PseudoClass(p) = s {
+                    let plower = p.to_ascii_lowercase();
+                    if plower.starts_with("first-") {
+                        self.has_first_rules = true;
+                    } else if plower.starts_with("last-") {
+                        self.has_last_rules = true;
+                    } else if plower.starts_with("nth-") {
+                        self.has_nth_rules = true;
+                    } else if plower == "empty" {
+                        self.has_empty_rules = true;
+                    }
+                }
+            }
+
             let subject = if let Some((_, compound)) = complex_sel.tail.last() {
                 compound
             } else {
@@ -370,6 +448,7 @@ impl<'a> RuleIndex<'a> {
                 source_order: rule_order,
                 layer_path: layer_path.clone(),
                 scope_chain: scope_chain.clone(),
+                expanded_declarations: expanded_declarations.clone(),
             };
 
             // 1. Check if subject targets a pseudo-element
@@ -604,6 +683,7 @@ impl<'a> RuleIndex<'a> {
                 source_order: rule_order,
                 layer_path: layer_path.clone(),
                 scope_chain: scope_chain.clone(),
+                expanded_declarations,
             });
         }
     }

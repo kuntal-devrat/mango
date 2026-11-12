@@ -124,7 +124,7 @@ pub(crate) fn apply_background_image(style: &mut ComputedStyle, val: &Value) {
             let mut grad = (**g).clone();
             grad.resolve_current_color(style.color);
             grad.resolve_var_colors(&style.custom_properties);
-            style.background_gradient = Some(grad.clone());
+            style.rare_box_mut().background_gradient = Some(grad.clone());
             style.background_layers = vec![BackgroundLayer {
                 gradient: Some(Box::new(grad)),
                 repeat: style.background_repeat,
@@ -160,13 +160,17 @@ pub(crate) fn apply_background_image(style: &mut ComputedStyle, val: &Value) {
             }
             if let Some(first) = layers.first() {
                 style.background_image = first.image.clone();
-                style.background_gradient = first.gradient.as_ref().map(|g| (**g).clone());
+                style.rare_box_mut().background_gradient =
+                    first.gradient.as_ref().map(|g| (**g).clone());
             }
             style.background_layers = layers;
         }
         Value::Keyword(k) if k.eq_ignore_ascii_case("none") => {
             style.background_image = None;
-            style.background_gradient = None;
+            if let Some(rare) = &mut style.rare_box {
+                let b = std::sync::Arc::make_mut(rare);
+                b.background_gradient = None;
+            }
             style.background_layers.clear();
         }
         _ => {}
@@ -239,6 +243,36 @@ pub(crate) fn parse_box_shadow_from_values(items: &[Value]) -> Option<BoxShadow>
     }
 }
 
+fn resolve_dynamic_color_str(s: &str, current_color: Color, font_size: f32) -> Option<Color> {
+    if let Some(c) = Value::parse_color(s) {
+        return Some(c);
+    }
+    let mut resolved = s.to_string();
+    if resolved.contains("currentColor") || resolved.contains("currentcolor") {
+        let cur_str = crate::values::color::format_color_css(&current_color);
+        resolved = resolved.replace("currentColor", &cur_str).replace("currentcolor", &cur_str);
+    }
+    if resolved.contains("em") {
+        let mut out = String::with_capacity(resolved.len());
+        let mut rest = resolved.as_str();
+        while let Some(idx) = rest.find("em") {
+            let before = &rest[..idx];
+            let num_start = before.rfind(|c: char| !c.is_numeric() && c != '.' && c != '-').map(|i| i + 1).unwrap_or(0);
+            if let Ok(num) = before[num_start..].parse::<f32>() {
+                out.push_str(&before[..num_start]);
+                out.push_str(&format!("{:.4}px", num * font_size));
+                rest = &rest[idx + 2..];
+            } else {
+                out.push_str(&rest[..idx + 2]);
+                rest = &rest[idx + 2..];
+            }
+        }
+        out.push_str(rest);
+        resolved = out;
+    }
+    Value::parse_color(&resolved)
+}
+
 /// Pre-applies early color so `currentColor` resolves accurately for subsequent properties.
 pub(crate) fn pre_apply_color(
     style: &mut ComputedStyle,
@@ -252,7 +286,8 @@ pub(crate) fn pre_apply_color(
         if let Value::Color(c) = val {
             style.color = *c;
         } else if let Value::Keyword(s) | Value::String(s) = val {
-            if let Some(c) = Value::parse_color(s) {
+            let cur = parent_style.map(|p| p.color).unwrap_or(style.color);
+            if let Some(c) = resolve_dynamic_color_str(s, cur, style.font_size) {
                 style.color = c;
             }
         } else if is_current_color(val)
@@ -332,7 +367,8 @@ pub(crate) fn apply_colors_bg_property(
             if let Value::Color(c) = val {
                 style.color = *c;
             } else if let Value::Keyword(s) | Value::String(s) = val {
-                if let Some(c) = Value::parse_color(s) {
+                let cur = parent_style.map(|p| p.color).unwrap_or(style.color);
+                if let Some(c) = resolve_dynamic_color_str(s, cur, style.font_size) {
                     style.color = c;
                 }
             } else if is_current_color(val)
@@ -345,7 +381,7 @@ pub(crate) fn apply_colors_bg_property(
             if let Value::Color(c) = val {
                 style.background_color = *c;
             } else if let Value::Keyword(s) | Value::String(s) = val {
-                if let Some(c) = Value::parse_color(s) {
+                if let Some(c) = resolve_dynamic_color_str(s, style.color, style.font_size) {
                     style.background_color = c;
                 }
             } else if is_current_color(val) {
@@ -358,7 +394,7 @@ pub(crate) fn apply_colors_bg_property(
             } else if let Value::Keyword(s) | Value::String(s) = val {
                 if s.eq_ignore_ascii_case("none") {
                     style.fill = None;
-                } else if let Some(c) = Value::parse_color(s) {
+                } else if let Some(c) = resolve_dynamic_color_str(s, style.color, style.font_size) {
                     style.fill = Some(c);
                 }
             } else if is_current_color(val) {
@@ -371,7 +407,7 @@ pub(crate) fn apply_colors_bg_property(
             } else if let Value::Keyword(s) | Value::String(s) = val {
                 if s.eq_ignore_ascii_case("none") {
                     style.stroke = None;
-                } else if let Some(c) = Value::parse_color(s) {
+                } else if let Some(c) = resolve_dynamic_color_str(s, style.color, style.font_size) {
                     style.stroke = Some(c);
                 }
             } else if is_current_color(val) {
@@ -384,10 +420,12 @@ pub(crate) fn apply_colors_bg_property(
                 let mut grad = (**g).clone();
                 grad.resolve_current_color(style.color);
                 grad.resolve_var_colors(&style.custom_properties);
-                style.background_gradient = Some(grad);
+                style.rare_box_mut().background_gradient = Some(grad);
             }
             Value::Keyword(k) if k.eq_ignore_ascii_case("none") => {
-                style.background_gradient = None;
+                if let Some(rare) = &mut style.rare_box {
+                    std::sync::Arc::make_mut(rare).background_gradient = None;
+                }
             }
             _ => {}
         },
@@ -426,6 +464,7 @@ pub(crate) fn apply_colors_bg_property(
                 _ => {}
             },
             Value::List(items) => {
+                let layers = &mut style.background_layers;
                 for (i, it) in items.iter().enumerate() {
                     let rep = match it {
                         Value::BackgroundRepeat(r) => Some(*r),
@@ -439,9 +478,9 @@ pub(crate) fn apply_colors_bg_property(
                         _ => None,
                     };
                     if let Some(r) = rep
-                        && i < style.background_layers.len()
+                        && i < layers.len()
                     {
-                        style.background_layers[i].repeat = r;
+                        layers[i].repeat = r;
                     }
                 }
             }
@@ -479,6 +518,7 @@ pub(crate) fn apply_colors_bg_property(
                 }
             }
             Value::List(items) => {
+                let layers = &mut style.background_layers;
                 for (i, it) in items.iter().enumerate() {
                     let att = match it {
                         Value::BackgroundAttachment(a) => Some(*a),
@@ -486,12 +526,12 @@ pub(crate) fn apply_colors_bg_property(
                         _ => None,
                     };
                     if let Some(a) = att
-                        && i < style.background_layers.len()
+                        && i < layers.len()
                     {
-                        style.background_layers[i].attachment = a;
+                        layers[i].attachment = a;
                     }
                 }
-                if let Some(first) = style.background_layers.first() {
+                if let Some(first) = layers.first() {
                     style.background_attachment = first.attachment;
                 }
             }
@@ -513,6 +553,7 @@ pub(crate) fn apply_colors_bg_property(
                 }
             }
             Value::List(items) => {
+                let layers = &mut style.background_layers;
                 for (i, it) in items.iter().enumerate() {
                     let cl = match it {
                         Value::BackgroundClip(c) => Some(*c),
@@ -520,12 +561,12 @@ pub(crate) fn apply_colors_bg_property(
                         _ => None,
                     };
                     if let Some(c) = cl
-                        && i < style.background_layers.len()
+                        && i < layers.len()
                     {
-                        style.background_layers[i].clip = c;
+                        layers[i].clip = c;
                     }
                 }
-                if let Some(first) = style.background_layers.first() {
+                if let Some(first) = layers.first() {
                     style.background_clip = first.clip;
                 }
             }
@@ -556,32 +597,34 @@ pub(crate) fn apply_colors_bg_property(
             _ => {}
         },
         "mask-composite" | "-webkit-mask-composite" => match val {
-            Value::MaskComposite(mc) => style.mask_composite = *mc,
+            Value::MaskComposite(mc) => style.rare_box_mut().mask_composite = *mc,
             Value::Keyword(k) => {
                 if let Some(mc) = MaskComposite::parse(k) {
-                    style.mask_composite = mc;
+                    style.rare_box_mut().mask_composite = mc;
                 }
             }
             _ => {}
         },
         "mask-image" | "-webkit-mask-image" => match val {
-            Value::Url(url) => style.mask_image = Some(url.clone()),
-            Value::String(url) => style.mask_image = Some(url.clone()),
+            Value::Url(url) => style.rare_box_mut().mask_image = Some(url.clone()),
+            Value::String(url) => style.rare_box_mut().mask_image = Some(url.clone()),
             Value::Keyword(k) if k.eq_ignore_ascii_case("none") => {
-                style.mask_image = None;
+                if let Some(rare) = &mut style.rare_box {
+                    std::sync::Arc::make_mut(rare).mask_image = None;
+                }
             }
             _ => {}
         },
         "mask-size" | "-webkit-mask-size" => match val {
-            Value::BackgroundSize(s) => style.mask_size = Some(*s),
+            Value::BackgroundSize(s) => style.rare_box_mut().mask_size = Some(*s),
             Value::Keyword(k) => match k.to_ascii_lowercase().as_str() {
-                "auto" => style.mask_size = Some(BackgroundSize::Auto),
-                "cover" => style.mask_size = Some(BackgroundSize::Cover),
-                "contain" => style.mask_size = Some(BackgroundSize::Contain),
+                "auto" => style.rare_box_mut().mask_size = Some(BackgroundSize::Auto),
+                "cover" => style.rare_box_mut().mask_size = Some(BackgroundSize::Cover),
+                "contain" => style.rare_box_mut().mask_size = Some(BackgroundSize::Contain),
                 _ => {}
             },
             Value::Length(len) => {
-                style.mask_size = Some(BackgroundSize::Explicit(*len, Length::Auto))
+                style.rare_box_mut().mask_size = Some(BackgroundSize::Explicit(*len, Length::Auto))
             }
             Value::List(items) if items.len() >= 2 => {
                 let w = match &items[0] {
@@ -592,31 +635,31 @@ pub(crate) fn apply_colors_bg_property(
                     Value::Length(len) => *len,
                     _ => Length::Auto,
                 };
-                style.mask_size = Some(BackgroundSize::Explicit(w, h));
+                style.rare_box_mut().mask_size = Some(BackgroundSize::Explicit(w, h));
             }
             _ => {}
         },
         "mask-repeat" | "-webkit-mask-repeat" => match val {
-            Value::BackgroundRepeat(r) => style.mask_repeat = Some(*r),
+            Value::BackgroundRepeat(r) => style.rare_box_mut().mask_repeat = Some(*r),
             Value::Keyword(k) => match k.to_ascii_lowercase().as_str() {
-                "repeat" => style.mask_repeat = Some(BackgroundRepeat::Repeat),
-                "repeat-x" => style.mask_repeat = Some(BackgroundRepeat::RepeatX),
-                "repeat-y" => style.mask_repeat = Some(BackgroundRepeat::RepeatY),
-                "no-repeat" => style.mask_repeat = Some(BackgroundRepeat::NoRepeat),
+                "repeat" => style.rare_box_mut().mask_repeat = Some(BackgroundRepeat::Repeat),
+                "repeat-x" => style.rare_box_mut().mask_repeat = Some(BackgroundRepeat::RepeatX),
+                "repeat-y" => style.rare_box_mut().mask_repeat = Some(BackgroundRepeat::RepeatY),
+                "no-repeat" => style.rare_box_mut().mask_repeat = Some(BackgroundRepeat::NoRepeat),
                 _ => {}
             },
             _ => {}
         },
         "mask-position" | "-webkit-mask-position" => {
             if let Some(pos) = parse_position_val(val) {
-                style.mask_position = Some(pos);
+                style.rare_box_mut().mask_position = Some(pos);
             }
         }
         "mask-mode" | "-webkit-mask-mode" => match val {
-            Value::MaskMode(mm) => style.mask_mode = *mm,
+            Value::MaskMode(mm) => style.rare_box_mut().mask_mode = *mm,
             Value::Keyword(k) => {
                 if let Some(mm) = crate::values::MaskMode::parse(k) {
-                    style.mask_mode = mm;
+                    style.rare_box_mut().mask_mode = mm;
                 }
             }
             _ => {}
@@ -627,7 +670,7 @@ pub(crate) fn apply_colors_bg_property(
             if let Value::Color(c) = val {
                 style.border_top_color = *c;
             } else if let Value::Keyword(s) | Value::String(s) = val {
-                if let Some(c) = Value::parse_color(s) {
+                if let Some(c) = resolve_dynamic_color_str(s, style.color, style.font_size) {
                     style.border_top_color = c;
                 }
             } else if is_current_color(val) {
@@ -638,7 +681,7 @@ pub(crate) fn apply_colors_bg_property(
             if let Value::Color(c) = val {
                 style.border_right_color = *c;
             } else if let Value::Keyword(s) | Value::String(s) = val {
-                if let Some(c) = Value::parse_color(s) {
+                if let Some(c) = resolve_dynamic_color_str(s, style.color, style.font_size) {
                     style.border_right_color = c;
                 }
             } else if is_current_color(val) {
@@ -649,7 +692,7 @@ pub(crate) fn apply_colors_bg_property(
             if let Value::Color(c) = val {
                 style.border_bottom_color = *c;
             } else if let Value::Keyword(s) | Value::String(s) = val {
-                if let Some(c) = Value::parse_color(s) {
+                if let Some(c) = resolve_dynamic_color_str(s, style.color, style.font_size) {
                     style.border_bottom_color = c;
                 }
             } else if is_current_color(val) {
@@ -660,7 +703,7 @@ pub(crate) fn apply_colors_bg_property(
             if let Value::Color(c) = val {
                 style.border_left_color = *c;
             } else if let Value::Keyword(s) | Value::String(s) = val {
-                if let Some(c) = Value::parse_color(s) {
+                if let Some(c) = resolve_dynamic_color_str(s, style.color, style.font_size) {
                     style.border_left_color = c;
                 }
             } else if is_current_color(val) {
@@ -670,8 +713,9 @@ pub(crate) fn apply_colors_bg_property(
 
         "box-shadow" => match val {
             Value::BoxShadow(bs) => {
-                style.box_shadow = Some(*bs);
-                style.box_shadows = vec![*bs];
+                let rare = style.rare_box_mut();
+                rare.box_shadow = Some(*bs);
+                rare.box_shadows = vec![*bs];
             }
             Value::List(items) => {
                 let mut shadows = Vec::new();
@@ -681,71 +725,88 @@ pub(crate) fn apply_colors_bg_property(
                     }
                 }
                 if !shadows.is_empty() {
-                    style.box_shadow = shadows.first().copied();
-                    style.box_shadows = shadows;
+                    let rare = style.rare_box_mut();
+                    rare.box_shadow = shadows.first().copied();
+                    rare.box_shadows = shadows;
                 } else if let Some(bs) = parse_box_shadow_from_values(items) {
-                    style.box_shadow = Some(bs);
-                    style.box_shadows = vec![bs];
+                    let rare = style.rare_box_mut();
+                    rare.box_shadow = Some(bs);
+                    rare.box_shadows = vec![bs];
                 }
             }
             Value::Keyword(k) if k.eq_ignore_ascii_case("none") => {
-                style.box_shadow = None;
-                style.box_shadows.clear();
+                if let Some(rare) = &mut style.rare_box {
+                    let b = std::sync::Arc::make_mut(rare);
+                    b.box_shadow = None;
+                    b.box_shadows.clear();
+                }
             }
             _ => {}
         },
         "filter" | "-webkit-filter" => match val {
-            Value::Filter(fns) => style.filter = fns.clone(),
-            Value::Keyword(k) if k.eq_ignore_ascii_case("none") => style.filter.clear(),
+            Value::Filter(fns) => style.rare_box_mut().filter = fns.clone(),
+            Value::Keyword(k) if k.eq_ignore_ascii_case("none") => {
+                if let Some(rare) = &mut style.rare_box {
+                    std::sync::Arc::make_mut(rare).filter.clear();
+                }
+            }
             _ => {}
         },
         "backdrop-filter" | "-webkit-backdrop-filter" => match val {
-            Value::Filter(fns) => style.backdrop_filter = fns.clone(),
-            Value::Keyword(k) if k.eq_ignore_ascii_case("none") => style.backdrop_filter.clear(),
+            Value::Filter(fns) => style.rare_box_mut().backdrop_filter = fns.clone(),
+            Value::Keyword(k) if k.eq_ignore_ascii_case("none") => {
+                if let Some(rare) = &mut style.rare_box {
+                    std::sync::Arc::make_mut(rare).backdrop_filter.clear();
+                }
+            }
             _ => {}
         },
         "mix-blend-mode" => match val {
-            Value::BlendMode(bm) => style.mix_blend_mode = *bm,
+            Value::BlendMode(bm) => style.rare_box_mut().mix_blend_mode = *bm,
             Value::Keyword(k) => {
                 if let Some(bm) = crate::values::BlendMode::parse(k) {
-                    style.mix_blend_mode = bm;
+                    style.rare_box_mut().mix_blend_mode = bm;
                 }
             }
             _ => {}
         },
         "background-blend-mode" => match val {
-            Value::BlendMode(bm) => style.background_blend_mode = *bm,
+            Value::BlendMode(bm) => style.rare_box_mut().background_blend_mode = *bm,
             Value::Keyword(k) => {
                 if let Some(bm) = crate::values::BlendMode::parse(k) {
-                    style.background_blend_mode = bm;
+                    style.rare_box_mut().background_blend_mode = bm;
                 }
             }
             _ => {}
         },
         "clip" => match val {
-            Value::Clip(cr) => style.clip = *cr,
+            Value::Clip(cr) => style.rare_box_mut().clip = *cr,
             Value::Keyword(k) if k.eq_ignore_ascii_case("auto") => {
-                style.clip = crate::values::ClipRect::Auto;
+                if let Some(rare) = &mut style.rare_box {
+                    std::sync::Arc::make_mut(rare).clip = crate::values::ClipRect::Auto;
+                }
             }
             _ => {}
         },
 
         "clip-path" | "-webkit-clip-path" => match val {
-            Value::ClipPath(cp) => style.clip_path = cp.clone(),
+            Value::ClipPath(cp) => style.rare_box_mut().clip_path = cp.clone(),
             Value::Keyword(k) if k.eq_ignore_ascii_case("none") => {
-                style.clip_path = crate::values::ClipPath::None
+                if let Some(rare) = &mut style.rare_box {
+                    std::sync::Arc::make_mut(rare).clip_path = crate::values::ClipPath::None;
+                }
             }
             _ => {}
         },
 
         "outline-color" => match val {
-            Value::Color(c) => style.outline_color = *c,
-            Value::CurrentColor => style.outline_color = style.color,
+            Value::Color(c) => style.rare_layout_mut().outline_color = *c,
+            Value::CurrentColor => style.rare_layout_mut().outline_color = style.color,
             Value::Keyword(k) => {
                 if k.eq_ignore_ascii_case("invert") {
-                    style.outline_color = Color::BLACK;
+                    style.rare_layout_mut().outline_color = Color::BLACK;
                 } else if let Some(c) = Value::parse_color(k) {
-                    style.outline_color = c;
+                    style.rare_layout_mut().outline_color = c;
                 }
             }
             _ => {}

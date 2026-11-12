@@ -154,11 +154,14 @@ pub fn position_lines_and_finalize(params: PositionLinesParams) {
     }
 
     if is_vertical_wm && is_width_auto {
-        let final_w = if is_row {
+        let mut final_w = if is_row {
             effective_container_main
         } else {
             (normal_cross_cursor - cross_gap).max(0.0)
         };
+        if style.overflow_y == mango_css::values::Overflow::Scroll {
+            final_w += 6.0;
+        }
         container.dimensions.content.size.width = final_w;
     }
 

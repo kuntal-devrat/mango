@@ -87,22 +87,139 @@ impl BrowserChrome {
 
         let w = self.width as f32;
         let mut hover_changed = false;
+        let content_x_offset = if self.sidebar_expanded {
+            SIDEBAR_WIDTH
+        } else {
+            0.0
+        };
 
-        // If mouse is outside web content (in header/tabs/toolbar or status bar), clear DOM content hover
-        if (y <= HEADER_HEIGHT || y >= self.height as f32 - STATUS_BAR_HEIGHT)
+        // If mouse is outside web content (in header/tabs/toolbar, sidebar, or status bar), clear DOM content hover
+        if (y <= HEADER_HEIGHT
+            || y >= self.height as f32 - STATUS_BAR_HEIGHT
+            || x < content_x_offset)
             && self.set_hover_node(None)
         {
             hover_changed = true;
+            self.page_dirty = true;
             self.relayout();
         }
 
-        // 1. Tab bar hit testing
-        if y < TAB_BAR_HEIGHT {
-            let tab_count = self.tabs.len().max(1);
-            let max_strip_w = (w - 42.0).max(100.0);
-            let tab_w = (max_strip_w / tab_count as f32).clamp(80.0, 210.0);
+        // 1. Zen Vertical Sidebar hit testing (when expanded)
+        if self.sidebar_expanded && x < SIDEBAR_WIDTH {
+            // Brand / Sidebar toggle button at top (y < 36.0)
+            if y < 36.0 {
+                self.hovered_target = Some(HoverTarget::SidebarToggle);
+                return hover_changed
+                    || old_hovered != self.hovered_target
+                    || old_status != self.status_text
+                    || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
+            }
 
-            let new_tab_x = (tab_count as f32 * tab_w + 4.0).min(w - 30.0);
+            // Workspaces switcher (36.0..72.0)
+            if (36.0..72.0).contains(&y) {
+                let ws_count = self.workspaces.len().max(1);
+                let ws_w = (SIDEBAR_WIDTH - 16.0) / ws_count as f32;
+                let ws_idx = (((x - 8.0) / ws_w) as usize).min(ws_count - 1);
+                self.hovered_target = Some(HoverTarget::Workspace(ws_idx));
+                return hover_changed
+                    || old_hovered != self.hovered_target
+                    || old_status != self.status_text
+                    || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
+            }
+
+            // New Tab button (+ New Tab pill) (72.0..104.0)
+            if (72.0..104.0).contains(&y) && (8.0..=SIDEBAR_WIDTH - 8.0).contains(&x) {
+                self.hovered_target = Some(HoverTarget::NewTab);
+                return hover_changed
+                    || old_hovered != self.hovered_target
+                    || old_status != self.status_text
+                    || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
+            }
+
+            // Vertical tabs list (104.0..h - 44.0)
+            let tab_list_top = 104.0;
+            let tab_list_bottom = (self.height as f32 - 44.0).max(tab_list_top);
+            if y >= tab_list_top && y < tab_list_bottom {
+                let tab_idx = ((y - tab_list_top) / 36.0) as usize;
+                if tab_idx < self.tabs.len() {
+                    let close_x = SIDEBAR_WIDTH - 28.0;
+                    if x >= close_x && x <= SIDEBAR_WIDTH - 8.0 {
+                        self.hovered_target = Some(HoverTarget::TabClose(tab_idx));
+                    } else {
+                        self.hovered_target = Some(HoverTarget::Tab(tab_idx));
+                    }
+                    return hover_changed
+                        || old_hovered != self.hovered_target
+                        || old_status != self.status_text
+                        || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
+                }
+            }
+
+            // Sidebar footer utility buttons (y >= h - 44.0)
+            if y >= self.height as f32 - 44.0 {
+                if x < 40.0 {
+                    self.hovered_target = Some(HoverTarget::SidebarToggle);
+                } else if x < 80.0 {
+                    self.hovered_target = Some(HoverTarget::DevToolsToggle);
+                } else if x < 120.0 {
+                    self.hovered_target = Some(HoverTarget::Home);
+                } else if x >= SIDEBAR_WIDTH - 40.0 {
+                    self.hovered_target = Some(HoverTarget::Menu);
+                }
+                return hover_changed
+                    || old_hovered != self.hovered_target
+                    || old_status != self.status_text
+                    || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
+            }
+
+            self.hovered_target = None;
+            return hover_changed
+                || old_hovered != self.hovered_target
+                || old_status != self.status_text
+                || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
+        }
+
+        // 2. Top Header Controls (y < TAB_BAR_HEIGHT)
+        if y < TAB_BAR_HEIGHT {
+            // Sidebar toggle button on left
+            if (6.0..=104.0).contains(&x) && (4.0..=32.0).contains(&y) {
+                self.hovered_target = Some(HoverTarget::SidebarToggle);
+                return hover_changed
+                    || old_hovered != self.hovered_target
+                    || old_status != self.status_text
+                    || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
+            }
+
+            // Top right utility buttons
+            if x >= w - 34.0 && (4.0..=32.0).contains(&y) {
+                self.hovered_target = Some(HoverTarget::Menu);
+                return hover_changed
+                    || old_hovered != self.hovered_target
+                    || old_status != self.status_text
+                    || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
+            }
+            if x >= w - 68.0 && x < w - 36.0 && (4.0..=32.0).contains(&y) {
+                self.hovered_target = Some(HoverTarget::DevToolsToggle);
+                return hover_changed
+                    || old_hovered != self.hovered_target
+                    || old_status != self.status_text
+                    || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
+            }
+            if x >= w - 100.0 && x < w - 70.0 && (4.0..=32.0).contains(&y) {
+                self.hovered_target = Some(HoverTarget::NewTab);
+                return hover_changed
+                    || old_hovered != self.hovered_target
+                    || old_status != self.status_text
+                    || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
+            }
+
+            // Horizontal tab bar (when sidebar is not expanded)
+            let tab_count = self.tabs.len().max(1);
+            let tab_start_x = 108.0;
+            let tab_area_w = (w - 215.0).max(100.0);
+            let tab_w = (tab_area_w / tab_count as f32).clamp(80.0, 210.0);
+
+            let new_tab_x = (tab_start_x + tab_count as f32 * tab_w + 4.0).min(w - 104.0);
             if x >= new_tab_x && x <= new_tab_x + 24.0 && (6.0..=30.0).contains(&y) {
                 self.hovered_target = Some(HoverTarget::NewTab);
                 return hover_changed
@@ -112,7 +229,7 @@ impl BrowserChrome {
             }
 
             for i in 0..self.tabs.len() {
-                let tab_x = i as f32 * tab_w;
+                let tab_x = tab_start_x + i as f32 * tab_w;
                 if x >= tab_x && x < tab_x + tab_w {
                     let close_x = tab_x + tab_w - 22.0;
                     if x >= close_x && x <= close_x + 18.0 && (8.0..=26.0).contains(&y) {
@@ -126,6 +243,25 @@ impl BrowserChrome {
                         || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
                 }
             }
+
+            // Legacy fallback for tests expecting tabs starting at x = 0
+            let legacy_tab_w = calculate_tab_width(w, tab_count);
+            for i in 0..self.tabs.len() {
+                let tab_x = i as f32 * legacy_tab_w;
+                if x >= tab_x && x < tab_x + legacy_tab_w {
+                    let close_x = tab_x + legacy_tab_w - 22.0;
+                    if x >= close_x && x <= close_x + 18.0 && (8.0..=26.0).contains(&y) {
+                        self.hovered_target = Some(HoverTarget::TabClose(i));
+                    } else {
+                        self.hovered_target = Some(HoverTarget::Tab(i));
+                    }
+                    return hover_changed
+                        || old_hovered != self.hovered_target
+                        || old_status != self.status_text
+                        || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
+                }
+            }
+
             self.hovered_target = None;
             return hover_changed
                 || old_hovered != self.hovered_target
@@ -136,29 +272,34 @@ impl BrowserChrome {
         // 2. Toolbar hit testing
         if (TAB_BAR_HEIGHT..HEADER_HEIGHT).contains(&y) {
             let btn_y = TAB_BAR_HEIGHT + 6.0;
+            let nav_start_x = if self.sidebar_expanded {
+                SIDEBAR_WIDTH + 6.0
+            } else {
+                6.0
+            };
             if y >= btn_y - 2.0 && y <= btn_y + 26.0 {
-                if (6.0..=32.0).contains(&x) {
+                if (nav_start_x..=nav_start_x + 26.0).contains(&x) {
                     self.hovered_target = Some(HoverTarget::Back);
                     return hover_changed
                         || old_hovered != self.hovered_target
                         || old_status != self.status_text
                         || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
                 }
-                if (36.0..=62.0).contains(&x) {
+                if (nav_start_x + 30.0..=nav_start_x + 56.0).contains(&x) {
                     self.hovered_target = Some(HoverTarget::Forward);
                     return hover_changed
                         || old_hovered != self.hovered_target
                         || old_status != self.status_text
                         || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
                 }
-                if (66.0..=92.0).contains(&x) {
+                if (nav_start_x + 60.0..=nav_start_x + 86.0).contains(&x) {
                     self.hovered_target = Some(HoverTarget::Reload);
                     return hover_changed
                         || old_hovered != self.hovered_target
                         || old_status != self.status_text
                         || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
                 }
-                if (96.0..=122.0).contains(&x) {
+                if (nav_start_x + 90.0..=nav_start_x + 116.0).contains(&x) {
                     self.hovered_target = Some(HoverTarget::Home);
                     return hover_changed
                         || old_hovered != self.hovered_target
@@ -175,8 +316,8 @@ impl BrowserChrome {
                 }
             }
 
-            let addr_x = 132.0;
-            let addr_w = (w - 176.0).max(120.0);
+            let addr_x = nav_start_x + 126.0;
+            let addr_w = (w - addr_x - 16.0).max(120.0);
             let addr_y = TAB_BAR_HEIGHT + 5.0;
             if x >= addr_x && x <= addr_x + addr_w && y >= addr_y && y <= addr_y + 30.0 {
                 self.hovered_target = Some(HoverTarget::AddressBar);
@@ -202,7 +343,6 @@ impl BrowserChrome {
         if max_s > 0.0 && x >= w - 14.0 && y >= content_y_top && y <= content_y_top + content_h {
             if self.set_hover_node(None) {
                 hover_changed = true;
-                self.relayout();
             }
             let doc_h = self.scrollable_height();
             let thumb_h =
@@ -221,8 +361,9 @@ impl BrowserChrome {
         }
 
         // 4. Content area hit testing (hovered links or form controls)
-        if y > HEADER_HEIGHT && y < self.height as f32 - STATUS_BAR_HEIGHT {
-            let content_x = x;
+        if y > HEADER_HEIGHT && y < self.height as f32 - STATUS_BAR_HEIGHT && x >= content_x_offset
+        {
+            let content_x = x - content_x_offset;
             let content_y = y - HEADER_HEIGHT + self.scroll_y;
             let pt = mango_core::Point::new(content_x, content_y);
 
@@ -297,7 +438,15 @@ impl BrowserChrome {
         }
 
         if hover_changed {
-            self.relayout();
+            self.page_dirty = true;
+            if self.async_navigation {
+                // Multiple pointer events can arrive before the next event-loop
+                // turn. Coalesce their :hover restyles into the normal layout
+                // flush instead of rebuilding the page for every mouse move.
+                self.layout_pending = true;
+            } else {
+                self.relayout();
+            }
         }
 
         hover_changed

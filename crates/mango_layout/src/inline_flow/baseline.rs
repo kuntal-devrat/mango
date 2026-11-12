@@ -117,7 +117,7 @@ pub fn find_inline_block_last_baseline_from_top(box_: &LayoutBox) -> Option<f32>
             .as_ref()
             .map(|s| {
                 matches!(
-                    s.flex_direction,
+                    s.flex_direction(),
                     FlexDirection::Row | FlexDirection::RowReverse
                 )
             })
@@ -145,22 +145,41 @@ pub fn find_inline_block_last_baseline_from_top(box_: &LayoutBox) -> Option<f32>
         let is_wrap = box_
             .style
             .as_ref()
-            .map(|s| s.flex_wrap.is_wrap())
+            .map(|s| s.flex_wrap().is_wrap())
+            .unwrap_or(false);
+        let is_wrap_reverse = box_
+            .style
+            .as_ref()
+            .map(|s| s.flex_wrap() == mango_css::values::FlexWrap::WrapReverse)
             .unwrap_or(false);
 
         let first_line_children: Vec<&LayoutBox> = if !is_wrap {
             in_flow_children
         } else if is_row {
-            let first_y = in_flow_children[0].dimensions.content.y();
+            let target_y = if is_wrap_reverse {
+                in_flow_children
+                    .iter()
+                    .map(|c| c.dimensions.content.y())
+                    .fold(f32::INFINITY, f32::min)
+            } else {
+                in_flow_children[0].dimensions.content.y()
+            };
             in_flow_children
                 .into_iter()
-                .filter(|c| (c.dimensions.content.y() - first_y).abs() < 2.0)
+                .filter(|c| (c.dimensions.content.y() - target_y).abs() < 2.0)
                 .collect()
         } else {
-            let first_x = in_flow_children[0].dimensions.content.x();
+            let target_x = if is_wrap_reverse {
+                in_flow_children
+                    .iter()
+                    .map(|c| c.dimensions.content.x())
+                    .fold(f32::NEG_INFINITY, f32::max)
+            } else {
+                in_flow_children[0].dimensions.content.x()
+            };
             in_flow_children
                 .into_iter()
-                .filter(|c| (c.dimensions.content.x() - first_x).abs() < 2.0)
+                .filter(|c| (c.dimensions.content.x() - target_x).abs() < 2.0)
                 .collect()
         };
 
@@ -168,16 +187,17 @@ pub fn find_inline_block_last_baseline_from_top(box_: &LayoutBox) -> Option<f32>
             let align = match c
                 .style
                 .as_ref()
-                .map(|s| s.align_self)
+                .map(|s| s.align_self())
                 .unwrap_or(AlignSelf::Auto)
             {
                 AlignSelf::Auto => box_
                     .style
                     .as_ref()
-                    .map(|s| s.align_items)
+                    .map(|s| s.align_items())
                     .unwrap_or(AlignItems::Stretch),
                 AlignSelf::Baseline => AlignItems::Baseline,
                 AlignSelf::LastBaseline => AlignItems::LastBaseline,
+                AlignSelf::Stretch => AlignItems::Stretch,
                 _ => AlignItems::Stretch,
             };
             matches!(align, AlignItems::Baseline | AlignItems::LastBaseline)
@@ -193,10 +213,25 @@ pub fn find_inline_block_last_baseline_from_top(box_: &LayoutBox) -> Option<f32>
                 first_line_children
             };
 
-        for child in candidates {
+        for child in &candidates {
             if let Some(b) = check_child(child) {
                 return Some(b);
             }
+        }
+
+        // CSS Flexbox §8.5: Fall back to synthesized baseline from the bottom margin edge
+        let synth = candidates
+            .iter()
+            .map(|c| {
+                let top_offset = c.dimensions.content.y() - box_.dimensions.content.y();
+                let margin_top = box_.dimensions.margin.top
+                    + box_.dimensions.border.top
+                    + box_.dimensions.padding.top;
+                margin_top + top_offset + c.dimensions.margin_box().height()
+            })
+            .fold(0.0f32, f32::max);
+        if synth > 0.0 {
+            return Some(synth);
         }
     } else {
         for child in box_.children.iter().rev() {

@@ -58,6 +58,23 @@ impl Transform {
         self.0.is_empty()
     }
 
+    pub fn is_3d(&self) -> bool {
+        self.0.iter().any(|f| {
+            matches!(
+                f,
+                TransformFunction::TranslateZ(_)
+                    | TransformFunction::Translate3d(_, _, _)
+                    | TransformFunction::RotateX(_)
+                    | TransformFunction::RotateY(_)
+                    | TransformFunction::Rotate3d(_, _, _, _)
+                    | TransformFunction::ScaleZ(_)
+                    | TransformFunction::Scale3d(_, _, _)
+                    | TransformFunction::Matrix3d(_)
+                    | TransformFunction::Perspective(_)
+            )
+        })
+    }
+
     /// Collapses the transform list into a 2D affine matrix [a, b, c, d, e, f]
     /// (same as SVG/Canvas `matrix(a, b, c, d, e, f)`), projecting 3D functions down per CSS Transforms 2.
     pub fn to_matrix(&self) -> [f32; 6] {
@@ -129,7 +146,7 @@ impl Transform {
                         1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, *tz,
                         1.0,
                     ];
-                    mat4 = mul4(mat4, mat);
+                    mat4 = mul4(mat, mat4);
                     continue;
                 }
                 TransformFunction::Translate3d(tx, ty, tz) => {
@@ -137,7 +154,7 @@ impl Transform {
                         1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, *tx, *ty, *tz,
                         1.0,
                     ];
-                    mat4 = mul4(mat4, mat);
+                    mat4 = mul4(mat, mat4);
                     continue;
                 }
                 TransformFunction::Rotate(deg) | TransformFunction::RotateZ(deg) => {
@@ -151,7 +168,7 @@ impl Transform {
                     let mat = [
                         1.0, 0.0, 0.0, 0.0, 0.0, c, s, 0.0, 0.0, -s, c, 0.0, 0.0, 0.0, 0.0, 1.0,
                     ];
-                    mat4 = mul4(mat4, mat);
+                    mat4 = mul4(mat, mat4);
                     continue;
                 }
                 TransformFunction::RotateY(deg) => {
@@ -160,7 +177,7 @@ impl Transform {
                     let mat = [
                         c, 0.0, -s, 0.0, 0.0, 1.0, 0.0, 0.0, s, 0.0, c, 0.0, 0.0, 0.0, 0.0, 1.0,
                     ];
-                    mat4 = mul4(mat4, mat);
+                    mat4 = mul4(mat, mat4);
                     continue;
                 }
                 TransformFunction::Rotate3d(x, y, z, deg) => {
@@ -189,7 +206,7 @@ impl Transform {
                         1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, *sz, 0.0, 0.0, 0.0, 0.0,
                         1.0,
                     ];
-                    mat4 = mul4(mat4, mat);
+                    mat4 = mul4(mat, mat4);
                     continue;
                 }
                 TransformFunction::Scale3d(sx, sy, sz) => {
@@ -197,7 +214,7 @@ impl Transform {
                         *sx, 0.0, 0.0, 0.0, 0.0, *sy, 0.0, 0.0, 0.0, 0.0, *sz, 0.0, 0.0, 0.0, 0.0,
                         1.0,
                     ];
-                    mat4 = mul4(mat4, mat);
+                    mat4 = mul4(mat, mat4);
                     continue;
                 }
                 TransformFunction::Skew(ax, ay) => {
@@ -211,7 +228,7 @@ impl Transform {
                     for (i, item) in mat.iter_mut().enumerate() {
                         *item = *m.get(i).unwrap_or(if i % 5 == 0 { &1.0 } else { &0.0 });
                     }
-                    mat4 = mul4(mat4, mat);
+                    mat4 = mul4(mat, mat4);
                     continue;
                 }
                 TransformFunction::Perspective(d) => {
@@ -234,7 +251,7 @@ impl Transform {
                             0.0,
                             1.0,
                         ];
-                        mat4 = mul4(mat4, mat);
+                        mat4 = mul4(mat, mat4);
                     }
                     continue;
                 }
@@ -244,7 +261,7 @@ impl Transform {
                 n[0], n[1], 0.0, 0.0, n[2], n[3], 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, n[4], n[5], 0.0,
                 1.0,
             ];
-            mat4 = mul4(mat4, mat);
+            mat4 = mul4(mat, mat4);
         }
 
         // Project 4x4 homogeneous matrix to 2D affine [a, b, c, d, e, f]

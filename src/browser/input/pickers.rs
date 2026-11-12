@@ -14,8 +14,14 @@ impl BrowserChrome {
         let Some((cx, cy, _cw, ch)) = self.control_content_rect(node_id) else {
             return;
         };
+        let content_x = if self.sidebar_expanded {
+            SIDEBAR_WIDTH
+        } else {
+            0.0
+        };
         let screen_top = HEADER_HEIGHT + cy - self.scroll_y;
-        let px = cx.min((self.width as f32 - pw - 4.0).max(0.0));
+        let screen_left = content_x + cx;
+        let px = screen_left.min((self.width as f32 - pw - 4.0).max(content_x));
         let mut py = screen_top + ch + 2.0;
         if py + ph > self.height as f32 - STATUS_BAR_HEIGHT {
             let above = screen_top - ph - 2.0;

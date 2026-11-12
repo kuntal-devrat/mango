@@ -206,9 +206,11 @@
         if (!el) return null;
         if (el.getAttribute) {
             var formId = el.getAttribute('form');
-            if (formId && typeof document !== 'undefined' && document.getElementById) {
-                var f = document.getElementById(formId);
+            if (formId) {
+                var root = (el.getRootNode && typeof el.getRootNode === 'function') ? el.getRootNode() : (el.ownerDocument || (typeof document !== 'undefined' ? document : null));
+                var f = (root && root.getElementById) ? root.getElementById(formId) : ((typeof document !== 'undefined' && document.getElementById) ? document.getElementById(formId) : null);
                 if (f && f.tagName && f.tagName.toLowerCase() === 'form') return f;
+                return null;
             }
         }
         var cur = el.parentElement;
@@ -218,6 +220,7 @@
         }
         return null;
     }
+    globalThis._getOwnerForm = _getOwnerForm;
 
     var _formPropDesc = {
         get: function() { return _getOwnerForm(this); },
@@ -260,11 +263,15 @@
 
     Object.defineProperty(globalThis.HTMLFormElement.prototype, 'elements', {
         get: function() {
+            var root = (this.getRootNode && typeof this.getRootNode === 'function') ? this.getRootNode() : (this.ownerDocument || (typeof document !== 'undefined' ? document : null));
+            var candidates = (root && root.querySelectorAll)
+                ? root.querySelectorAll('button, input, select, textarea, fieldset, output')
+                : (this.querySelectorAll ? this.querySelectorAll('button, input, select, textarea, fieldset, output') : []);
             var controls = [];
-            if (this.querySelectorAll) {
-                var list = this.querySelectorAll('button, input, select, textarea, fieldset, output');
-                for (var i = 0; i < list.length; i++) {
-                    controls.push(list[i]);
+            for (var i = 0; i < candidates.length; i++) {
+                var c = candidates[i];
+                if (_getOwnerForm(c) === this) {
+                    controls.push(c);
                 }
             }
             return new HTMLFormControlsCollection(controls);
@@ -349,6 +356,42 @@
     };
     globalThis.HTMLFormElement.prototype.reportValidity = function() {
         return this.checkValidity();
+    };
+    globalThis.HTMLFormElement.prototype.requestSubmit = function(submitter) {
+        if (submitter !== undefined && submitter !== null) {
+            var subTag = (submitter.tagName || '').toLowerCase();
+            var subType = (submitter.type || (submitter.getAttribute && submitter.getAttribute('type')) || '').toLowerCase();
+            var isSubmitter = (subTag === 'button' && (subType === 'submit' || !subType)) ||
+                              (subTag === 'input' && (subType === 'submit' || subType === 'image'));
+            if (!isSubmitter) {
+                throw new TypeError("The specified element is not a submit button");
+            }
+            var ownForm = submitter.form || (submitter.closest ? submitter.closest('form') : null);
+            if (ownForm !== this) {
+                throw new TypeError("The specified element is not owned by this form element");
+            }
+        }
+        var shouldValidate = !this.noValidate;
+        if (submitter && submitter.formNoValidate) {
+            shouldValidate = false;
+        }
+        if (shouldValidate && typeof this.reportValidity === 'function') {
+            var valid = this.reportValidity();
+            if (!valid) return;
+        }
+        var evt;
+        if (typeof globalThis.SubmitEvent === 'function') {
+            evt = new globalThis.SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: submitter || null });
+        } else if (typeof globalThis.Event === 'function') {
+            evt = new globalThis.Event('submit', { bubbles: true, cancelable: true });
+            evt.submitter = submitter || null;
+        } else {
+            evt = { type: 'submit', bubbles: true, cancelable: true, submitter: submitter || null };
+        }
+        var notPrevented = this.dispatchEvent(evt);
+        if (notPrevented !== false && !evt.defaultPrevented) {
+            this.submit();
+        }
     };
     globalThis.HTMLFormElement.prototype.submit = function() {
         var action = this.action || ((typeof location !== 'undefined') ? location.href : '');

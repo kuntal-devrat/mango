@@ -1,10 +1,10 @@
 //! Edge sizes for CSS box model (margin, padding, border).
 
 use std::fmt;
-use std::ops::{Add, AddAssign, Div, Mul, Sub, SubAssign};
+use std::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Sub, SubAssign};
 
 /// Edge sizes for the box model (margin, padding, border).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct EdgeSizes {
     /// Top edge size.
     pub top: f32,
@@ -98,6 +98,16 @@ impl EdgeSizes {
         )
     }
 
+    /// Returns an `EdgeSizes` with each side set to the minimum of `self` and `other`.
+    pub fn min(&self, other: &Self) -> Self {
+        Self::new(
+            self.top.min(other.top),
+            self.right.min(other.right),
+            self.bottom.min(other.bottom),
+            self.left.min(other.left),
+        )
+    }
+
     /// Clamps all sides to be at least `min`.
     pub fn clamp_min(&self, min: f32) -> Self {
         Self::new(
@@ -106,6 +116,67 @@ impl EdgeSizes {
             self.bottom.max(min),
             self.left.max(min),
         )
+    }
+
+    /// Clamps all sides between `min` and `max`.
+    pub fn clamp(&self, min: f32, max: f32) -> Self {
+        Self::new(
+            self.top.clamp(min, max),
+            self.right.clamp(min, max),
+            self.bottom.clamp(min, max),
+            self.left.clamp(min, max),
+        )
+    }
+
+    /// Returns edge sizes with all components floored to whole numbers.
+    #[inline]
+    pub fn floor(&self) -> Self {
+        Self::new(
+            self.top.floor(),
+            self.right.floor(),
+            self.bottom.floor(),
+            self.left.floor(),
+        )
+    }
+
+    /// Returns edge sizes with all components ceiling-rounded to whole numbers.
+    #[inline]
+    pub fn ceil(&self) -> Self {
+        Self::new(
+            self.top.ceil(),
+            self.right.ceil(),
+            self.bottom.ceil(),
+            self.left.ceil(),
+        )
+    }
+
+    /// Returns edge sizes with all components rounded to the nearest integer.
+    #[inline]
+    pub fn round(&self) -> Self {
+        Self::new(
+            self.top.round(),
+            self.right.round(),
+            self.bottom.round(),
+            self.left.round(),
+        )
+    }
+
+    /// Alias for [`round`](Self::round).
+    #[inline]
+    pub fn pixel_snapped(&self) -> Self {
+        self.round()
+    }
+
+    /// Returns `[top, right, bottom, left]` as a float array.
+    #[inline]
+    pub const fn to_array(&self) -> [f32; 4] {
+        [self.top, self.right, self.bottom, self.left]
+    }
+
+    /// Creates edge sizes from a `[top, right, bottom, left]` float array.
+    #[inline]
+    pub const fn from_array(arr: [f32; 4]) -> Self {
+        Self::new(arr[0], arr[1], arr[2], arr[3])
     }
 }
 
@@ -194,6 +265,40 @@ impl Div<f32> for EdgeSizes {
     }
 }
 
+impl MulAssign<f32> for EdgeSizes {
+    #[inline]
+    fn mul_assign(&mut self, rhs: f32) {
+        self.top *= rhs;
+        self.right *= rhs;
+        self.bottom *= rhs;
+        self.left *= rhs;
+    }
+}
+
+impl DivAssign<f32> for EdgeSizes {
+    #[inline]
+    fn div_assign(&mut self, rhs: f32) {
+        self.top /= rhs;
+        self.right /= rhs;
+        self.bottom /= rhs;
+        self.left /= rhs;
+    }
+}
+
+impl From<[f32; 4]> for EdgeSizes {
+    #[inline]
+    fn from(arr: [f32; 4]) -> Self {
+        Self::from_array(arr)
+    }
+}
+
+impl From<EdgeSizes> for [f32; 4] {
+    #[inline]
+    fn from(e: EdgeSizes) -> Self {
+        e.to_array()
+    }
+}
+
 impl fmt::Display for EdgeSizes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -223,5 +328,21 @@ mod tests {
 
         let scaled = edges * 2.0;
         assert_eq!(scaled, EdgeSizes::all(20.0));
+
+        let min_max = edges.min(&sym);
+        assert_eq!(min_max, EdgeSizes::new(5.0, 10.0, 5.0, 10.0));
+
+        let clamped = edges.clamp(12.0, 20.0);
+        assert_eq!(clamped, EdgeSizes::all(12.0));
+
+        let rounded = EdgeSizes::new(1.2, 2.7, 3.4, 4.8).round();
+        assert_eq!(rounded, EdgeSizes::new(1.0, 3.0, 3.0, 5.0));
+
+        let arr: [f32; 4] = edges.into();
+        assert_eq!(arr, [10.0, 10.0, 10.0, 10.0]);
+
+        let json = serde_json::to_string(&edges).unwrap();
+        let de: EdgeSizes = serde_json::from_str(&json).unwrap();
+        assert_eq!(de, edges);
     }
 }

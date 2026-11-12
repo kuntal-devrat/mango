@@ -10,8 +10,10 @@ use crate::values::{
     VerticalAlign, Visibility, WhiteSpace,
 };
 
+use smallvec::SmallVec;
+
 pub fn parse_value_from_tokens(tokens: &[Token]) -> Option<Value> {
-    let filtered: Vec<&Token> = tokens
+    let filtered: SmallVec<[&Token; 8]> = tokens
         .iter()
         .filter(|t| !matches!(t, Token::Whitespace | Token::Comment(_)))
         .collect();
@@ -64,6 +66,17 @@ pub fn parse_value_from_tokens(tokens: &[Token]) -> Option<Value> {
         }
     }
 
+    // Check if a single color function covers all non-whitespace tokens
+    if let Some((col_val, consumed)) = parse_color_fn(tokens) {
+        let remaining = &tokens[consumed..];
+        if remaining
+            .iter()
+            .all(|t| matches!(t, Token::Whitespace | Token::Comment(_)))
+        {
+            return Some(col_val);
+        }
+    }
+
     // NOTE: `transform`, `text-shadow`, and `filter` values are parsed by
     // property-specific branches in `parse_declarations_until`. Parsing them
     // generically here would let e.g. `display: none` or `content: none` be
@@ -71,27 +84,6 @@ pub fn parse_value_from_tokens(tokens: &[Token]) -> Option<Value> {
 
     if filtered.len() == 1 {
         return parse_single_value(filtered[0]);
-    }
-
-    // Check for rgb()/rgba()/hsl()/hsla()/color()/oklab()/oklch()/color-mix() pattern spanning the full value
-    if let Token::Ident(fn_name) = filtered[0]
-        && (fn_name.eq_ignore_ascii_case("rgb")
-            || fn_name.eq_ignore_ascii_case("rgba")
-            || fn_name.eq_ignore_ascii_case("hsl")
-            || fn_name.eq_ignore_ascii_case("hsla")
-            || fn_name.eq_ignore_ascii_case("color")
-            || fn_name.eq_ignore_ascii_case("oklab")
-            || fn_name.eq_ignore_ascii_case("oklch")
-            || fn_name.eq_ignore_ascii_case("color-mix"))
-        && filtered.last() == Some(&&Token::CloseParen)
-    {
-        let mut call_str = fn_name.clone();
-        for t in &filtered[1..] {
-            call_str.push_str(&token_to_string(t));
-        }
-        if let Some(col) = Value::parse_color(&call_str) {
-            return Some(Value::Color(col));
-        }
     }
 
     // Check for anchor(...) function pattern

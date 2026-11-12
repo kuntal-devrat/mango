@@ -9,8 +9,8 @@ use std::collections::HashMap;
 
 use mango_core::{Color, Rect};
 
-use crate::display_list::{DisplayCommand, DisplayList};
-use crate::painter::paint;
+use crate::display_list::DisplayList;
+use crate::painter::paint_with_transform_and_clip;
 
 /// Default tile dimension in pixels (width and height).
 pub const DEFAULT_TILE_SIZE: u32 = 256;
@@ -74,43 +74,18 @@ impl Tile {
         // Clear tile backing buffer with the layer/canvas background color
         self.pixels.fill(bg_color.to_rgb_u32());
 
-        // Prepare local display list translated into tile-local coordinates
-        let mut tile_dl = DisplayList::new();
-        tile_dl.push(DisplayCommand::PushTransform {
-            matrix: [1.0, 0.0, 0.0, 1.0, -self.rect.x(), -self.rect.y()],
-        });
-
-        for cmd in display_list.iter() {
-            match cmd {
-                DisplayCommand::PushClip { .. }
-                | DisplayCommand::PushClipRoundedRect { .. }
-                | DisplayCommand::PopClip
-                | DisplayCommand::PushTransform { .. }
-                | DisplayCommand::PopTransform
-                | DisplayCommand::PushFilter { .. }
-                | DisplayCommand::PopFilter
-                | DisplayCommand::PushBackdropFilter { .. }
-                | DisplayCommand::PopBackdropFilter
-                | DisplayCommand::PushBlendMode { .. }
-                | DisplayCommand::PopBlendMode
-                | DisplayCommand::PushClipPath { .. }
-                | DisplayCommand::PopClipPath => {
-                    tile_dl.push(cmd.clone());
-                }
-                _ => {
-                    if let Some(b) = cmd.bounds()
-                        && !b.intersects(&self.rect)
-                    {
-                        continue;
-                    }
-                    tile_dl.push(cmd.clone());
-                }
-            }
-        }
-
-        tile_dl.push(DisplayCommand::PopTransform);
-
-        paint(&tile_dl, &mut self.pixels, self.width, self.height);
+        // Zero-copy direct rasterization: render intersecting commands into tile buffer
+        // using hardware-grade spatial translation and clipping without cloning commands.
+        let tile_clip = Rect::new(0.0, 0.0, self.width as f32, self.height as f32);
+        let tile_transform = [1.0, 0.0, 0.0, 1.0, -self.rect.x(), -self.rect.y()];
+        paint_with_transform_and_clip(
+            display_list,
+            &mut self.pixels,
+            self.width,
+            self.height,
+            tile_clip,
+            tile_transform,
+        );
 
         self.dirty = false;
         self.version = self.version.wrapping_add(1);
@@ -211,13 +186,15 @@ impl TileGrid {
         let start_row = (expanded.y() / self.tile_size as f32).floor() as u32;
         let end_row = (expanded.bottom() / self.tile_size as f32).ceil() as u32;
 
-        let max_col = if self.content_width > 0.0 {
-            (self.content_width / self.tile_size as f32).ceil() as u32
+        let eff_w = self.content_width.max(viewport.right());
+        let eff_h = self.content_height.max(viewport.bottom());
+        let max_col = if eff_w > 0.0 {
+            ((eff_w + margin_px) / self.tile_size as f32).ceil() as u32
         } else {
             end_col
         };
-        let max_row = if self.content_height > 0.0 {
-            (self.content_height / self.tile_size as f32).ceil() as u32
+        let max_row = if eff_h > 0.0 {
+            ((eff_h + margin_px) / self.tile_size as f32).ceil() as u32
         } else {
             end_row
         };
@@ -375,6 +352,7 @@ impl TileGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::display_list::DisplayCommand;
 
     #[test]
     fn test_tile_creation_and_rasterize() {

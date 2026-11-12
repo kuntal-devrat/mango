@@ -30,12 +30,12 @@ impl BrowserChrome {
 
         let (scrollbar_w, custom_track, custom_thumb) = if let Some(root) = &self.root_box {
             if let Some(s) = &root.style {
-                let w = match s.scrollbar_width {
+                let w = match s.scrollbar_width() {
                     mango_css::values::ScrollbarWidth::None => 0.0,
                     mango_css::values::ScrollbarWidth::Thin => 8.0,
                     mango_css::values::ScrollbarWidth::Auto => 12.0,
                 };
-                let (track, thumb) = if let Some((c_thumb, c_track)) = s.scrollbar_color {
+                let (track, thumb) = if let Some((c_thumb, c_track)) = s.scrollbar_color() {
                     (Some(c_track), Some(c_thumb))
                 } else {
                     (None, None)
@@ -96,8 +96,8 @@ impl BrowserChrome {
         Some((bounds, dl))
     }
 
-    /// Builds the display list for the browser chrome UI (tab strip,
-    /// toolbar, omnibox, bookmark bar, status bar, popups, and devtools).
+    /// Builds the display list for the browser chrome UI (Zen vertical sidebar,
+    /// smart top navigation header, capsule omnibox, floating status pills, popups, and devtools).
     ///
     /// Scrollbars are excluded from this layer to prevent scrolling from invalidating
     /// chrome textures.
@@ -106,156 +106,280 @@ impl BrowserChrome {
         let w = width as f32;
         let h = height as f32;
         let content_y = HEADER_HEIGHT + 1.0;
+        let content_x = if self.sidebar_expanded {
+            SIDEBAR_WIDTH
+        } else {
+            0.0
+        };
 
         // ══════════════════════════════════════════════════════════════════════
-        // ── CHROME REDESIGN: PART 1 — TAB STRIP (y = 0..TAB_BAR_HEIGHT) ──
+        // ── ZEN REDESIGN: PART 1 — FLOATING CANVAS FRAME ──
         // ══════════════════════════════════════════════════════════════════════
 
-        // Tab strip background
+        // Floating webview card border when sidebar is expanded
+        if self.sidebar_expanded {
+            dl.push(DisplayCommand::DrawBorder {
+                rect: Rect::new(
+                    content_x,
+                    HEADER_HEIGHT,
+                    w - content_x,
+                    (h - HEADER_HEIGHT - STATUS_BAR_HEIGHT).max(10.0),
+                ),
+                widths: BorderWidths {
+                    top: 1.0,
+                    right: 0.0,
+                    bottom: 1.0,
+                    left: 1.0,
+                },
+                color: ZEN_FRAME_BORDER,
+                radii: [0.0; 4],
+            });
+        }
+
+        // ══════════════════════════════════════════════════════════════════════
+        // ── ZEN REDESIGN: PART 2 — ZEN SMART TOPBAR & CAPSULE OMNIBOX ──
+        // ══════════════════════════════════════════════════════════════════════
+
+        // Header glass background strip
         dl.push(DisplayCommand::FillRect {
-            rect: Rect::new(0.0, 0.0, w, TAB_BAR_HEIGHT),
-            color: TAB_BAR_BG,
+            rect: Rect::new(content_x, 0.0, w - content_x, HEADER_HEIGHT),
+            color: TOOLBAR_BG,
         });
 
-        let tab_count = self.tabs.len().max(1);
-        let max_strip_w = (w - 42.0).max(100.0);
-        let tab_w = (max_strip_w / tab_count as f32).clamp(80.0, 210.0);
+        // Header bottom separator line
+        dl.push(DisplayCommand::DrawLine {
+            x1: content_x,
+            y1: HEADER_HEIGHT,
+            x2: w,
+            y2: HEADER_HEIGHT,
+            color: Color::rgba(255, 255, 255, 20),
+            thickness: 1.0,
+        });
 
-        for (i, tab) in self.tabs.iter().enumerate() {
-            let tab_x = i as f32 * tab_w;
-            let is_active = i == self.active_tab_idx;
-            let is_hovered = self.hovered_target == Some(HoverTarget::Tab(i));
-
-            let tab_bg = if is_active {
-                TAB_ACTIVE_BG
-            } else if is_hovered {
-                TAB_HOVER_BG
-            } else {
-                TAB_INACTIVE_BG
-            };
-
-            // Tab body (rounded top feel: offset y = 5.0 to TAB_BAR_HEIGHT)
-            let tab_h = TAB_BAR_HEIGHT - 5.0;
-            dl.push(DisplayCommand::FillRect {
-                rect: Rect::new(tab_x + 2.0, 5.0, tab_w - 4.0, tab_h),
-                color: tab_bg,
+        // ── Row 1 (y = 0..TAB_BAR_HEIGHT): Zen Sidebar Toggle & Workspaces/Tabs ──
+        if !self.sidebar_expanded {
+            let sidebar_toggle_hovered = self.hovered_target == Some(HoverTarget::SidebarToggle);
+            let sidebar_btn_w = 92.0f32;
+            dl.push(DisplayCommand::FillRoundedRect {
+                rect: Rect::new(7.0, 4.0, sidebar_btn_w + 2.0, 28.0),
+                color: Color::rgba(255, 255, 255, 30),
+                radii: [7.0; 4],
             });
-
-            // If active, connect tab seamlessly to toolbar below
-            if is_active {
-                dl.push(DisplayCommand::FillRect {
-                    rect: Rect::new(tab_x + 2.0, TAB_BAR_HEIGHT - 1.0, tab_w - 4.0, 2.0),
-                    color: TAB_ACTIVE_BG,
-                });
-            } else {
-                // Subtle separator between inactive tabs
-                dl.push(DisplayCommand::DrawLine {
-                    x1: tab_x + tab_w - 1.0,
-                    y1: 12.0,
-                    x2: tab_x + tab_w - 1.0,
-                    y2: TAB_BAR_HEIGHT - 6.0,
-                    color: Color::rgb(60, 64, 67),
-                    thickness: 1.0,
-                });
-            }
-
-            // Tab favicon dot / badge
-            let dot_color = if is_active {
-                Color::MANGO_ORANGE
-            } else {
-                Color::rgb(120, 124, 130)
-            };
-            dl.push(DisplayCommand::FillRect {
-                rect: Rect::new(tab_x + 8.0, 14.0, 6.0, 6.0),
-                color: dot_color,
+            dl.push(DisplayCommand::FillRoundedRect {
+                rect: Rect::new(8.0, 5.0, sidebar_btn_w, 26.0),
+                color: if sidebar_toggle_hovered {
+                    Color::rgba(255, 255, 255, 35)
+                } else {
+                    Color::rgba(255, 255, 255, 10)
+                },
+                radii: [6.0; 4],
             });
-
-            // Tab title
-            let char_count = tab.title.chars().count();
-            let title_text = if char_count > 18 {
-                let truncated: String = tab.title.chars().take(15).collect();
-                format!("{truncated}...")
-            } else {
-                tab.title.clone()
-            };
-
             dl.push(DisplayCommand::draw_text(
-                title_text,
-                tab_x + 18.0,
+                "[+] Sidebar".to_string(),
+                16.0,
                 11.0,
-                if is_active {
-                    TAB_TEXT_ACTIVE
-                } else {
-                    TAB_TEXT_INACTIVE
-                },
-                12.0,
-                if is_active {
-                    FontWeight::Bold
-                } else {
-                    FontWeight::Regular
-                },
-                FontFamily::SansSerif,
-            ));
-
-            // Tab close button (×)
-            let close_x = tab_x + tab_w - 20.0;
-            let close_hovered = self.hovered_target == Some(HoverTarget::TabClose(i));
-            if close_hovered {
-                dl.push(DisplayCommand::FillRect {
-                    rect: Rect::new(close_x - 3.0, 9.0, 16.0, 16.0),
-                    color: TAB_CLOSE_HOVER,
-                });
-            }
-
-            dl.push(DisplayCommand::draw_text(
-                "x".to_string(),
-                close_x,
-                11.0,
-                if close_hovered {
-                    Color::WHITE
-                } else {
-                    TAB_TEXT_INACTIVE
-                },
+                TAB_TEXT_INACTIVE,
                 11.0,
                 FontWeight::Bold,
                 FontFamily::SansSerif,
             ));
         }
 
-        // New tab button (+)
-        let new_tab_x = (tab_count as f32 * tab_w + 4.0).min(w - 30.0);
-        let new_tab_hovered = self.hovered_target == Some(HoverTarget::NewTab);
-        if new_tab_hovered {
-            dl.push(DisplayCommand::FillRect {
-                rect: Rect::new(new_tab_x - 2.0, 7.0, 22.0, 22.0),
+        // Top right controls: Menu (⋮), DevTools (</>), New Tab (+)
+        let menu_x = w - 34.0;
+        let menu_hovered = self.hovered_target == Some(HoverTarget::Menu);
+        if menu_hovered {
+            dl.push(DisplayCommand::FillRoundedRect {
+                rect: Rect::new(menu_x - 3.0, 5.0, 26.0, 26.0),
                 color: TOOLBAR_BTN_HOVER,
+                radii: [13.0; 4],
+            });
+        }
+        dl.push(DisplayCommand::draw_text(
+            ":".to_string(),
+            menu_x + 5.0,
+            8.0,
+            TOOLBAR_TEXT,
+            18.0,
+            FontWeight::Bold,
+            FontFamily::SansSerif,
+        ));
+
+        let devtools_x = w - 68.0;
+        let devtools_hovered = self.hovered_target == Some(HoverTarget::DevToolsToggle);
+        if devtools_hovered || self.devtools.is_open {
+            dl.push(DisplayCommand::FillRoundedRect {
+                rect: Rect::new(devtools_x - 3.0, 5.0, 28.0, 26.0),
+                color: if self.devtools.is_open {
+                    Color::rgba(255, 161, 54, 45)
+                } else {
+                    TOOLBAR_BTN_HOVER
+                },
+                radii: [6.0; 4],
+            });
+        }
+        dl.push(DisplayCommand::draw_text(
+            "</>".to_string(),
+            devtools_x + 2.0,
+            11.0,
+            if self.devtools.is_open {
+                Color::MANGO_ORANGE
+            } else {
+                TOOLBAR_TEXT
+            },
+            11.0,
+            FontWeight::Bold,
+            FontFamily::SansSerif,
+        ));
+
+        let top_newtab_x = w - 100.0;
+        let newtab_hovered = self.hovered_target == Some(HoverTarget::NewTab);
+        if newtab_hovered {
+            dl.push(DisplayCommand::FillRoundedRect {
+                rect: Rect::new(top_newtab_x - 3.0, 5.0, 26.0, 26.0),
+                color: TOOLBAR_BTN_HOVER,
+                radii: [13.0; 4],
             });
         }
         dl.push(DisplayCommand::draw_text(
             "+".to_string(),
-            new_tab_x + 3.0,
-            9.0,
-            if new_tab_hovered {
-                Color::WHITE
-            } else {
-                TAB_TEXT_INACTIVE
-            },
+            top_newtab_x + 5.0,
+            7.0,
+            TOOLBAR_TEXT,
             16.0,
             FontWeight::Regular,
             FontFamily::SansSerif,
         ));
 
-        // ══════════════════════════════════════════════════════════════════════
-        // ── CHROME REDESIGN: PART 2 — TOOLBAR & OMNIBOX (y = TAB_BAR_HEIGHT..HEADER_HEIGHT) ──
-        // ══════════════════════════════════════════════════════════════════════
+        // When sidebar is expanded: show Active Workspace indicator in top row
+        if self.sidebar_expanded {
+            let ws_name = self
+                .workspaces
+                .get(self.active_workspace)
+                .map(|s| s.as_str())
+                .unwrap_or("✦ Main");
+            let ws_badge_x = content_x + 12.0;
+            dl.push(DisplayCommand::FillRoundedRect {
+                rect: Rect::new(ws_badge_x - 1.0, 5.0, 92.0, 26.0),
+                color: Color::rgba(255, 255, 255, 32),
+                radii: [13.0; 4],
+            });
+            dl.push(DisplayCommand::FillRoundedRect {
+                rect: Rect::new(ws_badge_x, 6.0, 90.0, 24.0),
+                color: Color::rgba(255, 255, 255, 14),
+                radii: [12.0; 4],
+            });
+            dl.push(DisplayCommand::draw_text(
+                ws_name.to_string(),
+                ws_badge_x + 10.0,
+                11.0,
+                Color::WHITE,
+                11.0,
+                FontWeight::Bold,
+                FontFamily::SansSerif,
+            ));
+        } else {
+            // Horizontal tabs strip across Row 1 when sidebar is collapsed
+            let tab_count = self.tabs.len().max(1);
+            let tab_start_x = 108.0f32;
+            let tab_area_w = (w - 215.0).max(100.0);
+            let tab_w = (tab_area_w / tab_count as f32).clamp(80.0, 210.0);
 
-        // Toolbar background
-        dl.push(DisplayCommand::FillRect {
-            rect: Rect::new(0.0, TAB_BAR_HEIGHT, w, TOOLBAR_HEIGHT),
-            color: TOOLBAR_BG,
-        });
+            for (i, tab) in self.tabs.iter().enumerate() {
+                let tab_x = tab_start_x + i as f32 * tab_w;
+                let is_active = i == self.active_tab_idx;
+                let is_hovered = self.hovered_target == Some(HoverTarget::Tab(i));
 
+                let tab_bg = if is_active {
+                    TAB_ACTIVE_BG
+                } else if is_hovered {
+                    TAB_HOVER_BG
+                } else {
+                    TAB_INACTIVE_BG
+                };
+
+                let tab_h = TAB_BAR_HEIGHT - 6.0;
+                if is_active {
+                    dl.push(DisplayCommand::FillRoundedRect {
+                        rect: Rect::new(tab_x + 1.0, 4.0, tab_w - 2.0, tab_h + 2.0),
+                        color: TAB_BORDER_ACTIVE,
+                        radii: [7.0; 4],
+                    });
+                }
+                dl.push(DisplayCommand::FillRoundedRect {
+                    rect: Rect::new(tab_x + 2.0, 5.0, tab_w - 4.0, tab_h),
+                    color: tab_bg,
+                    radii: [6.0; 4],
+                });
+
+                // Favicon dot
+                let dot_color = if is_active {
+                    Color::MANGO_ORANGE
+                } else {
+                    Color::rgb(110, 115, 128)
+                };
+                dl.push(DisplayCommand::FillRoundedRect {
+                    rect: Rect::new(tab_x + 8.0, 15.0, 6.0, 6.0),
+                    color: dot_color,
+                    radii: [3.0; 4],
+                });
+
+                // Tab title
+                let char_count = tab.title.chars().count();
+                let title_text = if char_count > 16 {
+                    let truncated: String = tab.title.chars().take(13).collect();
+                    format!("{truncated}...")
+                } else {
+                    tab.title.clone()
+                };
+
+                dl.push(DisplayCommand::draw_text(
+                    title_text,
+                    tab_x + 18.0,
+                    11.0,
+                    if is_active {
+                        TAB_TEXT_ACTIVE
+                    } else {
+                        TAB_TEXT_INACTIVE
+                    },
+                    11.0,
+                    if is_active {
+                        FontWeight::Bold
+                    } else {
+                        FontWeight::Regular
+                    },
+                    FontFamily::SansSerif,
+                ));
+
+                // Close button (x)
+                let close_x = tab_x + tab_w - 20.0;
+                let close_hovered = self.hovered_target == Some(HoverTarget::TabClose(i));
+                if close_hovered {
+                    dl.push(DisplayCommand::FillRoundedRect {
+                        rect: Rect::new(close_x - 3.0, 9.0, 16.0, 16.0),
+                        color: TAB_CLOSE_HOVER,
+                        radii: [8.0; 4],
+                    });
+                }
+                dl.push(DisplayCommand::draw_text(
+                    "x".to_string(),
+                    close_x,
+                    11.0,
+                    if close_hovered {
+                        Color::WHITE
+                    } else {
+                        TAB_TEXT_INACTIVE
+                    },
+                    11.0,
+                    FontWeight::Bold,
+                    FontFamily::SansSerif,
+                ));
+            }
+        }
+
+        // ── Row 2 (y = TAB_BAR_HEIGHT..HEADER_HEIGHT): Navigation & Capsule Omnibox ──
         let btn_y = TAB_BAR_HEIGHT + 6.0;
+        let nav_start_x = content_x + 6.0;
         let can_back = self
             .tabs
             .get(self.active_tab_idx)
@@ -265,17 +389,18 @@ impl BrowserChrome {
             .get(self.active_tab_idx)
             .is_some_and(|t| t.can_go_forward());
 
-        // Back button (◀ / <)
+        // Back button (<)
         let back_hovered = self.hovered_target == Some(HoverTarget::Back) && can_back;
         if back_hovered {
-            dl.push(DisplayCommand::FillRect {
-                rect: Rect::new(6.0, btn_y - 2.0, 26.0, 26.0),
+            dl.push(DisplayCommand::FillRoundedRect {
+                rect: Rect::new(nav_start_x, btn_y - 2.0, 26.0, 26.0),
                 color: TOOLBAR_BTN_HOVER,
+                radii: [13.0; 4],
             });
         }
         dl.push(DisplayCommand::draw_text(
             "<".to_string(),
-            14.0,
+            nav_start_x + 8.0,
             btn_y + 3.0,
             if can_back {
                 TOOLBAR_TEXT
@@ -287,17 +412,19 @@ impl BrowserChrome {
             FontFamily::SansSerif,
         ));
 
-        // Forward button (▶ / >)
+        // Forward button (>)
+        let fwd_x = nav_start_x + 30.0;
         let forward_hovered = self.hovered_target == Some(HoverTarget::Forward) && can_forward;
         if forward_hovered {
-            dl.push(DisplayCommand::FillRect {
-                rect: Rect::new(36.0, btn_y - 2.0, 26.0, 26.0),
+            dl.push(DisplayCommand::FillRoundedRect {
+                rect: Rect::new(fwd_x, btn_y - 2.0, 26.0, 26.0),
                 color: TOOLBAR_BTN_HOVER,
+                radii: [13.0; 4],
             });
         }
         dl.push(DisplayCommand::draw_text(
             ">".to_string(),
-            44.0,
+            fwd_x + 8.0,
             btn_y + 3.0,
             if can_forward {
                 TOOLBAR_TEXT
@@ -309,17 +436,19 @@ impl BrowserChrome {
             FontFamily::SansSerif,
         ));
 
-        // Reload button (↻ / R)
+        // Reload button (R)
+        let rel_x = nav_start_x + 60.0;
         let reload_hovered = self.hovered_target == Some(HoverTarget::Reload);
         if reload_hovered {
-            dl.push(DisplayCommand::FillRect {
-                rect: Rect::new(66.0, btn_y - 2.0, 26.0, 26.0),
+            dl.push(DisplayCommand::FillRoundedRect {
+                rect: Rect::new(rel_x, btn_y - 2.0, 26.0, 26.0),
                 color: TOOLBAR_BTN_HOVER,
+                radii: [13.0; 4],
             });
         }
         dl.push(DisplayCommand::draw_text(
             "R".to_string(),
-            74.0,
+            rel_x + 8.0,
             btn_y + 3.0,
             if reload_hovered {
                 Color::WHITE
@@ -331,17 +460,19 @@ impl BrowserChrome {
             FontFamily::SansSerif,
         ));
 
-        // Home button (🏠 / H)
+        // Home button (H)
+        let home_x = nav_start_x + 90.0;
         let home_hovered = self.hovered_target == Some(HoverTarget::Home);
         if home_hovered {
-            dl.push(DisplayCommand::FillRect {
-                rect: Rect::new(96.0, btn_y - 2.0, 26.0, 26.0),
+            dl.push(DisplayCommand::FillRoundedRect {
+                rect: Rect::new(home_x, btn_y - 2.0, 26.0, 26.0),
                 color: TOOLBAR_BTN_HOVER,
+                radii: [13.0; 4],
             });
         }
         dl.push(DisplayCommand::draw_text(
             "H".to_string(),
-            104.0,
+            home_x + 8.0,
             btn_y + 3.0,
             if home_hovered {
                 Color::MANGO_ORANGE
@@ -353,54 +484,53 @@ impl BrowserChrome {
             FontFamily::SansSerif,
         ));
 
-        // ── Omnibox (Address Bar) ──
-        let addr_x = 132.0;
+        // ── Zen Capsule Omnibox (Address Bar) ──
+        let addr_x = nav_start_x + 126.0;
         let addr_y = TAB_BAR_HEIGHT + 5.0;
-        let addr_w = (w - 176.0).max(120.0);
+        let addr_w = (w - addr_x - 16.0).max(120.0);
         let addr_h = 30.0;
 
-        // Omnibox background
-        dl.push(DisplayCommand::FillRect {
-            rect: Rect::new(addr_x, addr_y, addr_w, addr_h),
-            color: ADDRESSBAR_BG,
+        // Outer capsule frosted glass rim
+        let border_color = if self.address_focused {
+            ADDRESSBAR_BORDER
+        } else {
+            ADDRESSBAR_BORDER_MUTED
+        };
+        dl.push(DisplayCommand::FillRoundedRect {
+            rect: Rect::new(addr_x - 1.0, addr_y - 1.0, addr_w + 2.0, addr_h + 2.0),
+            color: border_color,
+            radii: [16.0; 4],
         });
 
-        // Omnibox border when focused
-        if self.address_focused {
-            dl.push(DisplayCommand::DrawBorder {
-                rect: Rect::new(addr_x, addr_y, addr_w, addr_h),
-                color: ADDRESSBAR_BORDER,
-                widths: BorderWidths {
-                    top: 1.5,
-                    right: 1.5,
-                    bottom: 1.5,
-                    left: 1.5,
-                },
-                radii: [4.0; 4],
-            });
-        }
+        // Capsule dark glass background with pill rounding (radius = 15.0)
+        dl.push(DisplayCommand::FillRoundedRect {
+            rect: Rect::new(addr_x, addr_y, addr_w, addr_h),
+            color: ADDRESSBAR_BG,
+            radii: [15.0; 4],
+        });
 
-        // Security / Mango badge on left of Omnibox
+        // Security / Mango badge on left of capsule
         let is_https = self.address_text.starts_with("https://");
         let badge_color = if is_https {
-            Color::rgb(52, 168, 83)
+            Color::rgb(34, 197, 94) // Emerald green
         } else {
             Color::MANGO_ORANGE
         };
-        dl.push(DisplayCommand::FillRect {
-            rect: Rect::new(addr_x + 8.0, addr_y + 11.0, 8.0, 8.0),
+        dl.push(DisplayCommand::FillRoundedRect {
+            rect: Rect::new(addr_x + 10.0, addr_y + 11.0, 8.0, 8.0),
             color: badge_color,
+            radii: [4.0; 4],
         });
 
         let display_text = if self.address_text.is_empty() {
-            "Search or enter web address..."
+            "Search with Google or enter address..."
         } else {
             &self.address_text
         };
 
         // Text selection highlight and omnibox text with clip boundary
-        let text_render_x = addr_x + 22.0;
-        let text_clip_w = (addr_w - 28.0).max(0.0);
+        let text_render_x = addr_x + 24.0;
+        let text_clip_w = (addr_w - 32.0).max(0.0);
         dl.push(DisplayCommand::PushClip {
             rect: Rect::new(text_render_x, addr_y, text_clip_w, addr_h),
         });
@@ -412,14 +542,15 @@ impl BrowserChrome {
                 FontWeight::Regular,
                 FontFamily::SansSerif,
             );
-            dl.push(DisplayCommand::FillRect {
+            dl.push(DisplayCommand::FillRoundedRect {
                 rect: Rect::new(text_render_x - 2.0, addr_y + 4.0, sel_w + 4.0, addr_h - 8.0),
-                color: Color::rgb(0, 120, 215),
+                color: Color::rgb(59, 130, 246),
+                radii: [3.0; 4],
             });
         }
 
         let text_color = if self.address_text.is_empty() {
-            Color::rgb(130, 134, 140)
+            ADDRESSBAR_PLACEHOLDER
         } else if self.address_focused && self.is_all_selected {
             Color::WHITE
         } else {
@@ -436,7 +567,7 @@ impl BrowserChrome {
             FontFamily::SansSerif,
         ));
 
-        // Cursor
+        // Text cursor
         if self.address_focused && !self.is_all_selected {
             let safe_pos = self.cursor_pos.min(self.address_text.len());
             let mut boundary = safe_pos;
@@ -460,78 +591,378 @@ impl BrowserChrome {
 
         dl.push(DisplayCommand::PopClip);
 
-        // Mango menu button (⋮)
-        let menu_x = w - 34.0;
-        let menu_hovered = self.hovered_target == Some(HoverTarget::Menu);
-        if menu_hovered {
-            dl.push(DisplayCommand::FillRect {
-                rect: Rect::new(menu_x - 3.0, btn_y - 2.0, 26.0, 26.0),
-                color: TOOLBAR_BTN_HOVER,
-            });
-        }
-        dl.push(DisplayCommand::draw_text(
-            ":".to_string(),
-            menu_x + 5.0,
-            btn_y + 1.0,
-            TOOLBAR_TEXT,
-            18.0,
-            FontWeight::Bold,
-            FontFamily::SansSerif,
-        ));
-
-        // Toolbar bottom separator line
-        dl.push(DisplayCommand::DrawLine {
-            x1: 0.0,
-            y1: HEADER_HEIGHT,
-            x2: w,
-            y2: HEADER_HEIGHT,
-            color: Color::rgb(70, 72, 77),
-            thickness: 1.0,
-        });
-
-        // Loading indicator bar
+        // Loading indicator glowing bar
         if self.is_loading {
             dl.push(DisplayCommand::FillRect {
-                rect: Rect::new(0.0, HEADER_HEIGHT - 2.0, w * 0.7, 2.5),
+                rect: Rect::new(0.0, HEADER_HEIGHT - 2.0, w * 0.7, 2.0),
                 color: Color::MANGO_ORANGE,
             });
         }
 
         // ══════════════════════════════════════════════════════════════════════
-        // ── CHROME REDESIGN: PART 3 — STATUS BAR (y = h - STATUS_BAR_HEIGHT..h) ──
+        // ── ZEN REDESIGN: PART 3 — ZEN VERTICAL TABS SIDEBAR (LEFT) ──
+        // ══════════════════════════════════════════════════════════════════════
+
+        if self.sidebar_expanded {
+            // Sidebar background
+            dl.push(DisplayCommand::FillRect {
+                rect: Rect::new(0.0, 0.0, SIDEBAR_WIDTH, h),
+                color: ZEN_SIDEBAR_BG,
+            });
+
+            // Sidebar right border
+            dl.push(DisplayCommand::DrawLine {
+                x1: SIDEBAR_WIDTH - 1.0,
+                y1: 0.0,
+                x2: SIDEBAR_WIDTH - 1.0,
+                y2: h,
+                color: ZEN_SIDEBAR_BORDER,
+                thickness: 1.0,
+            });
+
+            // Sidebar brand header (y = 0..36)
+            dl.push(DisplayCommand::FillRoundedRect {
+                rect: Rect::new(10.0, 6.0, 8.0, 8.0),
+                color: Color::MANGO_ORANGE,
+                radii: [4.0; 4],
+            });
+            dl.push(DisplayCommand::draw_text(
+                "MANGO ZEN".to_string(),
+                24.0,
+                11.0,
+                Color::WHITE,
+                12.0,
+                FontWeight::Bold,
+                FontFamily::SansSerif,
+            ));
+            let collapse_hovered = self.hovered_target == Some(HoverTarget::SidebarToggle);
+            if collapse_hovered {
+                dl.push(DisplayCommand::FillRoundedRect {
+                    rect: Rect::new(SIDEBAR_WIDTH - 30.0, 5.0, 22.0, 22.0),
+                    color: TOOLBAR_BTN_HOVER,
+                    radii: [11.0; 4],
+                });
+            }
+            dl.push(DisplayCommand::draw_text(
+                "<".to_string(),
+                SIDEBAR_WIDTH - 24.0,
+                11.0,
+                if collapse_hovered {
+                    Color::WHITE
+                } else {
+                    TAB_TEXT_INACTIVE
+                },
+                12.0,
+                FontWeight::Bold,
+                FontFamily::SansSerif,
+            ));
+
+            // Workspaces switcher pills (y = 36..70)
+            let ws_count = self.workspaces.len().max(1);
+            let ws_pill_w = (SIDEBAR_WIDTH - 16.0) / ws_count as f32;
+            for (idx, ws) in self.workspaces.iter().enumerate() {
+                let pill_x = 8.0 + idx as f32 * ws_pill_w;
+                let is_ws_active = idx == self.active_workspace;
+                let is_ws_hovered = self.hovered_target == Some(HoverTarget::Workspace(idx));
+
+                let ws_bg = if is_ws_active {
+                    Color::rgba(255, 255, 255, 24)
+                } else if is_ws_hovered {
+                    Color::rgba(255, 255, 255, 16)
+                } else {
+                    Color::rgba(255, 255, 255, 8)
+                };
+
+                if is_ws_active {
+                    dl.push(DisplayCommand::FillRoundedRect {
+                        rect: Rect::new(pill_x, 37.0, ws_pill_w, 26.0),
+                        color: Color::rgba(255, 255, 255, 38),
+                        radii: [7.0; 4],
+                    });
+                }
+                dl.push(DisplayCommand::FillRoundedRect {
+                    rect: Rect::new(pill_x + 1.0, 38.0, ws_pill_w - 2.0, 24.0),
+                    color: ws_bg,
+                    radii: [6.0; 4],
+                });
+
+                dl.push(DisplayCommand::draw_text(
+                    ws.clone(),
+                    pill_x + 4.0,
+                    43.0,
+                    if is_ws_active {
+                        Color::WHITE
+                    } else {
+                        TAB_TEXT_INACTIVE
+                    },
+                    10.0,
+                    if is_ws_active {
+                        FontWeight::Bold
+                    } else {
+                        FontWeight::Regular
+                    },
+                    FontFamily::SansSerif,
+                ));
+            }
+
+            // "+ New Tab" action pill (y = 72..102)
+            let new_tab_btn_hovered = self.hovered_target == Some(HoverTarget::NewTab);
+            dl.push(DisplayCommand::FillRoundedRect {
+                rect: Rect::new(7.0, 71.0, SIDEBAR_WIDTH - 14.0, 30.0),
+                color: Color::rgba(255, 255, 255, 25),
+                radii: [7.0; 4],
+            });
+            dl.push(DisplayCommand::FillRoundedRect {
+                rect: Rect::new(8.0, 72.0, SIDEBAR_WIDTH - 16.0, 28.0),
+                color: if new_tab_btn_hovered {
+                    Color::rgba(255, 255, 255, 24)
+                } else {
+                    Color::rgba(255, 255, 255, 10)
+                },
+                radii: [6.0; 4],
+            });
+            dl.push(DisplayCommand::draw_text(
+                "+  New Tab".to_string(),
+                SIDEBAR_WIDTH / 2.0 - 32.0,
+                78.0,
+                if new_tab_btn_hovered {
+                    Color::WHITE
+                } else {
+                    Color::rgb(220, 225, 235)
+                },
+                12.0,
+                FontWeight::Bold,
+                FontFamily::SansSerif,
+            ));
+
+            // Vertical tabs list (y = 106..h - 44)
+            let tab_list_top = 106.0f32;
+            let tab_list_h = (h - 150.0).max(10.0);
+            dl.push(DisplayCommand::PushClip {
+                rect: Rect::new(0.0, tab_list_top, SIDEBAR_WIDTH, tab_list_h),
+            });
+
+            for (i, tab) in self.tabs.iter().enumerate() {
+                let tab_y = tab_list_top + i as f32 * 36.0;
+                if tab_y + 36.0 > h - 44.0 {
+                    break;
+                }
+
+                let is_active = i == self.active_tab_idx;
+                let is_hovered = self.hovered_target == Some(HoverTarget::Tab(i));
+
+                let tab_bg = if is_active {
+                    TAB_ACTIVE_BG
+                } else if is_hovered {
+                    TAB_HOVER_BG
+                } else {
+                    Color::rgba(255, 255, 255, 6)
+                };
+
+                if is_active {
+                    // Active card border
+                    dl.push(DisplayCommand::FillRoundedRect {
+                        rect: Rect::new(7.0, tab_y + 1.0, SIDEBAR_WIDTH - 14.0, 34.0),
+                        color: TAB_BORDER_ACTIVE,
+                        radii: [9.0; 4],
+                    });
+                }
+
+                // Tab card
+                dl.push(DisplayCommand::FillRoundedRect {
+                    rect: Rect::new(8.0, tab_y + 2.0, SIDEBAR_WIDTH - 16.0, 32.0),
+                    color: tab_bg,
+                    radii: [8.0; 4],
+                });
+
+                if is_active {
+                    // Left accent bar
+                    dl.push(DisplayCommand::FillRoundedRect {
+                        rect: Rect::new(10.0, tab_y + 8.0, 3.0, 20.0),
+                        color: Color::MANGO_ORANGE,
+                        radii: [1.5; 4],
+                    });
+                }
+
+                // Favicon dot
+                let dot_color = if is_active {
+                    Color::MANGO_ORANGE
+                } else {
+                    Color::rgb(110, 115, 128)
+                };
+                dl.push(DisplayCommand::FillRoundedRect {
+                    rect: Rect::new(18.0, tab_y + 15.0, 6.0, 6.0),
+                    color: dot_color,
+                    radii: [3.0; 4],
+                });
+
+                // Tab title
+                let char_count = tab.title.chars().count();
+                let title_text = if char_count > 18 {
+                    let truncated: String = tab.title.chars().take(15).collect();
+                    format!("{truncated}...")
+                } else {
+                    tab.title.clone()
+                };
+
+                dl.push(DisplayCommand::draw_text(
+                    title_text,
+                    30.0,
+                    tab_y + 10.0,
+                    if is_active {
+                        TAB_TEXT_ACTIVE
+                    } else {
+                        TAB_TEXT_INACTIVE
+                    },
+                    12.0,
+                    if is_active {
+                        FontWeight::Bold
+                    } else {
+                        FontWeight::Regular
+                    },
+                    FontFamily::SansSerif,
+                ));
+
+                // Close button (x)
+                let close_x = SIDEBAR_WIDTH - 24.0;
+                let close_hovered = self.hovered_target == Some(HoverTarget::TabClose(i));
+                if close_hovered {
+                    dl.push(DisplayCommand::FillRoundedRect {
+                        rect: Rect::new(close_x - 3.0, tab_y + 8.0, 18.0, 18.0),
+                        color: TAB_CLOSE_HOVER,
+                        radii: [9.0; 4],
+                    });
+                }
+
+                if is_active || is_hovered || close_hovered {
+                    dl.push(DisplayCommand::draw_text(
+                        "x".to_string(),
+                        close_x + 1.0,
+                        tab_y + 10.0,
+                        if close_hovered {
+                            Color::WHITE
+                        } else {
+                            TAB_TEXT_INACTIVE
+                        },
+                        11.0,
+                        FontWeight::Bold,
+                        FontFamily::SansSerif,
+                    ));
+                }
+            }
+
+            dl.push(DisplayCommand::PopClip);
+
+            // Sidebar footer tools (y = h - 44..h)
+            let footer_y = h - 44.0;
+            dl.push(DisplayCommand::DrawLine {
+                x1: 0.0,
+                y1: footer_y,
+                x2: SIDEBAR_WIDTH,
+                y2: footer_y,
+                color: ZEN_SIDEBAR_BORDER,
+                thickness: 1.0,
+            });
+            dl.push(DisplayCommand::draw_text(
+                "[Zen]".to_string(),
+                12.0,
+                footer_y + 12.0,
+                Color::MANGO_ORANGE,
+                11.0,
+                FontWeight::Bold,
+                FontFamily::SansSerif,
+            ));
+            dl.push(DisplayCommand::draw_text(
+                "DevTools".to_string(),
+                60.0,
+                footer_y + 12.0,
+                TAB_TEXT_INACTIVE,
+                11.0,
+                FontWeight::Regular,
+                FontFamily::SansSerif,
+            ));
+            dl.push(DisplayCommand::draw_text(
+                ":".to_string(),
+                SIDEBAR_WIDTH - 20.0,
+                footer_y + 10.0,
+                TAB_TEXT_INACTIVE,
+                16.0,
+                FontWeight::Bold,
+                FontFamily::SansSerif,
+            ));
+        }
+
+        // ══════════════════════════════════════════════════════════════════════
+        // ── ZEN REDESIGN: PART 4 — ZEN FLOATING STATUS PILL ──
         // ══════════════════════════════════════════════════════════════════════
 
         let status_y = h - STATUS_BAR_HEIGHT;
         dl.push(DisplayCommand::FillRect {
-            rect: Rect::new(0.0, status_y, w, STATUS_BAR_HEIGHT),
+            rect: Rect::new(content_x, status_y, w - content_x, STATUS_BAR_HEIGHT),
             color: STATUS_BAR_BG,
         });
 
         dl.push(DisplayCommand::DrawLine {
-            x1: 0.0,
+            x1: content_x,
             y1: status_y,
             x2: w,
             y2: status_y,
-            color: Color::rgb(60, 64, 67),
+            color: Color::rgba(255, 255, 255, 18),
             thickness: 1.0,
         });
 
+        // Floating status capsule pill (bottom left)
+        let pill_w = (self.status_text.len() as f32 * 6.5 + 26.0)
+            .clamp(90.0, (w - content_x - 140.0).max(90.0));
+        let pill_x = content_x + 8.0;
+        let pill_y = status_y + 2.0;
+        dl.push(DisplayCommand::FillRoundedRect {
+            rect: Rect::new(pill_x - 1.0, pill_y - 1.0, pill_w + 2.0, 22.0),
+            color: STATUS_PILL_BORDER,
+            radii: [11.0; 4],
+        });
+        dl.push(DisplayCommand::FillRoundedRect {
+            rect: Rect::new(pill_x, pill_y, pill_w, 20.0),
+            color: STATUS_PILL_BG,
+            radii: [10.0; 4],
+        });
+        dl.push(DisplayCommand::FillRoundedRect {
+            rect: Rect::new(pill_x + 6.0, pill_y + 7.0, 6.0, 6.0),
+            color: if self.is_loading {
+                Color::MANGO_ORANGE
+            } else {
+                Color::rgb(34, 197, 94)
+            },
+            radii: [3.0; 4],
+        });
         dl.push(DisplayCommand::draw_text(
             self.status_text.clone(),
-            8.0,
-            status_y + 5.0,
+            pill_x + 16.0,
+            pill_y + 4.0,
             STATUS_BAR_TEXT,
             11.0,
             FontWeight::Regular,
             FontFamily::SansSerif,
         ));
 
-        let title_str = format!("Mango 2026 | {}", self.page_title);
-        let title_x = (w - (title_str.len() as f32 * 6.5) - 16.0).max(200.0);
+        // Floating Zen title capsule pill (bottom right)
+        let title_str = format!("Zen | {}", self.page_title);
+        let title_pill_w = (title_str.len() as f32 * 6.5 + 20.0).clamp(80.0, 240.0);
+        let title_pill_x = w - title_pill_w - 12.0;
+        dl.push(DisplayCommand::FillRoundedRect {
+            rect: Rect::new(title_pill_x - 1.0, pill_y - 1.0, title_pill_w + 2.0, 22.0),
+            color: STATUS_PILL_BORDER,
+            radii: [11.0; 4],
+        });
+        dl.push(DisplayCommand::FillRoundedRect {
+            rect: Rect::new(title_pill_x, pill_y, title_pill_w, 20.0),
+            color: STATUS_PILL_BG,
+            radii: [10.0; 4],
+        });
         dl.push(DisplayCommand::draw_text(
             title_str,
-            title_x,
-            status_y + 5.0,
+            title_pill_x + 10.0,
+            pill_y + 4.0,
             STATUS_BAR_TEXT,
             11.0,
             FontWeight::Regular,
@@ -543,7 +974,6 @@ impl BrowserChrome {
 
         // ── DEVTOOLS & INSPECTOR PANEL ──
         if self.devtools.is_open {
-            // Borrowed view: the inspector repaints every frame while it is open.
             let doc = self.document_view();
             let highlight_cmds =
                 self.devtools

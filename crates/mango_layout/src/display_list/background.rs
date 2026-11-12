@@ -96,7 +96,7 @@ pub(crate) fn paint_background(
     {
         let bg_color = apply_opacity(s.background_color, opacity);
         let base_rect = resolve_clip_rect(s.background_clip);
-        if s.mask_image.is_none()
+        if s.mask_image().is_none()
             && bg_color != Color::TRANSPARENT
             && bg_color.a > 0
             && base_rect.width() > 0.0
@@ -131,10 +131,10 @@ pub(crate) fn paint_background(
                 }
 
                 if let Some(gradient) = &layer.gradient {
-                    let blend = s.background_blend_mode != mango_css::values::BlendMode::Normal;
+                    let blend = s.background_blend_mode() != mango_css::values::BlendMode::Normal;
                     if blend {
                         list.push(DisplayCommand::PushBlendMode {
-                            mode: s.background_blend_mode,
+                            mode: s.background_blend_mode(),
                         });
                     }
                     let mut resolved_grad = (**gradient).clone();
@@ -164,7 +164,7 @@ pub(crate) fn paint_background(
                         layer.position,
                         layer.repeat,
                         layer.attachment,
-                        s.background_blend_mode,
+                        s.background_blend_mode(),
                         scroll_x,
                         scroll_y,
                         list,
@@ -173,13 +173,13 @@ pub(crate) fn paint_background(
             }
         } else {
             // Fall back to single gradient
-            if let Some(gradient) = &s.background_gradient {
+            if let Some(gradient) = s.background_gradient() {
                 let target_rect = resolve_clip_rect(s.background_clip);
                 if target_rect.width() > 0.0 && target_rect.height() > 0.0 {
-                    let blend = s.background_blend_mode != mango_css::values::BlendMode::Normal;
+                    let blend = s.background_blend_mode() != mango_css::values::BlendMode::Normal;
                     if blend {
                         list.push(DisplayCommand::PushBlendMode {
-                            mode: s.background_blend_mode,
+                            mode: s.background_blend_mode(),
                         });
                     }
                     let mut resolved_grad = gradient.clone();
@@ -211,7 +211,7 @@ pub(crate) fn paint_background(
                         s.background_position,
                         s.background_repeat,
                         s.background_attachment,
-                        s.background_blend_mode,
+                        s.background_blend_mode(),
                         scroll_x,
                         scroll_y,
                         list,
@@ -223,14 +223,14 @@ pub(crate) fn paint_background(
 
     // 1c. Paint Masked Background (CSS mask-image / -webkit-mask-image)
     if let Some(s) = style
-        && let Some(mask_url) = &s.mask_image
+        && let Some(mask_url) = &s.mask_image()
         && pad_box.width() > 0.0
         && pad_box.height() > 0.0
     {
         let pad_w = pad_box.width();
         let pad_h = pad_box.height();
         if let Some(img) = lookup_image_cached(mask_url) {
-            let mask_size = s.mask_size.unwrap_or(s.background_size);
+            let mask_size = s.mask_size().unwrap_or(s.background_size);
             let (draw_w, draw_h) = match mask_size {
                 mango_css::values::BackgroundSize::Auto => (img.width as f32, img.height as f32),
                 mango_css::values::BackgroundSize::Cover => {
@@ -293,7 +293,7 @@ pub(crate) fn paint_background(
             let target_h = draw_h.max(1.0);
             let resized = img.resize(target_w as u32, target_h as u32);
 
-            let mask_pos = s.mask_position.unwrap_or(s.background_position);
+            let mask_pos = s.mask_position().unwrap_or(s.background_position);
             let origin_x = match mask_pos.0 {
                 mango_css::values::Length::Px(px) => pad_box.x() + px,
                 mango_css::values::Length::Percent(p) => pad_box.x() + (pad_w - draw_w) * p / 100.0,
@@ -314,8 +314,8 @@ pub(crate) fn paint_background(
             };
 
             let mut tinted_pixels = Vec::with_capacity(resized.pixels.len());
-            for &pix in &resized.pixels {
-                let a = match s.mask_mode {
+            for &pix in resized.pixels.iter() {
+                let a = match s.mask_mode() {
                     mango_css::values::MaskMode::Luminance => {
                         let r = ((pix >> 16) & 0xFF) as f32;
                         let g = ((pix >> 8) & 0xFF) as f32;
@@ -459,7 +459,7 @@ pub(crate) fn paint_background_image_layer(
                     y: origin_y,
                     width: target_w,
                     height: target_h,
-                    pixels: resized.pixels.clone().into(),
+                    pixels: std::sync::Arc::clone(&resized.pixels),
                 });
             }
             mango_css::values::BackgroundRepeat::RepeatX => {
@@ -477,7 +477,7 @@ pub(crate) fn paint_background_image_layer(
                         y: origin_y,
                         width: target_w,
                         height: target_h,
-                        pixels: resized.pixels.clone().into(),
+                        pixels: std::sync::Arc::clone(&resized.pixels),
                     });
                     cur_x += target_w;
                     count += 1;
@@ -499,7 +499,7 @@ pub(crate) fn paint_background_image_layer(
                         y: cur_y,
                         width: target_w,
                         height: target_h,
-                        pixels: resized.pixels.clone().into(),
+                        pixels: std::sync::Arc::clone(&resized.pixels),
                     });
                     cur_y += target_h;
                     count += 1;
@@ -528,7 +528,7 @@ pub(crate) fn paint_background_image_layer(
                             y: cur_y,
                             width: target_w,
                             height: target_h,
-                            pixels: resized.pixels.clone().into(),
+                            pixels: std::sync::Arc::clone(&resized.pixels),
                         });
                         cur_x += target_w;
                         total_tiles += 1;

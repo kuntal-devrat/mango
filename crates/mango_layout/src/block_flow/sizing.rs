@@ -51,35 +51,51 @@ pub(crate) fn calculate_block_width(box_node: &mut LayoutBox, containing_block: 
     box_node.dimensions.direction = style.direction;
 
     // 2. Margins and Width
-    let margin_top = style.margin_top.to_px_with_viewport(
-        font_size,
-        root_font_size,
-        container_width,
-        container_height,
-    );
-    let margin_bottom = style.margin_bottom.to_px_with_viewport(
-        font_size,
-        root_font_size,
-        container_width,
-        container_height,
-    );
+    let margin_top = if box_node.trimmed_margins.top {
+        0.0
+    } else {
+        style.margin_top.to_px_with_viewport(
+            font_size,
+            root_font_size,
+            container_width,
+            container_height,
+        )
+    };
+    let margin_bottom = if box_node.trimmed_margins.bottom {
+        0.0
+    } else {
+        style.margin_bottom.to_px_with_viewport(
+            font_size,
+            root_font_size,
+            container_width,
+            container_height,
+        )
+    };
 
     let is_width_auto = style.width == Length::Auto;
-    let is_margin_left_auto = style.margin_left == Length::Auto;
-    let is_margin_right_auto = style.margin_right == Length::Auto;
+    let is_margin_left_auto = !box_node.trimmed_margins.left && style.margin_left == Length::Auto;
+    let is_margin_right_auto = !box_node.trimmed_margins.right && style.margin_right == Length::Auto;
 
-    let mut margin_left = style.margin_left.to_px_with_viewport(
-        font_size,
-        root_font_size,
-        container_width,
-        container_height,
-    );
-    let mut margin_right = style.margin_right.to_px_with_viewport(
-        font_size,
-        root_font_size,
-        container_width,
-        container_height,
-    );
+    let mut margin_left = if box_node.trimmed_margins.left {
+        0.0
+    } else {
+        style.margin_left.to_px_with_viewport(
+            font_size,
+            root_font_size,
+            container_width,
+            container_height,
+        )
+    };
+    let mut margin_right = if box_node.trimmed_margins.right {
+        0.0
+    } else {
+        style.margin_right.to_px_with_viewport(
+            font_size,
+            root_font_size,
+            container_width,
+            container_height,
+        )
+    };
 
     let total_non_content_h = pad_left + pad_right + border_left + border_right;
 
@@ -99,8 +115,8 @@ pub(crate) fn calculate_block_width(box_node: &mut LayoutBox, containing_block: 
             ));
 
     let tentative_width = if is_width_auto {
-        if (style.contain.contains_size() || style.contain.contains_inline_size())
-            && let Some(contain_iw) = style.contain_intrinsic_width
+        if (style.contain().contains_size() || style.contain().contains_inline_size())
+            && let Some(contain_iw) = style.contain_intrinsic_width()
         {
             let raw_iw = contain_iw.to_px_with_viewport(
                 font_size,
@@ -140,7 +156,7 @@ pub(crate) fn calculate_block_width(box_node: &mut LayoutBox, containing_block: 
         } = &box_node.box_type
         {
             if style.height != Length::Auto && *intrinsic_height > 0.0 {
-                let ratio = if let Some(r) = style.aspect_ratio
+                let ratio = if let Some(r) = style.aspect_ratio()
                     && r > 0.0
                 {
                     r
@@ -164,7 +180,7 @@ pub(crate) fn calculate_block_width(box_node: &mut LayoutBox, containing_block: 
                 && box_node.tag_name.as_deref() != Some("html")
                 && box_node.tag_name.as_deref() != Some("body"))
         {
-            if let Some(ratio) = style.aspect_ratio
+            if let Some(ratio) = style.aspect_ratio()
                 && ratio > 0.0
                 && style.height != Length::Auto
             {
@@ -181,7 +197,7 @@ pub(crate) fn calculate_block_width(box_node: &mut LayoutBox, containing_block: 
                     (container_width - total_non_content_h).max(0.0),
                 )
             }
-        } else if let Some(ratio) = style.aspect_ratio
+        } else if let Some(ratio) = style.aspect_ratio()
             && ratio > 0.0
             && style.height != Length::Auto
         {
@@ -395,8 +411,12 @@ pub(crate) fn calculate_block_width(box_node: &mut LayoutBox, containing_block: 
         }
     }
 
+    let final_top = if box_node.trimmed_margins.top { 0.0 } else { margin_top };
+    let final_right = if box_node.trimmed_margins.right { 0.0 } else { margin_right };
+    let final_bottom = if box_node.trimmed_margins.bottom { 0.0 } else { margin_bottom };
+    let final_left = if box_node.trimmed_margins.left { 0.0 } else { margin_left };
     box_node.dimensions.margin =
-        EdgeSizes::new(margin_top, margin_right, margin_bottom, margin_left);
+        EdgeSizes::new(final_top, final_right, final_bottom, final_left);
     box_node.dimensions.content.size.width = clamped_w;
 }
 
@@ -489,7 +509,7 @@ pub(crate) fn calculate_block_height(box_node: &mut LayoutBox, containing_block:
                         .to_px_with_viewport(font_size, root_font_size, container_h, vp_h);
                 box_node.dimensions.content.size.height = h;
             } else if *intrinsic_width > 0.0 && box_node.dimensions.content.size.width > 0.0 {
-                let ratio = if let Some(r) = style.aspect_ratio
+                let ratio = if let Some(r) = style.aspect_ratio()
                     && r > 0.0
                 {
                     r
@@ -502,7 +522,7 @@ pub(crate) fn calculate_block_height(box_node: &mut LayoutBox, containing_block:
                 box_node.dimensions.content.size.height = *intrinsic_height;
             }
         } else if *intrinsic_width > 0.0 && box_node.dimensions.content.size.width > 0.0 {
-            let ratio = if let Some(r) = style.aspect_ratio
+            let ratio = if let Some(r) = style.aspect_ratio()
                 && r > 0.0
             {
                 r
@@ -540,10 +560,10 @@ pub(crate) fn calculate_block_height(box_node: &mut LayoutBox, containing_block:
         } else {
             box_node.dimensions.content.size.height = h.max(0.0);
         }
-    } else if style.contain.contains_size()
-        || style.content_visibility == mango_css::values::ContentVisibility::Hidden
+    } else if style.contain().contains_size()
+        || style.content_visibility() == mango_css::values::ContentVisibility::Hidden
     {
-        if let Some(intrinsic_h) = style.contain_intrinsic_height {
+        if let Some(intrinsic_h) = style.contain_intrinsic_height() {
             let raw_ih =
                 intrinsic_h.to_px_with_viewport(font_size, root_font_size, container_h, vp_h);
             if style.box_sizing == BoxSizing::BorderBox {
@@ -611,11 +631,8 @@ pub(crate) fn calculate_block_height(box_node: &mut LayoutBox, containing_block:
             (bottom - box_node.dimensions.content.y()).max(0.0);
     }
 
-    if box_node.dimensions.content.size.height == 0.0
-        && style.overflow_x == mango_css::values::Overflow::Scroll
-        && style.height == Length::Auto
-    {
-        box_node.dimensions.content.size.height = 6.0;
+    if style.overflow_x == mango_css::values::Overflow::Scroll && style.height == Length::Auto {
+        box_node.dimensions.content.size.height += 6.0;
     }
 
     // In CSS 2.1 §10.6.7: Auto heights for BFC roots must enclose all floating descendants
@@ -639,7 +656,7 @@ pub(crate) fn calculate_block_height(box_node: &mut LayoutBox, containing_block:
 
     // 1b. Apply aspect-ratio if height is auto and aspect_ratio is defined
     if style.height == Length::Auto
-        && let Some(ratio) = style.aspect_ratio
+        && let Some(ratio) = style.aspect_ratio()
         && ratio > 0.0
         && box_node.dimensions.content.size.width > 0.0
     {
@@ -710,7 +727,7 @@ pub(crate) fn calculate_block_height(box_node: &mut LayoutBox, containing_block:
         && *intrinsic_width > 0.0
         && *intrinsic_height > 0.0
     {
-        let ratio = if let Some(r) = style.aspect_ratio
+        let ratio = if let Some(r) = style.aspect_ratio()
             && r > 0.0
         {
             r

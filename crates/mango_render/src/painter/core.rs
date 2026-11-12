@@ -14,8 +14,8 @@ use crate::painter::effects::{apply_filter_to_rect, restore_outside_clip_path, s
 use crate::painter::image::blit_image;
 use crate::painter::shadows::{paint_box_shadow, paint_text_shadow};
 use crate::painter::shapes::{
-    draw_line_segment, fill_gradient, fill_rounded_rect, intersect_rect,
-    restore_outside_rounded_rect,
+    RoundedClipSnapshot, draw_line_segment, fill_gradient, fill_rounded_rect, intersect_rect,
+    restore_outside_rounded_corners, snapshot_corners,
 };
 use crate::painter::text::{paint_text, paint_text_with_gradient};
 
@@ -23,15 +23,15 @@ use crate::painter::text::{paint_text, paint_text_with_gradient};
 ///
 /// The buffer is a flat `&mut [u32]` in canonical `0xAARRGGBB` format
 /// (alpha in the high byte; fully opaque = `0xFFRRGGBB`) with the given
-/// width and height. Scroll offset is NOT applied here — the caller must
-/// translate coordinates before building the display list.
+/// width and height.
 pub fn paint(display_list: &DisplayList, buffer: &mut [u32], buf_width: u32, buf_height: u32) {
-    paint_with_clip(
+    paint_with_transform_and_clip(
         display_list,
         buffer,
         buf_width,
         buf_height,
         Rect::new(0.0, 0.0, buf_width as f32, buf_height as f32),
+        IDENTITY,
     );
 }
 
@@ -47,7 +47,7 @@ pub fn paint_damage(
         return;
     }
     for rect in damage.rects() {
-        paint_with_clip(display_list, buffer, buf_width, buf_height, *rect);
+        paint_with_transform_and_clip(display_list, buffer, buf_width, buf_height, *rect, IDENTITY);
     }
 }
 
@@ -62,18 +62,48 @@ pub fn paint_with_clip(
     buf_height: u32,
     clip_rect: Rect,
 ) {
+    paint_with_transform_and_clip(
+        display_list,
+        buffer,
+        buf_width,
+        buf_height,
+        clip_rect,
+        IDENTITY,
+    );
+}
+
+/// Rasterizes a [`DisplayList`] with an initial transform and clipping rectangle.
+///
+/// Enables zero-copy rasterization of scrolled layers and tile grids without
+/// mutating, re-building, or cloning command buffers.
+pub fn paint_with_transform_and_clip(
+    display_list: &DisplayList,
+    buffer: &mut [u32],
+    buf_width: u32,
+    buf_height: u32,
+    clip_rect: Rect,
+    initial_transform: [f32; 6],
+) {
     let surface_clip = Rect::new(0.0, 0.0, buf_width as f32, buf_height as f32);
     let default_clip = intersect_rect(surface_clip, clip_rect);
     if default_clip.width() <= 0.0 || default_clip.height() <= 0.0 {
         return;
     }
 
-    let mut clip_stack: Vec<Rect> = Vec::new();
-    let mut rounded_clip_stack: Vec<Option<(Rect, [f32; 4], Vec<u32>)>> = Vec::new();
-    let mut transform_stack: Vec<[f32; 6]> = Vec::new();
-    let mut blend_mode_stack: Vec<mango_css::values::BlendMode> = Vec::new();
-    let mut filter_stack: Vec<(Vec<mango_css::values::FilterFunction>, Rect)> = Vec::new();
-    let mut clip_path_stack: Vec<(mango_css::values::ClipPath, Rect, Vec<u32>)> = Vec::new();
+    let mut clip_stack: smallvec::SmallVec<[Rect; 8]> = smallvec::SmallVec::new();
+    let mut rounded_clip_stack: smallvec::SmallVec<[Option<RoundedClipSnapshot>; 4]> =
+        smallvec::SmallVec::new();
+    let mut transform_stack: smallvec::SmallVec<[[f32; 6]; 4]> = smallvec::SmallVec::new();
+    if !is_identity(initial_transform) {
+        transform_stack.push(initial_transform);
+    }
+    let mut blend_mode_stack: smallvec::SmallVec<[mango_css::values::BlendMode; 4]> =
+        smallvec::SmallVec::new();
+    let mut filter_stack: smallvec::SmallVec<[(Vec<mango_css::values::FilterFunction>, Rect); 2]> =
+        smallvec::SmallVec::new();
+    let mut clip_path_stack: smallvec::SmallVec<
+        [(mango_css::values::ClipPath, Rect, Vec<u32>); 2],
+    > = smallvec::SmallVec::new();
 
     for command in display_list.iter() {
         let active_clip = clip_stack.last().copied().unwrap_or(default_clip);
@@ -130,8 +160,9 @@ pub fn paint_with_clip(
                 let intersected = intersect_rect(current, eff_rect);
                 clip_stack.push(intersected);
                 let rounded = if radii.iter().any(|&r| r > 0.0) {
-                    let snapshot = snapshot_rect(buffer, buf_width, buf_height, &eff_rect);
-                    Some((eff_rect, *radii, snapshot))
+                    let snapshot =
+                        snapshot_corners(buffer, buf_width, buf_height, &eff_rect, *radii);
+                    Some(snapshot)
                 } else {
                     None
                 };
@@ -139,15 +170,13 @@ pub fn paint_with_clip(
             }
             DisplayCommand::PopClip => {
                 clip_stack.pop();
-                if let Some(Some((r, radii, snapshot))) = rounded_clip_stack.pop() {
-                    restore_outside_rounded_rect(
+                if let Some(Some(snapshot)) = rounded_clip_stack.pop() {
+                    restore_outside_rounded_corners(
                         buffer,
                         buf_width,
                         buf_height,
-                        &r,
-                        radii,
-                        active_clip,
                         &snapshot,
+                        active_clip,
                     );
                 }
             }
@@ -187,13 +216,20 @@ pub fn paint_with_clip(
                 blur_radius,
                 letter_spacing,
             } => {
+                let (eff_x, eff_y) = if is_identity(transform) {
+                    (*x, *y)
+                } else if let Some((tx, ty)) = is_pure_translation(transform) {
+                    (*x + tx, *y + ty)
+                } else {
+                    apply_matrix(transform, *x, *y)
+                };
                 paint_text_shadow(
                     buffer,
                     buf_width,
                     buf_height,
                     text,
-                    *x,
-                    *y,
+                    eff_x,
+                    eff_y,
                     *color,
                     *font_size,
                     *weight,
@@ -295,11 +331,18 @@ pub fn paint_with_clip(
                 radii,
                 inset,
             } => {
+                let eff_rect = if is_identity(transform) {
+                    *rect
+                } else if let Some((tx, ty)) = is_pure_translation(transform) {
+                    Rect::new(rect.x() + tx, rect.y() + ty, rect.width(), rect.height())
+                } else {
+                    transformed_bounds(rect, transform)
+                };
                 paint_box_shadow(
                     buffer,
                     buf_width,
                     buf_height,
-                    rect,
+                    &eff_rect,
                     *color,
                     *offset_x,
                     *offset_y,
@@ -473,7 +516,14 @@ pub fn paint_with_clip(
                 );
             }
             DisplayCommand::PushFilter { filters, rect } => {
-                filter_stack.push((filters.clone(), *rect));
+                let eff_rect = if is_identity(transform) {
+                    *rect
+                } else if let Some((tx, ty)) = is_pure_translation(transform) {
+                    Rect::new(rect.x() + tx, rect.y() + ty, rect.width(), rect.height())
+                } else {
+                    transformed_bounds(rect, transform)
+                };
+                filter_stack.push((filters.clone(), eff_rect));
             }
             DisplayCommand::PopFilter => {
                 if let Some((filters, rect)) = filter_stack.pop() {
@@ -481,7 +531,14 @@ pub fn paint_with_clip(
                 }
             }
             DisplayCommand::PushBackdropFilter { filters, rect } => {
-                apply_filter_to_rect(buffer, buf_width, buf_height, rect, filters);
+                let eff_rect = if is_identity(transform) {
+                    *rect
+                } else if let Some((tx, ty)) = is_pure_translation(transform) {
+                    Rect::new(rect.x() + tx, rect.y() + ty, rect.width(), rect.height())
+                } else {
+                    transformed_bounds(rect, transform)
+                };
+                apply_filter_to_rect(buffer, buf_width, buf_height, &eff_rect, filters);
             }
             DisplayCommand::PopBackdropFilter => {}
             DisplayCommand::PushBlendMode { mode } => {
@@ -491,8 +548,15 @@ pub fn paint_with_clip(
                 blend_mode_stack.pop();
             }
             DisplayCommand::PushClipPath { clip_path, rect } => {
-                let snapshot = snapshot_rect(buffer, buf_width, buf_height, rect);
-                clip_path_stack.push((*clip_path.clone(), *rect, snapshot));
+                let eff_rect = if is_identity(transform) {
+                    *rect
+                } else if let Some((tx, ty)) = is_pure_translation(transform) {
+                    Rect::new(rect.x() + tx, rect.y() + ty, rect.width(), rect.height())
+                } else {
+                    transformed_bounds(rect, transform)
+                };
+                let snapshot = snapshot_rect(buffer, buf_width, buf_height, &eff_rect);
+                clip_path_stack.push((*clip_path.clone(), eff_rect, snapshot));
             }
             DisplayCommand::PopClipPath => {
                 if let Some((clip_path, rect, snapshot)) = clip_path_stack.pop() {
@@ -548,15 +612,34 @@ pub fn paint_with_clip(
                 decoration: _,
                 letter_spacing,
             } => {
+                let (eff_x, eff_y) = if is_identity(transform) {
+                    (*x, *y)
+                } else if let Some((tx, ty)) = is_pure_translation(transform) {
+                    (*x + tx, *y + ty)
+                } else {
+                    apply_matrix(transform, *x, *y)
+                };
+                let eff_rect = if is_identity(transform) {
+                    *gradient_rect
+                } else if let Some((tx, ty)) = is_pure_translation(transform) {
+                    Rect::new(
+                        gradient_rect.x() + tx,
+                        gradient_rect.y() + ty,
+                        gradient_rect.width(),
+                        gradient_rect.height(),
+                    )
+                } else {
+                    transformed_bounds(gradient_rect, transform)
+                };
                 paint_text_with_gradient(
                     buffer,
                     buf_width,
                     buf_height,
                     text,
-                    *x,
-                    *y,
+                    eff_x,
+                    eff_y,
                     gradient,
-                    *gradient_rect,
+                    eff_rect,
                     *font_size,
                     *weight,
                     *family,
@@ -568,3 +651,4 @@ pub fn paint_with_clip(
         }
     }
 }
+

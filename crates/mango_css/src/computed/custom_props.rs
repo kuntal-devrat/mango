@@ -17,10 +17,67 @@ pub(crate) fn is_current_color(val: &Value) -> bool {
 pub(crate) fn value_has_vars(val: &Value) -> bool {
     match val {
         Value::Var { .. } | Value::Gradient(_) => true,
+        Value::String(s) | Value::Keyword(s) if s.contains("var(") => true,
         Value::Length(Length::Math(id)) => math_has_vars(*id),
         Value::List(items) => items.iter().any(value_has_vars),
         _ => false,
     }
+}
+
+pub(crate) fn resolve_vars_in_str(
+    s: &str,
+    get_val: &dyn Fn(&str) -> Option<Value>,
+    visited: &mut HashSet<String>,
+) -> String {
+    let mut result = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(start) = rest.find("var(") {
+        result.push_str(&rest[..start]);
+        let after_var = &rest[start + 4..];
+        let mut depth = 1;
+        let mut close = None;
+        for (i, c) in after_var.char_indices() {
+            if c == '(' {
+                depth += 1;
+            } else if c == ')' {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(i);
+                    break;
+                }
+            }
+        }
+        if let Some(end_idx) = close {
+            let inner = after_var[..end_idx].trim();
+            let (name, fb) = if let Some((n, f)) = inner.split_once(',') {
+                (n.trim(), Some(f.trim()))
+            } else {
+                (inner, None)
+            };
+            if visited.contains(name) {
+                if let Some(fallback) = fb {
+                    result.push_str(fallback);
+                }
+            } else {
+                visited.insert(name.to_string());
+                if let Some(target_val) = get_val(name) {
+                    let target_str = target_val.to_css_string();
+                    let resolved = resolve_vars_in_str(&target_str, get_val, visited);
+                    result.push_str(&resolved);
+                } else if let Some(fallback) = fb {
+                    let resolved = resolve_vars_in_str(fallback, get_val, visited);
+                    result.push_str(&resolved);
+                }
+                visited.remove(name);
+            }
+            rest = &after_var[end_idx + 1..];
+        } else {
+            result.push_str("var(");
+            rest = after_var;
+        }
+    }
+    result.push_str(rest);
+    result
 }
 
 pub(crate) fn math_has_vars(id: MathId) -> bool {
@@ -61,7 +118,7 @@ pub(crate) fn expr_has_vars(expr: &MathExpr) -> bool {
 /// Recursively resolves `var(--name, fallback)` references using the element's custom properties.
 pub(crate) fn resolve_value_vars(
     val: &Value,
-    custom_props: &HashMap<String, Value>,
+    custom_props: &im::HashMap<String, Value>,
     visited: &mut HashSet<String>,
 ) -> Option<Value> {
     match val {
@@ -121,6 +178,14 @@ pub(crate) fn resolve_value_vars(
                 Some(val.clone())
             }
         }
+        Value::String(s) if s.contains("var(") => {
+            let res = resolve_vars_in_str(s, &|k| custom_props.get(k).cloned(), visited);
+            Some(Value::String(res))
+        }
+        Value::Keyword(s) if s.contains("var(") => {
+            let res = resolve_vars_in_str(s, &|k| custom_props.get(k).cloned(), visited);
+            Some(Value::Keyword(res))
+        }
         _ => Some(val.clone()),
     }
 }
@@ -131,7 +196,7 @@ pub(crate) fn resolve_value_vars(
 pub(crate) fn resolve_value_vars_with_local(
     val: &Value,
     local_props: &HashMap<String, Value>,
-    inherited_props: &HashMap<String, Value>,
+    inherited_props: &im::HashMap<String, Value>,
     visited: &mut HashSet<String>,
 ) -> Option<Value> {
     match val {
@@ -174,7 +239,7 @@ pub(crate) fn resolve_value_vars_with_local(
 
 pub(crate) fn resolve_math_expr_vars(
     expr: &MathExpr,
-    custom_props: &HashMap<String, Value>,
+    custom_props: &im::HashMap<String, Value>,
     visited: &mut HashSet<String>,
 ) -> MathExpr {
     match expr {

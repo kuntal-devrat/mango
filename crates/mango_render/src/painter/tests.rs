@@ -50,6 +50,30 @@ fn test_fill_rounded_rect_corners() {
 }
 
 #[test]
+fn test_paint_blit_image_low_alpha() {
+    let mut dl = DisplayList::new();
+    dl.push(DisplayCommand::FillRect {
+        rect: Rect::new(0.0, 0.0, 10.0, 10.0),
+        color: Color::rgb(0, 255, 0),
+    });
+    dl.push(DisplayCommand::DrawImage {
+        x: 0.0,
+        y: 0.0,
+        width: 10.0,
+        height: 10.0,
+        pixels: vec![0x08FFFFFF; 100].into(),
+    });
+    let mut buffer = vec![0u32; 100];
+    paint(&dl, &mut buffer, 10, 10);
+    let p = buffer[0];
+    let r = (p >> 16) & 0xFF;
+    let g = (p >> 8) & 0xFF;
+    let b = p & 0xFF;
+    eprintln!("Blended pixel: R={r}, G={g}, B={b}");
+    assert!(g > 200, "Green should dominate: got R={r}, G={g}, B={b}");
+}
+
+#[test]
 fn test_push_transform_moves_fill() {
     let mut buffer = vec![0u32; 60 * 60];
     let mut dl = DisplayList::new();

@@ -27,14 +27,52 @@
                 _removeDOMEventListener(this, type, listener, options);
             },
             getBoundingClientRect: function() {
-                var r = _getElementRect(this._nodeId) || [0, 0, 0, 0];
-                var x = r[0];
-                var y = r[1];
-                var w = (r && r[2] > 0) ? r[2] : 0;
-                var h = (r && r[3] > 0) ? r[3] : 0;
-                if (w === 0 && h === 0 && this.isConnected) {
-                    w = (this.style && this.style.width && parseFloat(this.style.width)) || (this.children && this.children.length > 0 ? 100 : 50);
-                    h = (this.style && this.style.height && parseFloat(this.style.height)) || 20;
+                var r = (typeof _getElementRect === 'function' && this._nodeId !== undefined) ? _getElementRect(this._nodeId) : null;
+                var x = (r && typeof r[0] === 'number') ? r[0] : 0;
+                var y = (r && typeof r[1] === 'number') ? r[1] : 0;
+                if (this._activeTransitions) {
+                    var solveFn = (typeof _solveEasing === 'function') ? _solveEasing : globalThis._solveEasing;
+                    if (this._activeTransitions.left) {
+                        var tr = this._activeTransitions.left;
+                        var rawFrom = parseFloat(tr.from) || 0;
+                        var rawTo = parseFloat(tr.to) || 0;
+                        var rawT = (tr.duration > 0) ? (tr.elapsed - tr.delay) / tr.duration : 1.0;
+                        var easedT = solveFn ? solveFn(tr.timing, rawT) : rawT;
+                        var curLeft = rawFrom + (rawTo - rawFrom) * easedT;
+                        x = x - rawTo + curLeft;
+                    }
+                    if (this._activeTransitions.top) {
+                        var tr = this._activeTransitions.top;
+                        var rawFrom = parseFloat(tr.from) || 0;
+                        var rawTo = parseFloat(tr.to) || 0;
+                        var rawT = (tr.duration > 0) ? (tr.elapsed - tr.delay) / tr.duration : 1.0;
+                        var easedT = solveFn ? solveFn(tr.timing, rawT) : rawT;
+                        var curTop = rawFrom + (rawTo - rawFrom) * easedT;
+                        y = y - rawTo + curTop;
+                    }
+                    if (this._activeTransitions.transform) {
+                        var tr = this._activeTransitions.transform;
+                        var rawT = (tr.duration > 0) ? (tr.elapsed - tr.delay) / tr.duration : 1.0;
+                        var easedT = solveFn ? solveFn(tr.timing, rawT) : rawT;
+                        var mA = /translateX\(\s*(-?[\d.]+)\s*px\s*\)/i.exec(tr.from || '');
+                        var mB = /translateX\(\s*(-?[\d.]+)\s*px\s*\)/i.exec(tr.to || '');
+                        var pxA = mA ? parseFloat(mA[1]) : 0;
+                        var pxB = mB ? parseFloat(mB[1]) : 0;
+                        var curTx = pxA + (pxB - pxA) * easedT;
+                        x += curTx;
+                    }
+                }
+                var w = (r && typeof r[2] === 'number' && r[2] > 0) ? r[2] : 0;
+                var h = (r && typeof r[3] === 'number' && r[3] > 0) ? r[3] : 0;
+                if (w === 0 && h === 0) {
+                    var isNone = (this.style && (this.style.display === 'none' || this.style.display === 'None'));
+                    if (isNone) {
+                        w = 0;
+                        h = 0;
+                    } else if (this.isConnected) {
+                        w = (this.style && this.style.width && parseFloat(this.style.width)) || (this.children && this.children.length > 0 ? 100 : 50);
+                        h = (this.style && this.style.height && parseFloat(this.style.height)) || 20;
+                    }
                 }
                 if (typeof globalThis !== 'undefined' && globalThis.DOMRect) {
                     try { return new globalThis.DOMRect(x, y, w, h); } catch(e) {}
@@ -57,8 +95,12 @@
                 return [r];
             },
             contains: function(other) {
+                if (arguments.length === 0) throw new TypeError("Failed to execute 'contains' on 'Node': 1 argument required, but only 0 present.");
                 if (other === null || other === undefined) return false;
-                var otherId = (typeof other === 'object') ? other._nodeId : other;
+                if (typeof other !== 'object' || (other.nodeType === undefined && other._nodeId === undefined)) {
+                    throw new TypeError("Failed to execute 'contains' on 'Node': parameter 1 is not of type 'Node'.");
+                }
+                var otherId = other._nodeId;
                 if (otherId === undefined || otherId === null) return false;
                 return _elementContains(this._nodeId, otherId);
             },
@@ -85,12 +127,6 @@
                     cur = parent;
                 }
                 return cur || document;
-            },
-            querySelector: function(sel) {
-                return _defaultQuerySelector(this, sel);
-            },
-            querySelectorAll: function(sel) {
-                return _defaultQuerySelectorAll(this, sel);
             },
             getElementsByTagName: function(tag) {
                 return (typeof _defaultGetElementsByTagName === 'function') ? _defaultGetElementsByTagName(this, tag) : [];
@@ -153,14 +189,15 @@
                         evt = new globalThis.MouseEvent('click', {
                             bubbles: true,
                             cancelable: true,
+                            composed: true,
                             view: (typeof window !== 'undefined' ? window : null),
                             detail: 1
                         });
                     } catch(e) {
-                        evt = { type: 'click', target: this, bubbles: true, cancelable: true, defaultPrevented: false };
+                        evt = { type: 'click', target: this, bubbles: true, cancelable: true, composed: true, defaultPrevented: false };
                     }
                 } else {
-                    evt = { type: 'click', target: this, bubbles: true, cancelable: true, defaultPrevented: false };
+                    evt = { type: 'click', target: this, bubbles: true, cancelable: true, composed: true, defaultPrevented: false };
                 }
                 var notPrevented = this.dispatchEvent(evt);
                 if (notPrevented !== false && !evt.defaultPrevented) {
@@ -169,11 +206,42 @@
                         var itype = (this.type || this.getAttribute('type') || 'text').toLowerCase();
                         if (itype === 'checkbox') {
                             this.checked = !this.checked;
+                            try {
+                                var ev = (typeof globalThis.Event === 'function') ? new globalThis.Event('change', { bubbles: true }) : { type: 'change', bubbles: true };
+                                this.dispatchEvent(ev);
+                            } catch(e) {}
                         } else if (itype === 'radio') {
-                            this.checked = true;
-                        } else if (itype === 'submit') {
+                            if (!this.checked) {
+                                var rname = this.name || (this.getAttribute && this.getAttribute('name')) || '';
+                                if (rname) {
+                                    var scope = this.form || (this.closest ? this.closest('form') : null) || (this.ownerDocument || (typeof document !== 'undefined' ? document : null));
+                                    if (scope && typeof scope.querySelectorAll === 'function') {
+                                        try {
+                                            var radios = scope.querySelectorAll('input[type="radio"]');
+                                            for (var ri = 0; ri < radios.length; ri++) {
+                                                var other = radios[ri];
+                                                if (other !== this && (other.name === rname || (other.getAttribute && other.getAttribute('name') === rname))) {
+                                                    other.checked = false;
+                                                }
+                                            }
+                                        } catch(e) {}
+                                    }
+                                }
+                                this.checked = true;
+                                try {
+                                    var ev = (typeof globalThis.Event === 'function') ? new globalThis.Event('change', { bubbles: true }) : { type: 'change', bubbles: true };
+                                    this.dispatchEvent(ev);
+                                } catch(e) {}
+                            }
+                        } else if (itype === 'submit' || itype === 'image') {
                             var f = this.form || this.closest('form');
-                            if (f && f.submit) f.submit();
+                            if (f) {
+                                if (typeof f.requestSubmit === 'function') {
+                                    try { f.requestSubmit(this); } catch(e) { if (typeof f.submit === 'function') f.submit(); }
+                                } else if (typeof f.submit === 'function') {
+                                    f.submit();
+                                }
+                            }
                         } else if (itype === 'reset') {
                             var f = this.form || this.closest('form');
                             if (f && f.reset) f.reset();
@@ -182,7 +250,13 @@
                         var btype = (this.type || this.getAttribute('type') || 'submit').toLowerCase();
                         if (btype === 'submit') {
                             var f = this.form || this.closest('form');
-                            if (f && f.submit) f.submit();
+                            if (f) {
+                                if (typeof f.requestSubmit === 'function') {
+                                    try { f.requestSubmit(this); } catch(e) { if (typeof f.submit === 'function') f.submit(); }
+                                } else if (typeof f.submit === 'function') {
+                                    f.submit();
+                                }
+                            }
                         } else if (btype === 'reset') {
                             var f = this.form || this.closest('form');
                             if (f && f.reset) f.reset();
@@ -201,64 +275,6 @@
                     }
                 }
             },
-            hasAttributes: function() { return (this.getAttributeNames ? this.getAttributeNames() : []).length > 0; },
-            getAttributeNames: function() { return _getAttributeNames(this._nodeId) || []; },
-            get attributes() {
-                var self = this;
-                var names = this.getAttributeNames();
-                var list = [];
-                for (var i = 0; i < names.length; i++) {
-                    var n = names[i];
-                    var v = self.getAttribute ? (self.getAttribute(n) || '') : '';
-                    var nsInfo = (self._nsAttrs && self._nsAttrs[n]) || null;
-                    var isForeign = self.namespaceURI === 'http://www.w3.org/2000/svg' || self.namespaceURI === 'http://www.w3.org/1998/Math/MathML' || (self.ownerDocument && (self.ownerDocument._isXml || self.ownerDocument.contentType === 'application/xhtml+xml' || self.ownerDocument.contentType === 'application/xml'));
-                    var colon = String(n).indexOf(':');
-                    var prefix = null;
-                    var localName = n;
-                    var nsUri = null;
-                    if (nsInfo) {
-                        prefix = nsInfo.prefix;
-                        localName = nsInfo.localName;
-                        nsUri = nsInfo.namespaceURI;
-                    } else if (isForeign && colon !== -1) {
-                        prefix = String(n).substring(0, colon);
-                        localName = String(n).substring(colon + 1);
-                        if (prefix === 'xmlns' || n === 'xmlns') nsUri = 'http://www.w3.org/2000/xmlns/';
-                        else if (prefix === 'xlink') nsUri = 'http://www.w3.org/1999/xlink';
-                        else if (prefix === 'xml') nsUri = 'http://www.w3.org/XML/1998/namespace';
-                        else {
-                            var anc = self;
-                            while (anc && anc.nodeType === 1) {
-                                var nsVal = (typeof anc.getAttribute === 'function') ? anc.getAttribute('xmlns:' + prefix) : null;
-                                if (nsVal) { nsUri = nsVal; break; }
-                                anc = anc.parentElement || anc.parentNode;
-                            }
-                        }
-                    }
-                    var attrNode = {
-                        name: n, _value: v, specified: true, ownerElement: self, nodeName: n, nodeType: 2,
-                        get ownerDocument() { return this.ownerElement ? this.ownerElement.ownerDocument : (this._ownerDocument || (typeof document !== 'undefined' ? document : null)); },
-                        set ownerDocument(val) { this._ownerDocument = val; },
-                        namespaceURI: nsUri, prefix: prefix, localName: localName
-                    };
-                    if (globalThis.Attr) Object.setPrototypeOf(attrNode, globalThis.Attr.prototype);
-                    list.push(attrNode);
-                    list[n] = attrNode;
-                }
-                list.item = function(index) { return this[index] || null; };
-                list.getNamedItem = function(name) {
-                    return self.getAttributeNode ? self.getAttributeNode(name) : (this[name] || null);
-                };
-                list.setNamedItem = function(attr) {
-                    if (attr && attr.name && self.setAttribute) self.setAttribute(attr.name, attr.value || '');
-                };
-                list.removeNamedItem = function(name) {
-                    var old = self.getAttributeNode ? self.getAttributeNode(name) : null;
-                    if (self.removeAttribute) self.removeAttribute(name);
-                    return old;
-                };
-                return list;
-            },
             getElementsByName: function(name) {
                 var self = this;
                 return _createNodeList(function() {
@@ -266,46 +282,15 @@
                     return ids.map(_wrapElement);
                 });
             },
-            getAttributeNode: function(name) {
-                var v = this.getAttribute ? this.getAttribute(name) : _getAttribute(this._nodeId, name);
-                if (v === null) return null;
-                if (!this._attrNodes) this._attrNodes = {};
-                var n = String(name);
-                if (this._attrNodes[n]) { this._attrNodes[n].value = v; return this._attrNodes[n]; }
-                var doc = this.ownerDocument || (typeof document !== 'undefined' ? document : null);
-                var attr = (doc && doc.createAttribute) ? doc.createAttribute(n) : { name: n, value: v, specified: true, nodeType: 2, nodeName: n, nodeValue: v };
-                attr.value = v; attr.ownerElement = this; attr.ownerDocument = doc; attr._ownerDocument = doc;
-                if (globalThis.Attr) Object.setPrototypeOf(attr, globalThis.Attr.prototype);
-                this._attrNodes[n] = attr;
-                return attr;
+            hasPointerCapture: function(pointerId) {
+                return (typeof globalThis._hasPointerCapture === 'function') ? globalThis._hasPointerCapture(this, pointerId) : false;
             },
-            getAttributeNodeNS: function(ns, localName) {
-                var targetNs = (ns === "" || ns === undefined) ? null : (ns === null ? null : String(ns));
-                var targetLocal = String(localName);
-                var attrs = this.attributes;
-                for (var i = 0; i < attrs.length; i++) {
-                    var a = attrs[i];
-                    if (a && a.namespaceURI === targetNs && a.localName === targetLocal) {
-                        return a;
-                    }
-                }
-                return null;
+            setPointerCapture: function(pointerId) {
+                if (typeof globalThis._setPointerCapture === 'function') globalThis._setPointerCapture(this, pointerId);
             },
-            toggleAttribute: function(name, force) {
-                var has = this.hasAttribute(name);
-                if (force === undefined) {
-                    if (has) { this.removeAttribute(name); return false; }
-                    else { this.setAttribute(name, ''); return true; }
-                } else if (force) {
-                    if (!has) this.setAttribute(name, '');
-                    return true;
-                } else {
-                    if (has) this.removeAttribute(name);
-                    return false;
-                }
+            releasePointerCapture: function(pointerId) {
+                if (typeof globalThis._releasePointerCapture === 'function') globalThis._releasePointerCapture(this, pointerId);
             },
-            setPointerCapture: function() {},
-            releasePointerCapture: function() {},
             get parentNode() {
                 var p = (typeof _getParentNode === 'function') ? _getParentNode(this._nodeId) : -1;
                 if (p === -1) return this._parentNode || null;
@@ -390,74 +375,221 @@
             get offsetWidth() { return Math.round(this.getBoundingClientRect().width); },
             get offsetHeight() { return Math.round(this.getBoundingClientRect().height); },
             get offsetParent() {
-                if (typeof window !== 'undefined' && window.getComputedStyle) {
-                    var cs = window.getComputedStyle(this);
-                    if (cs && cs.position === 'fixed') return null;
+                var curVer = (typeof globalThis !== 'undefined' && globalThis._domMutationVersion) || 0;
+                if (this._cachedOffsetParentVersion === curVer && this._cachedOffsetParent !== undefined) {
+                    return this._cachedOffsetParent;
                 }
-                if (this.tagName === 'BODY' || this.tagName === 'HTML') return null;
-                var cur = this.parentElement;
-                while (cur && cur.tagName !== 'BODY' && cur.tagName !== 'HTML') {
+                var res = (function(self) {
                     if (typeof window !== 'undefined' && window.getComputedStyle) {
-                        var s = window.getComputedStyle(cur);
-                        if (s && s.position && s.position !== 'static') return cur;
+                        var cs = window.getComputedStyle(self);
+                        if (cs && cs.position === 'fixed') return null;
                     }
-                    cur = cur.parentElement;
-                }
-                if (cur && cur.tagName === 'BODY') return cur;
-                return null;
+                    if (self.tagName === 'BODY' || self.tagName === 'HTML') return null;
+                    var cur = self.parentElement;
+                    while (cur && cur.tagName !== 'BODY' && cur.tagName !== 'HTML') {
+                        if (cur._cachedPositionVer === curVer && cur._cachedPosition) {
+                            if (cur._cachedPosition !== 'static') return cur;
+                        } else if (cur.style && cur.style.position && cur.style.position !== 'static') {
+                            cur._cachedPosition = cur.style.position;
+                            cur._cachedPositionVer = curVer;
+                            return cur;
+                        } else if (typeof window !== 'undefined' && window.getComputedStyle) {
+                            var s = window.getComputedStyle(cur);
+                            if (s && s.position) {
+                                cur._cachedPosition = s.position;
+                                cur._cachedPositionVer = curVer;
+                                if (s.position !== 'static') return cur;
+                            }
+                        }
+                        cur = cur.parentElement;
+                    }
+                    if (cur && cur.tagName === 'BODY') return cur;
+                    return null;
+                })(this);
+                this._cachedOffsetParent = res;
+                this._cachedOffsetParentVersion = curVer;
+                return res;
             },
             get offsetLeft() {
                 var p = this.offsetParent;
-                if (p) {
+                if (p && p.tagName !== 'BODY' && p.tagName !== 'HTML') {
                     var diff = this.getBoundingClientRect().left - p.getBoundingClientRect().left;
-                    if (diff === 0) return 0;
-                    return Math.round(diff - (p.clientLeft || 0));
+                    return Math.round(diff - (p.clientLeft || 0) + (p.scrollLeft || 0));
                 }
-                return Math.round(this.getBoundingClientRect().left);
+                var scrollX = (typeof window !== 'undefined' ? (window.scrollX || window.pageXOffset || 0) : 0);
+                return Math.round(this.getBoundingClientRect().left + scrollX);
             },
             get offsetTop() {
                 var p = this.offsetParent;
-                if (p) {
+                if (p && p.tagName !== 'BODY' && p.tagName !== 'HTML') {
                     var diff = this.getBoundingClientRect().top - p.getBoundingClientRect().top;
-                    if (diff === 0) return 0;
-                    return Math.round(diff - (p.clientTop || 0));
+                    return Math.round(diff - (p.clientTop || 0) + (p.scrollTop || 0));
                 }
-                return Math.round(this.getBoundingClientRect().top);
+                var scrollY = (typeof window !== 'undefined' ? (window.scrollY || window.pageYOffset || 0) : 0);
+                return Math.round(this.getBoundingClientRect().top + scrollY);
             },
             get clientWidth() {
-                var bl = 0, br = 0;
-                if (typeof window !== 'undefined' && window.getComputedStyle) {
-                    var s = window.getComputedStyle(this);
-                    bl = parseFloat(s.borderLeftWidth) || 0;
-                    br = parseFloat(s.borderRightWidth) || 0;
+                var doc = this.ownerDocument || (typeof document !== 'undefined' ? document : null);
+                if (doc && this === doc.documentElement) {
+                    return (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : 1280;
                 }
-                return Math.max(0, Math.round(this.getBoundingClientRect().width - bl - br));
+                var s = this.style;
+                var bl = (s && (parseFloat(s.borderLeftWidth) || parseFloat(s.borderWidth) || parseFloat(s.border))) || 0;
+                var br = (s && (parseFloat(s.borderRightWidth) || parseFloat(s.borderWidth) || parseFloat(s.border))) || 0;
+                if (bl === 0 && br === 0 && this._cachedComputedStyle) {
+                    bl = parseFloat(this._cachedComputedStyle.borderLeftWidth) || 0;
+                    br = parseFloat(this._cachedComputedStyle.borderRightWidth) || 0;
+                }
+                if (bl === 0 && br === 0 && (this.className || this.id) && typeof window !== 'undefined' && window.getComputedStyle) {
+                    var cs = window.getComputedStyle(this);
+                    if (cs) {
+                        bl = parseFloat(cs.borderLeftWidth) || 0;
+                        br = parseFloat(cs.borderRightWidth) || 0;
+                    }
+                }
+                var overflowY = (s && (s.overflowY || s.overflow)) || '';
+                if (!overflowY && this._cachedComputedStyle) {
+                    overflowY = this._cachedComputedStyle.overflowY || this._cachedComputedStyle.overflow || '';
+                }
+                if (!overflowY && (this.className || this.id) && typeof window !== 'undefined' && window.getComputedStyle) {
+                    var cs = window.getComputedStyle(this);
+                    if (cs) overflowY = cs.overflowY || cs.overflow || '';
+                }
+                var sbW = 0;
+                if (overflowY === 'scroll') {
+                    sbW = 6;
+                } else if (overflowY === 'auto') {
+                    var rect = this.getBoundingClientRect();
+                    var bt = (s && (parseFloat(s.borderTopWidth) || parseFloat(s.borderWidth) || parseFloat(s.border))) || 0;
+                    var bb = (s && (parseFloat(s.borderBottomWidth) || parseFloat(s.borderWidth) || parseFloat(s.border))) || 0;
+                    var padH = Math.max(0, rect.height - bt - bb);
+                    var maxChildBottom = 0;
+                    if (this.children && this.children.length > 0) {
+                        for (var i = 0; i < this.children.length; i++) {
+                            var cr = this.children[i].getBoundingClientRect();
+                            if (cr.bottom > maxChildBottom) maxChildBottom = cr.bottom;
+                        }
+                    }
+                    if (maxChildBottom - (rect.top + bt) > padH) {
+                        sbW = 6;
+                    }
+                }
+                return Math.max(0, Math.round(this.getBoundingClientRect().width - bl - br - sbW));
             },
             get clientHeight() {
-                var bt = 0, bb = 0;
-                if (typeof window !== 'undefined' && window.getComputedStyle) {
-                    var s = window.getComputedStyle(this);
-                    bt = parseFloat(s.borderTopWidth) || 0;
-                    bb = parseFloat(s.borderBottomWidth) || 0;
+                var doc = this.ownerDocument || (typeof document !== 'undefined' ? document : null);
+                if (doc && this === doc.documentElement) {
+                    return (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : 800;
                 }
-                return Math.max(0, Math.round(this.getBoundingClientRect().height - bt - bb));
+                var s = this.style;
+                var bt = (s && (parseFloat(s.borderTopWidth) || parseFloat(s.borderWidth) || parseFloat(s.border))) || 0;
+                var bb = (s && (parseFloat(s.borderBottomWidth) || parseFloat(s.borderWidth) || parseFloat(s.border))) || 0;
+                if (bt === 0 && bb === 0 && this._cachedComputedStyle) {
+                    bt = parseFloat(this._cachedComputedStyle.borderTopWidth) || 0;
+                    bb = parseFloat(this._cachedComputedStyle.borderBottomWidth) || 0;
+                }
+                if (bt === 0 && bb === 0 && (this.className || this.id) && typeof window !== 'undefined' && window.getComputedStyle) {
+                    var cs = window.getComputedStyle(this);
+                    if (cs) {
+                        bt = parseFloat(cs.borderTopWidth) || 0;
+                        bb = parseFloat(cs.borderBottomWidth) || 0;
+                    }
+                }
+                var overflowX = (s && (s.overflowX || s.overflow)) || '';
+                if (!overflowX && this._cachedComputedStyle) {
+                    overflowX = this._cachedComputedStyle.overflowX || this._cachedComputedStyle.overflow || '';
+                }
+                if (!overflowX && (this.className || this.id) && typeof window !== 'undefined' && window.getComputedStyle) {
+                    var cs = window.getComputedStyle(this);
+                    if (cs) overflowX = cs.overflowX || cs.overflow || '';
+                }
+                var sbH = 0;
+                if (overflowX === 'scroll') {
+                    sbH = 6;
+                } else if (overflowX === 'auto') {
+                    var rect = this.getBoundingClientRect();
+                    var bl = (s && (parseFloat(s.borderLeftWidth) || parseFloat(s.borderWidth) || parseFloat(s.border))) || 0;
+                    var br = (s && (parseFloat(s.borderRightWidth) || parseFloat(s.borderWidth) || parseFloat(s.border))) || 0;
+                    var padW = Math.max(0, rect.width - bl - br);
+                    var maxChildRight = 0;
+                    if (this.children && this.children.length > 0) {
+                        for (var i = 0; i < this.children.length; i++) {
+                            var cr = this.children[i].getBoundingClientRect();
+                            if (cr.right > maxChildRight) maxChildRight = cr.right;
+                        }
+                    }
+                    if (maxChildRight - (rect.left + bl) > padW) {
+                        sbH = 6;
+                    }
+                }
+                return Math.max(0, Math.round(this.getBoundingClientRect().height - bt - bb - sbH));
             },
             get clientTop() {
-                if (typeof window !== 'undefined' && window.getComputedStyle) {
-                    var s = window.getComputedStyle(this);
-                    return Math.round(parseFloat(s.borderTopWidth) || 0);
+                var s = this.style;
+                var bt = (s && (parseFloat(s.borderTopWidth) || parseFloat(s.borderWidth) || parseFloat(s.border))) || 0;
+                if (bt === 0 && this._cachedComputedStyle) {
+                    bt = parseFloat(this._cachedComputedStyle.borderTopWidth) || 0;
                 }
-                return 0;
+                if (bt === 0 && (this.className || this.id) && typeof window !== 'undefined' && window.getComputedStyle) {
+                    var cs = window.getComputedStyle(this);
+                    if (cs) bt = parseFloat(cs.borderTopWidth) || 0;
+                }
+                return Math.round(bt);
             },
             get clientLeft() {
-                if (typeof window !== 'undefined' && window.getComputedStyle) {
-                    var s = window.getComputedStyle(this);
-                    return Math.round(parseFloat(s.borderLeftWidth) || 0);
+                var s = this.style;
+                var bl = (s && (parseFloat(s.borderLeftWidth) || parseFloat(s.borderWidth) || parseFloat(s.border))) || 0;
+                if (bl === 0 && this._cachedComputedStyle) {
+                    bl = parseFloat(this._cachedComputedStyle.borderLeftWidth) || 0;
                 }
-                return 0;
+                if (bl === 0 && (this.className || this.id) && typeof window !== 'undefined' && window.getComputedStyle) {
+                    var cs = window.getComputedStyle(this);
+                    if (cs) bl = parseFloat(cs.borderLeftWidth) || 0;
+                }
+                return Math.round(bl);
             },
-            get scrollWidth() { return Math.max(this.clientWidth, Math.round(this.getBoundingClientRect().width)); },
-            get scrollHeight() { return Math.max(this.clientHeight, Math.round(this.getBoundingClientRect().height)); },
+            get scrollWidth() {
+                var cw = this.clientWidth;
+                if (!this.children || this.children.length === 0) return cw;
+                var rect = this.getBoundingClientRect();
+                var s = this.style;
+                var bl = (s && (parseFloat(s.borderLeftWidth) || parseFloat(s.borderWidth) || parseFloat(s.border))) || 0;
+                if (bl === 0 && this._cachedComputedStyle) {
+                    bl = parseFloat(this._cachedComputedStyle.borderLeftWidth) || 0;
+                }
+                if (bl === 0 && (this.className || this.id) && typeof window !== 'undefined' && window.getComputedStyle) {
+                    var cs = window.getComputedStyle(this);
+                    if (cs) bl = parseFloat(cs.borderLeftWidth) || 0;
+                }
+                var maxRight = 0;
+                for (var i = 0; i < this.children.length; i++) {
+                    var cr = this.children[i].getBoundingClientRect();
+                    var extent = cr.right - (rect.left + bl);
+                    if (extent > maxRight) maxRight = extent;
+                }
+                return Math.max(cw, Math.round(maxRight));
+            },
+            get scrollHeight() {
+                var ch = this.clientHeight;
+                if (!this.children || this.children.length === 0) return ch;
+                var rect = this.getBoundingClientRect();
+                var s = this.style;
+                var bt = (s && (parseFloat(s.borderTopWidth) || parseFloat(s.borderWidth) || parseFloat(s.border))) || 0;
+                if (bt === 0 && this._cachedComputedStyle) {
+                    bt = parseFloat(this._cachedComputedStyle.borderTopWidth) || 0;
+                }
+                if (bt === 0 && (this.className || this.id) && typeof window !== 'undefined' && window.getComputedStyle) {
+                    var cs = window.getComputedStyle(this);
+                    if (cs) bt = parseFloat(cs.borderTopWidth) || 0;
+                }
+                var maxBottom = 0;
+                for (var i = 0; i < this.children.length; i++) {
+                    var cr = this.children[i].getBoundingClientRect();
+                    var extent = cr.bottom - (rect.top + bt);
+                    if (extent > maxBottom) maxBottom = extent;
+                }
+                return Math.max(ch, Math.round(maxBottom));
+            },
             get scrollTop() { return this._scrollTop || 0; },
             set scrollTop(v) {
                 this._scrollTop = Math.max(0, Number(v) || 0);
@@ -549,11 +681,16 @@
                 var cloneId = _cloneNode(this._nodeId, !!deep);
                 var cloned = _wrapElement(cloneId);
                 if (cloned) {
-                    if (this._prefix !== undefined) cloned._prefix = this._prefix;
-                    if (this.namespaceURI !== undefined) { cloned._namespaceURI = this.namespaceURI; cloned.namespaceURI = this.namespaceURI; }
-                    if (this._localName !== undefined) cloned._localName = this._localName;
-                    if (this._tagName !== undefined) cloned._tagName = this._tagName;
-                    if (this._nodeName !== undefined) cloned._nodeName = this._nodeName;
+                    var p = this.prefix || this._prefix;
+                    if (p) { cloned._prefix = p; cloned.prefix = p; }
+                    var curNs = this.namespaceURI || this._namespaceURI;
+                    if (curNs) { cloned._namespaceURI = curNs; cloned.namespaceURI = curNs; }
+                    var l = this.localName || this._localName;
+                    if (l) { cloned._localName = l; cloned.localName = l; }
+                    var q = this._qualifiedName || (p ? (p + ':' + l) : l);
+                    if (q) cloned._qualifiedName = q;
+                    delete cloned.tagName;
+                    delete cloned.nodeName;
                     if (this._isPI) {
                         cloned._isPI = true;
                         cloned._target = this._target;
@@ -588,26 +725,6 @@
             get polymerController() { return this._polymerController; },
             set polymerController(val) {
                 this._polymerController = val;
-            },
-            matches: function(sel) {
-                if (this._nodeId !== undefined && typeof _elementMatches === 'function') {
-                    try {
-                        return Boolean(_elementMatches(this._nodeId, String(sel)));
-                    } catch(e) {}
-                }
-                return _jsElementMatches(this, sel);
-            },
-            webkitMatchesSelector: function(sel) { return this.matches(sel); },
-            mozMatchesSelector: function(sel) { return this.matches(sel); },
-            msMatchesSelector: function(sel) { return this.matches(sel); },
-            oMatchesSelector: function(sel) { return this.matches(sel); },
-            closest: function(sel) {
-                var cur = this;
-                while (cur && (cur.nodeType === 1 || cur.nodeType === 9)) {
-                    if (cur.matches && cur.matches(sel)) return cur;
-                    cur = cur.parentElement || cur.parentNode || cur.host;
-                }
-                return null;
             },
             // DOM insertion conveniences. `append`/`prepend` accept Node or string.
             _toNode: function(item) {
@@ -657,14 +774,35 @@
                     parent = _wrapElement(pId);
                 }
                 if (!parent) return;
-                var marker = _wrapElement(_origCTN(''));
-                parent.insertBefore(marker, this);
-                var frag = _wrapElement(_createFragment());
-                for (var i = 0; i < arguments.length; i++) {
-                    frag.appendChild(this._toNode(arguments[i]));
+                var cur = this.previousSibling;
+                var viablePrev = null;
+                while (cur) {
+                    var inArgs = false;
+                    for (var i = 0; i < arguments.length; i++) {
+                        if (arguments[i] === cur || (cur._nodeId !== undefined && arguments[i] && arguments[i]._nodeId === cur._nodeId)) {
+                            inArgs = true;
+                            break;
+                        }
+                    }
+                    if (!inArgs) { viablePrev = cur; break; }
+                    cur = cur.previousSibling;
                 }
-                parent.insertBefore(frag, marker);
-                parent.removeChild(marker);
+                var insertNode;
+                if (arguments.length === 1 && arguments[0] && typeof arguments[0] === 'object' && (arguments[0]._nodeId !== undefined || arguments[0].nodeType !== undefined)) {
+                    insertNode = arguments[0];
+                } else {
+                    var frag = _wrapElement(_createFragment());
+                    for (var i = 0; i < arguments.length; i++) {
+                        frag.appendChild(this._toNode(arguments[i]));
+                    }
+                    insertNode = frag;
+                }
+                if (this.parentNode === parent) {
+                    parent.insertBefore(insertNode, this);
+                } else {
+                    var ref = viablePrev ? viablePrev.nextSibling : parent.firstChild;
+                    parent.insertBefore(insertNode, ref);
+                }
             },
             after: function() {
                 var parent = this.parentElement || this.parentNode;
@@ -674,14 +812,30 @@
                     parent = _wrapElement(pId);
                 }
                 if (!parent) return;
-                var marker = _wrapElement(_origCTN(''));
-                parent.insertBefore(marker, this.nextSibling);
-                var frag = _wrapElement(_createFragment());
-                for (var i = 0; i < arguments.length; i++) {
-                    frag.appendChild(this._toNode(arguments[i]));
+                var cur = this.nextSibling;
+                var viableNext = null;
+                while (cur) {
+                    var inArgs = false;
+                    for (var i = 0; i < arguments.length; i++) {
+                        if (arguments[i] === cur || (cur._nodeId !== undefined && arguments[i] && arguments[i]._nodeId === cur._nodeId)) {
+                            inArgs = true;
+                            break;
+                        }
+                    }
+                    if (!inArgs) { viableNext = cur; break; }
+                    cur = cur.nextSibling;
                 }
-                parent.insertBefore(frag, marker);
-                parent.removeChild(marker);
+                var insertNode;
+                if (arguments.length === 1 && arguments[0] && typeof arguments[0] === 'object' && (arguments[0]._nodeId !== undefined || arguments[0].nodeType !== undefined)) {
+                    insertNode = arguments[0];
+                } else {
+                    var frag = _wrapElement(_createFragment());
+                    for (var i = 0; i < arguments.length; i++) {
+                        frag.appendChild(this._toNode(arguments[i]));
+                    }
+                    insertNode = frag;
+                }
+                parent.insertBefore(insertNode, viableNext);
             },
             replaceWith: function() {
                 var parent = this.parentElement || this.parentNode;
@@ -691,17 +845,37 @@
                     parent = _wrapElement(pId);
                 }
                 if (!parent) return;
-                var marker = _wrapElement(_origCTN(''));
-                parent.insertBefore(marker, this);
-                var frag = _wrapElement(_createFragment());
-                for (var i = 0; i < arguments.length; i++) {
-                    frag.appendChild(this._toNode(arguments[i]));
+                var cur = this.nextSibling;
+                var viableNext = null;
+                while (cur) {
+                    var inArgs = false;
+                    for (var i = 0; i < arguments.length; i++) {
+                        if (arguments[i] === cur || (cur._nodeId !== undefined && arguments[i] && arguments[i]._nodeId === cur._nodeId)) {
+                            inArgs = true;
+                            break;
+                        }
+                    }
+                    if (!inArgs) { viableNext = cur; break; }
+                    cur = cur.nextSibling;
+                }
+                var insertNode;
+                if (arguments.length === 1 && arguments[0] && typeof arguments[0] === 'object' && (arguments[0]._nodeId !== undefined || arguments[0].nodeType !== undefined)) {
+                    insertNode = arguments[0];
+                } else {
+                    var frag = _wrapElement(_createFragment());
+                    for (var i = 0; i < arguments.length; i++) {
+                        frag.appendChild(this._toNode(arguments[i]));
+                    }
+                    insertNode = frag;
                 }
                 if (this.parentNode === parent) {
-                    parent.removeChild(this);
+                    parent.insertBefore(insertNode, this);
+                    if (this.parentNode === parent) {
+                        parent.removeChild(this);
+                    }
+                } else {
+                    parent.insertBefore(insertNode, viableNext);
                 }
-                parent.insertBefore(frag, marker);
-                parent.removeChild(marker);
             },
             replaceChildren: function() {
                 if (typeof _doReplaceChildren === 'function') {

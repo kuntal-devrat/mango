@@ -15,10 +15,10 @@ fn test_transform_emits_push_and_pop_around_subtree() {
 
     let mut rotated = ComputedStyle::default();
     rotated.background_color = Color::RED;
-    rotated.transform =
+    rotated.rare_box_mut().transform =
         mango_css::values::Transform(vec![mango_css::values::TransformFunction::Rotate(45.0)]);
-    rotated.transform_origin_x = mango_css::values::Length::Percent(50.0);
-    rotated.transform_origin_y = mango_css::values::Length::Percent(50.0);
+    rotated.rare_box_mut().transform_origin_x = mango_css::values::Length::Percent(50.0);
+    rotated.rare_box_mut().transform_origin_y = mango_css::values::Length::Percent(50.0);
 
     let mut child = LayoutBox::new(BoxType::BlockNode, Some(rotated.into()));
     child.dimensions.content = Rect::new(10.0, 10.0, 50.0, 50.0);
@@ -59,7 +59,7 @@ fn test_transform_emits_push_and_pop_around_subtree() {
 #[test]
 fn test_gradient_background_emits_fill_gradient() {
     let mut style = ComputedStyle::default();
-    style.background_gradient = Some(mango_css::values::Gradient::Linear {
+    style.rare_box_mut().background_gradient = Some(mango_css::values::Gradient::Linear {
         angle_deg: 90.0,
         stops: vec![
             mango_css::values::ColorStop::new(Color::RED, Some(0.0), None),
@@ -88,7 +88,7 @@ fn test_gradient_background_emits_fill_gradient() {
 fn test_layout_gradients() {
     let mut style = ComputedStyle::default();
     style.color = Color::rgb(0, 128, 255);
-    style.background_gradient = Some(mango_css::values::Gradient::Linear {
+    style.rare_box_mut().background_gradient = Some(mango_css::values::Gradient::Linear {
         angle_deg: 180.0,
         stops: vec![
             mango_css::values::ColorStop {
@@ -124,7 +124,7 @@ fn test_text_shadow_emits_shadow_command_before_text() {
     let mut style = ComputedStyle::default();
     style.color = Color::BLACK;
     style.font_size = 16.0;
-    style.text_shadow = Some(mango_css::values::TextShadow {
+    style.rare_text_mut().text_shadow = Some(mango_css::values::TextShadow {
         offset_x: 1.0,
         offset_y: 2.0,
         blur_radius: 3.0,
@@ -538,7 +538,7 @@ fn test_background_image_display_command() {
     let fake_img = mango_render::image_decode::DecodedImage {
         width: 10,
         height: 10,
-        pixels: vec![0xFF00FF00; 100],
+        pixels: vec![0xFF00FF00; 100].into(),
     };
     mango_render::cache_image(fake_url, fake_img);
 
@@ -580,7 +580,7 @@ fn test_background_image_display_command() {
 #[test]
 fn test_box_shadow_display_command() {
     let mut style = ComputedStyle::default();
-    style.box_shadow = Some(mango_css::values::BoxShadow {
+    style.rare_box_mut().box_shadow = Some(mango_css::values::BoxShadow {
         offset_x: 4.0,
         offset_y: 8.0,
         blur_radius: 12.0,

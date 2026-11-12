@@ -13,23 +13,28 @@ impl BrowserChrome {
         let w = width as f32;
         let h = height as f32;
 
+        let content_x = if self.sidebar_expanded {
+            SIDEBAR_WIDTH
+        } else {
+            0.0
+        };
         let content_y = HEADER_HEIGHT + 1.0;
+        let content_w = (w - content_x).max(10.0);
         let content_h = (h - HEADER_HEIGHT - STATUS_BAR_HEIGHT - 1.0).max(10.0);
 
         // Content area background
         dl.push(DisplayCommand::FillRect {
-            rect: Rect::new(0.0, content_y, w, content_h),
+            rect: Rect::new(content_x, content_y, content_w, content_h),
             color: self.canvas_bg,
         });
 
-        // Translate & clip page commands via display list cache
-        let page_dl = if let Some(root) = &self.root_box {
-            self.display_list_cache
-                .lock()
-                .unwrap()
-                .get_or_build(root, self.scroll_y)
+        // Translate & clip page commands via display list cache. Borrow the
+        // cached list instead of cloning every command on each frame.
+        let mut display_list_cache = self.display_list_cache.lock().unwrap();
+        let page_dl: &DisplayList = if let Some(root) = &self.root_box {
+            display_list_cache.get_or_build_ref(root, self.scroll_y)
         } else {
-            self.page_display_list.clone()
+            &self.page_display_list
         };
 
         // The page may only paint inside the content viewport. A single clip around
@@ -38,10 +43,10 @@ impl BrowserChrome {
         // partially scrolled lines and images draw clipped, as Chromium does, instead
         // of popping in and out one baseline at a time.
         dl.push(DisplayCommand::PushClip {
-            rect: Rect::new(0.0, content_y, w, content_h),
+            rect: Rect::new(content_x, content_y, content_w, content_h),
         });
 
-        for cmd in page_dl.into_iter() {
+        for cmd in page_dl.iter() {
             match cmd {
                 DisplayCommand::FillRect { rect, color } => {
                     let translated_y = rect.y() + content_y - self.scroll_y;
@@ -50,12 +55,12 @@ impl BrowserChrome {
                     if clamped_bottom > clamped_top {
                         dl.push(DisplayCommand::FillRect {
                             rect: Rect::new(
-                                rect.x(),
+                                rect.x() + content_x,
                                 clamped_top,
                                 rect.width(),
                                 clamped_bottom - clamped_top,
                             ),
-                            color,
+                            color: *color,
                         });
                     }
                 }
@@ -65,9 +70,14 @@ impl BrowserChrome {
                         && translated_y <= content_y + content_h
                     {
                         dl.push(DisplayCommand::FillRoundedRect {
-                            rect: Rect::new(rect.x(), translated_y, rect.width(), rect.height()),
-                            color,
-                            radii,
+                            rect: Rect::new(
+                                rect.x() + content_x,
+                                translated_y,
+                                rect.width(),
+                                rect.height(),
+                            ),
+                            color: *color,
+                            radii: *radii,
                         });
                     }
                 }
@@ -82,10 +92,15 @@ impl BrowserChrome {
                         && translated_y <= content_y + content_h
                     {
                         dl.push(DisplayCommand::DrawBorder {
-                            rect: Rect::new(rect.x(), translated_y, rect.width(), rect.height()),
-                            color,
-                            widths,
-                            radii,
+                            rect: Rect::new(
+                                rect.x() + content_x,
+                                translated_y,
+                                rect.width(),
+                                rect.height(),
+                            ),
+                            color: *color,
+                            widths: *widths,
+                            radii: *radii,
                         });
                     }
                 }
@@ -100,21 +115,25 @@ impl BrowserChrome {
                     inset,
                 } => {
                     let translated_y = rect.y() + content_y - self.scroll_y;
-                    let translated_rect =
-                        Rect::new(rect.x(), translated_y, rect.width(), rect.height());
+                    let translated_rect = Rect::new(
+                        rect.x() + content_x,
+                        translated_y,
+                        rect.width(),
+                        rect.height(),
+                    );
                     let max_blur = blur_radius + spread_radius;
                     if translated_rect.bottom() + max_blur >= content_y
                         && translated_rect.y() - max_blur <= content_y + content_h
                     {
                         dl.push(DisplayCommand::DrawBoxShadow {
                             rect: translated_rect,
-                            color,
-                            offset_x,
-                            offset_y,
-                            blur_radius,
-                            spread_radius,
-                            radii,
-                            inset,
+                            color: *color,
+                            offset_x: *offset_x,
+                            offset_y: *offset_y,
+                            blur_radius: *blur_radius,
+                            spread_radius: *spread_radius,
+                            radii: *radii,
+                            inset: *inset,
                         });
                     }
                 }
@@ -137,16 +156,16 @@ impl BrowserChrome {
                         && translated_y - font_size * 1.2 <= content_y + content_h
                     {
                         dl.push(DisplayCommand::DrawText {
-                            text,
-                            x,
+                            text: text.clone(),
+                            x: x + content_x,
                             y: translated_y,
-                            color,
-                            font_size,
-                            weight,
-                            family,
-                            style,
-                            decoration,
-                            letter_spacing,
+                            color: *color,
+                            font_size: *font_size,
+                            weight: *weight,
+                            family: *family,
+                            style: *style,
+                            decoration: *decoration,
+                            letter_spacing: *letter_spacing,
                         });
                     }
                 }
@@ -163,12 +182,12 @@ impl BrowserChrome {
                     let (lo, hi) = (ty1.min(ty2) - thickness, ty1.max(ty2) + thickness);
                     if hi >= content_y && lo <= content_y + content_h {
                         dl.push(DisplayCommand::DrawLine {
-                            x1,
+                            x1: x1 + content_x,
                             y1: ty1,
-                            x2,
+                            x2: x2 + content_x,
                             y2: ty2,
-                            color,
-                            thickness,
+                            color: *color,
+                            thickness: *thickness,
                         });
                     }
                 }
@@ -184,11 +203,11 @@ impl BrowserChrome {
                     // once (no per-row re-slicing) and the painter clips it.
                     if translated_y + height >= content_y && translated_y <= content_y + content_h {
                         dl.push(DisplayCommand::DrawImage {
-                            x,
+                            x: x + content_x,
                             y: translated_y,
-                            width,
-                            height,
-                            pixels,
+                            width: *width,
+                            height: *height,
+                            pixels: pixels.clone(),
                         });
                     }
                 }
@@ -203,10 +222,15 @@ impl BrowserChrome {
                     let clamped_bottom = (translated_y + rect.height()).min(content_y + content_h);
                     if clamped_bottom > clamped_top {
                         dl.push(DisplayCommand::FillGradient {
-                            rect: Rect::new(rect.x(), translated_y, rect.width(), rect.height()),
-                            gradient,
-                            radii,
-                            opacity,
+                            rect: Rect::new(
+                                rect.x() + content_x,
+                                translated_y,
+                                rect.width(),
+                                rect.height(),
+                            ),
+                            gradient: gradient.clone(),
+                            radii: *radii,
+                            opacity: *opacity,
                         });
                     }
                 }
@@ -227,16 +251,16 @@ impl BrowserChrome {
                         && translated_y - font_size * 1.2 - blur_radius <= content_y + content_h
                     {
                         dl.push(DisplayCommand::DrawTextShadow {
-                            text,
-                            x,
+                            text: text.clone(),
+                            x: x + content_x,
                             y: translated_y,
-                            color,
-                            font_size,
-                            weight,
-                            family,
-                            style,
-                            blur_radius,
-                            letter_spacing,
+                            color: *color,
+                            font_size: *font_size,
+                            weight: *weight,
+                            family: *family,
+                            style: *style,
+                            blur_radius: *blur_radius,
+                            letter_spacing: *letter_spacing,
                         });
                     }
                 }
@@ -247,7 +271,7 @@ impl BrowserChrome {
                         matrix[1],
                         matrix[2],
                         matrix[3],
-                        matrix[4] - matrix[2] * sy,
+                        matrix[4] - matrix[2] * sy + content_x,
                         matrix[5] + (1.0 - matrix[3]) * sy,
                     ];
                     dl.push(DisplayCommand::PushTransform { matrix: m_screen });
@@ -261,7 +285,7 @@ impl BrowserChrome {
                     let clamped_bottom = (translated_y + rect.height()).min(content_y + content_h);
                     dl.push(DisplayCommand::PushClip {
                         rect: Rect::new(
-                            rect.x(),
+                            rect.x() + content_x,
                             clamped_top,
                             rect.width(),
                             (clamped_bottom - clamped_top).max(0.0),
@@ -274,12 +298,12 @@ impl BrowserChrome {
                     let clamped_bottom = (translated_y + rect.height()).min(content_y + content_h);
                     dl.push(DisplayCommand::PushClipRoundedRect {
                         rect: Rect::new(
-                            rect.x(),
+                            rect.x() + content_x,
                             clamped_top,
                             rect.width(),
                             (clamped_bottom - clamped_top).max(0.0),
                         ),
-                        radii,
+                        radii: *radii,
                     });
                 }
                 DisplayCommand::PopClip => {
@@ -288,8 +312,13 @@ impl BrowserChrome {
                 DisplayCommand::PushFilter { filters, rect } => {
                     let translated_y = rect.y() + content_y - self.scroll_y;
                     dl.push(DisplayCommand::PushFilter {
-                        filters,
-                        rect: Rect::new(rect.x(), translated_y, rect.width(), rect.height()),
+                        filters: filters.clone(),
+                        rect: Rect::new(
+                            rect.x() + content_x,
+                            translated_y,
+                            rect.width(),
+                            rect.height(),
+                        ),
                     });
                 }
                 DisplayCommand::PopFilter => {
@@ -298,15 +327,20 @@ impl BrowserChrome {
                 DisplayCommand::PushBackdropFilter { filters, rect } => {
                     let translated_y = rect.y() + content_y - self.scroll_y;
                     dl.push(DisplayCommand::PushBackdropFilter {
-                        filters,
-                        rect: Rect::new(rect.x(), translated_y, rect.width(), rect.height()),
+                        filters: filters.clone(),
+                        rect: Rect::new(
+                            rect.x() + content_x,
+                            translated_y,
+                            rect.width(),
+                            rect.height(),
+                        ),
                     });
                 }
                 DisplayCommand::PopBackdropFilter => {
                     dl.push(DisplayCommand::PopBackdropFilter);
                 }
                 DisplayCommand::PushBlendMode { mode } => {
-                    dl.push(DisplayCommand::PushBlendMode { mode });
+                    dl.push(DisplayCommand::PushBlendMode { mode: *mode });
                 }
                 DisplayCommand::PopBlendMode => {
                     dl.push(DisplayCommand::PopBlendMode);
@@ -314,8 +348,13 @@ impl BrowserChrome {
                 DisplayCommand::PushClipPath { clip_path, rect } => {
                     let translated_y = rect.y() + content_y - self.scroll_y;
                     dl.push(DisplayCommand::PushClipPath {
-                        clip_path,
-                        rect: Rect::new(rect.x(), translated_y, rect.width(), rect.height()),
+                        clip_path: clip_path.clone(),
+                        rect: Rect::new(
+                            rect.x() + content_x,
+                            translated_y,
+                            rect.width(),
+                            rect.height(),
+                        ),
                     });
                 }
                 DisplayCommand::PopClipPath => {
@@ -337,15 +376,20 @@ impl BrowserChrome {
                         && translated_y <= content_y + content_h
                     {
                         dl.push(DisplayCommand::DrawBorderImage {
-                            rect: Rect::new(rect.x(), translated_y, rect.width(), rect.height()),
-                            pixels,
-                            img_width,
-                            img_height,
-                            slice,
-                            widths,
-                            repeat_h,
-                            repeat_v,
-                            fill,
+                            rect: Rect::new(
+                                rect.x() + content_x,
+                                translated_y,
+                                rect.width(),
+                                rect.height(),
+                            ),
+                            pixels: pixels.clone(),
+                            img_width: *img_width,
+                            img_height: *img_height,
+                            slice: *slice,
+                            widths: *widths,
+                            repeat_h: *repeat_h,
+                            repeat_v: *repeat_v,
+                            fill: *fill,
                         });
                     }
                 }
@@ -368,18 +412,18 @@ impl BrowserChrome {
                         && translated_y - font_size * 1.2 <= content_y + content_h
                     {
                         dl.push(DisplayCommand::DrawTextWithGradient {
-                            text,
-                            x,
+                            text: text.clone(),
+                            x: x + content_x,
                             y: translated_y,
-                            gradient,
-                            font_size,
-                            weight,
-                            family,
-                            style,
-                            decoration,
-                            letter_spacing,
+                            gradient: gradient.clone(),
+                            font_size: *font_size,
+                            weight: *weight,
+                            family: *family,
+                            style: *style,
+                            decoration: *decoration,
+                            letter_spacing: *letter_spacing,
                             gradient_rect: Rect::new(
-                                gradient_rect.x(),
+                                gradient_rect.x() + content_x,
                                 translated_rect_y,
                                 gradient_rect.width(),
                                 gradient_rect.height(),
@@ -400,7 +444,7 @@ impl BrowserChrome {
                     let is_curr = i == self.find_in_page.current_match;
                     dl.push(DisplayCommand::FillRoundedRect {
                         rect: Rect::new(
-                            m.x() - 2.0,
+                            m.x() + content_x - 2.0,
                             clamped_top,
                             m.width() + 4.0,
                             clamped_bottom - clamped_top,

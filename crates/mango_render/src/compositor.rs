@@ -88,8 +88,13 @@ impl SoftwareCompositor {
             if let Some(pixels) = &layer.pixels {
                 let lw = layer.bounds.width().max(1.0) as u32;
                 let lh = layer.bounds.height().max(1.0) as u32;
-                let lx = layer.bounds.x().round() as i32;
-                let ly = layer.bounds.y().round() as i32;
+                let (tx, ty) = if let Some(m) = layer.transform {
+                    (m[4], m[5])
+                } else {
+                    (0.0, 0.0)
+                };
+                let lx = (layer.bounds.x() + tx).round() as i32;
+                let ly = (layer.bounds.y() + ty).round() as i32;
 
                 self.blit_subrect_blend(
                     pixels,
@@ -142,7 +147,7 @@ impl SoftwareCompositor {
                             let out_b = (src_b * a_u32 + dst_b * inv_a + 127) / 255;
                             *dst_px = (out_r << 16) | (out_g << 8) | out_b;
                         } else if src_px & 0x00FFFFFF != 0 {
-                            // Fallback for legacy opaque pixels without alpha tag
+                            // Fallback for opaque pixels without alpha tag
                             *dst_px = src_px & 0x00FFFFFF;
                         }
                     }
@@ -229,11 +234,11 @@ impl SoftwareCompositor {
 
                 if global_alpha == 255 {
                     for (dst_px, &src_px) in dst_slice.iter_mut().zip(src_slice.iter()) {
-                        let pixel_a = (src_px >> 24) & 0xFF;
-                        let effective_a = if pixel_a == 0 && (src_px & 0x00FFFFFF != 0) {
+                        let raw_a = (src_px >> 24) & 0xFF;
+                        let effective_a = if raw_a == 0 && (src_px & 0x00FFFFFF != 0) {
                             255
                         } else {
-                            pixel_a
+                            raw_a
                         };
 
                         if effective_a == 255 {
@@ -255,12 +260,13 @@ impl SoftwareCompositor {
                     }
                 } else {
                     for (dst_px, &src_px) in dst_slice.iter_mut().zip(src_slice.iter()) {
-                        let pixel_a = (src_px >> 24) & 0xFF;
-                        let effective_a = if pixel_a == 0 && (src_px & 0x00FFFFFF != 0) {
-                            global_alpha
+                        let raw_a = (src_px >> 24) & 0xFF;
+                        let pixel_a = if raw_a == 0 && (src_px & 0x00FFFFFF != 0) {
+                            255
                         } else {
-                            (pixel_a * global_alpha + 127) / 255
+                            raw_a
                         };
+                        let effective_a = (pixel_a * global_alpha + 127) / 255;
 
                         if effective_a == 255 {
                             *dst_px = src_px & 0x00FFFFFF;
@@ -403,5 +409,27 @@ mod tests {
         assert_eq!(target[7 * 20 + 7], Color::rgb(255, 0, 0).to_rgb_u32());
         // Corner at (0, 0) outside promoted layer remains white
         assert_eq!(target[0], Color::WHITE.to_rgb_u32());
+    }
+
+    #[test]
+    fn test_software_compositor_renders_promoted_layers_with_transform() {
+        let mut layers = LayerTree::new(20, 20);
+        let idx = layers.promote_layer(
+            Rect::new(0.0, 0.0, 5.0, 5.0),
+            crate::layer::LayerPromotionReason::WillChangeTransform,
+        );
+        let promoted_px = vec![Color::rgb(0, 0, 255).to_argb_u32(); 25];
+        layers.promoted_layers[idx].pixels = Some(promoted_px);
+        // Translate by +10px X and +10px Y via affine matrix [1, 0, 0, 1, 10, 10]
+        layers.promoted_layers[idx].set_transform(Some([1.0, 0.0, 0.0, 1.0, 10.0, 10.0]));
+
+        let mut target = vec![Color::rgb(255, 255, 255).to_rgb_u32(); 400];
+        let compositor = SoftwareCompositor::new();
+        compositor.composite(&layers, &mut target, 20, 20, Color::WHITE);
+
+        // Original location (2, 2) is now untouched white
+        assert_eq!(target[2 * 20 + 2], Color::WHITE.to_rgb_u32());
+        // Translated location (12, 12) is now blue
+        assert_eq!(target[12 * 20 + 12], Color::rgb(0, 0, 255).to_rgb_u32());
     }
 }

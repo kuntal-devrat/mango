@@ -3,14 +3,16 @@ use mango_html::dom::{NodeData, node_id_from_js, node_id_to_js};
 
 use crate::dom_bindings::{
     DomDirtyFlag, LayoutBounds, LayoutCallback, SharedDocument, collect_elements_by_kind,
-    collect_matching_elements, find_element_by_id_recursive, find_first_matching_element,
-    query_selector_simple,
+    find_element_by_id_recursive,
 };
 
 // ── DOM Query Ops ────────────────────────────────────────────────────────────
 
 #[op2(fast)]
 pub fn op_mango_get_element_by_id(state: &mut OpState, #[string] id: String) -> u32 {
+    if id.is_empty() {
+        return 0;
+    }
     let Some(doc) = state.try_borrow::<SharedDocument>() else {
         return 0;
     };
@@ -25,7 +27,7 @@ pub fn op_mango_query_selector(
     state: &mut OpState,
     root_id: u32,
     #[string] selector: String,
-) -> u32 {
+) -> i32 {
     let Some(doc) = state.try_borrow::<SharedDocument>() else {
         return 0;
     };
@@ -35,18 +37,16 @@ pub fn op_mango_query_selector(
     } else {
         node_id_from_js(root_id)
     };
-    mango_css::selectors::set_current_scope_root(Some(root));
-    let res = if let Some(selectors) = mango_css::parse_selectors(&selector)
-        && let Some(found) = find_first_matching_element(&d, root, &selectors)
-    {
-        node_id_to_js(found)
-    } else {
-        query_selector_simple(&d, root, &selector)
-            .map(node_id_to_js)
-            .unwrap_or(0)
+    let Ok(list) = mango_css::selectors::servo::parse_selector_list_non_relative(&selector) else {
+        return -1;
     };
+    mango_css::selectors::set_current_scope_root(Some(root));
+    let host = d.get_host_for_shadow_root(root);
+    mango_css::selectors::set_current_host_element(host);
+    let found = mango_css::selectors::servo::find_first_matching_element_servo(&d, root, &list);
+    mango_css::selectors::set_current_host_element(None);
     mango_css::selectors::set_current_scope_root(None);
-    res
+    found.map(|id| node_id_to_js(id) as i32).unwrap_or(0)
 }
 
 #[op2]
@@ -55,9 +55,9 @@ pub fn op_mango_query_selector_all(
     state: &mut OpState,
     root_id: u32,
     #[string] selector: String,
-) -> Vec<u32> {
+) -> Option<Vec<u32>> {
     let Some(doc) = state.try_borrow::<SharedDocument>() else {
-        return Vec::new();
+        return Some(Vec::new());
     };
     let d = doc.borrow();
     let root = if root_id == 0 {
@@ -65,24 +65,17 @@ pub fn op_mango_query_selector_all(
     } else {
         node_id_from_js(root_id)
     };
+    let Ok(list) = mango_css::selectors::servo::parse_selector_list_non_relative(&selector) else {
+        return None;
+    };
     mango_css::selectors::set_current_scope_root(Some(root));
+    let host = d.get_host_for_shadow_root(root);
+    mango_css::selectors::set_current_host_element(host);
     let mut out = Vec::new();
-    if let Some(selectors) = mango_css::parse_selectors(&selector) {
-        collect_matching_elements(&d, root, &selectors, &mut out);
-    }
-    if out.is_empty() {
-        let trimmed = selector.trim();
-        if trimmed.starts_with("[*|") && trimmed.ends_with(']') {
-            let attr = trimmed[3..trimmed.len() - 1].trim();
-            crate::dom_bindings::collect_elements_by_universal_attr(&d, root, attr, &mut out);
-        } else if let Some(tag) = trimmed.strip_prefix("*|") {
-            crate::dom_bindings::collect_elements_by_universal_tag(&d, root, tag, &mut out);
-        } else {
-            collect_elements_by_kind(&d, root, &selector, &mut out);
-        }
-    }
+    mango_css::selectors::servo::collect_matching_elements_servo(&d, root, &list, &mut out);
+    mango_css::selectors::set_current_host_element(None);
     mango_css::selectors::set_current_scope_root(None);
-    out.into_iter().map(node_id_to_js).collect()
+    Some(out.into_iter().map(node_id_to_js).collect())
 }
 
 #[op2]
@@ -103,35 +96,21 @@ pub fn op_mango_element_matches(
     state: &mut OpState,
     node_id: u32,
     #[string] selector: String,
-) -> bool {
+) -> i32 {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d,
-        None => return false,
+        None => return 0,
     };
     let d = doc.borrow();
     let nid = node_id_from_js(node_id);
-    if let Some(selectors) = mango_css::parse_selectors(&selector) {
-        return selectors.matches(nid, &d);
+    let Ok(list) = mango_css::selectors::servo::parse_selector_list_non_relative(&selector) else {
+        return -1;
+    };
+    if mango_css::selectors::servo::matches_selector_list_servo(&list, nid, &d) {
+        1
+    } else {
+        0
     }
-    let trimmed = selector.trim();
-    if trimmed.starts_with("[*|") && trimmed.ends_with(']') {
-        let attr = trimmed[3..trimmed.len() - 1].trim();
-        if let Some(NodeData::Element(el)) = d.get(nid).map(|n| &n.data) {
-            return el.attributes.iter().any(|(k, _)| {
-                k == attr || k.split_once(':').is_some_and(|(_, local)| local == attr)
-            });
-        }
-    }
-    if let Some(tag) = trimmed.strip_prefix("*|") {
-        if let Some(NodeData::Element(el)) = d.get(nid).map(|n| &n.data) {
-            return el.tag_name.eq_ignore_ascii_case(tag)
-                || el
-                    .tag_name
-                    .split_once(':')
-                    .is_some_and(|(_, local)| local.eq_ignore_ascii_case(tag));
-        }
-    }
-    false
 }
 
 #[op2(fast)]
@@ -139,24 +118,30 @@ pub fn op_mango_element_closest(
     state: &mut OpState,
     node_id: u32,
     #[string] selector: String,
-) -> u32 {
+) -> i32 {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d,
         None => return 0,
     };
     let d = doc.borrow();
-    if let Some(selectors) = mango_css::parse_selectors(&selector) {
-        let mut curr = Some(node_id_from_js(node_id));
-        while let Some(id) = curr {
-            if matches!(d.get(id).map(|n| &n.data), Some(NodeData::Element(_)))
-                && selectors.matches(id, &d)
-            {
-                return node_id_to_js(id);
-            }
-            curr = d.get(id).and_then(|n| n.parent);
+    let Ok(list) = mango_css::selectors::servo::parse_selector_list_non_relative(&selector) else {
+        return -1;
+    };
+    let context_node = node_id_from_js(node_id);
+    mango_css::selectors::set_current_scope_root(Some(context_node));
+    let mut curr = Some(context_node);
+    let mut matched_id = 0;
+    while let Some(id) = curr {
+        if matches!(d.get(id).map(|n| &n.data), Some(NodeData::Element(_)))
+            && mango_css::selectors::servo::matches_selector_list_servo(&list, id, &d)
+        {
+            matched_id = node_id_to_js(id) as i32;
+            break;
         }
+        curr = d.get(id).and_then(|n| n.parent);
     }
-    0
+    mango_css::selectors::set_current_scope_root(None);
+    matched_id
 }
 
 // ── Layout Measurement Ops ───────────────────────────────────────────────────
@@ -170,17 +155,30 @@ pub fn ensure_layout_up_to_date(state: &OpState) {
     if !is_dirty {
         return;
     }
+    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+        *cs.borrow_mut() = None;
+    }
     let Some(cb_cell) = state.try_borrow::<LayoutCallback>() else {
+        if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
+            *dirty.borrow_mut() = false;
+        }
         return;
     };
     let cb_borrow = cb_cell.borrow();
     let Some(ref cb) = *cb_borrow else {
+        if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
+            *dirty.borrow_mut() = false;
+        }
         return;
     };
     let Some(doc) = state.try_borrow::<SharedDocument>() else {
         return;
     };
-    let new_bounds = cb(&doc.borrow());
+    let (sx, sy) = state
+        .try_borrow::<crate::dom_bindings::ViewportScroll>()
+        .map(|v| *v.borrow())
+        .unwrap_or((0.0, 0.0));
+    let new_bounds = cb(&doc.borrow(), sx, sy);
     drop(cb_borrow);
     if let Some(bounds) = state.try_borrow::<LayoutBounds>() {
         *bounds.borrow_mut() = new_bounds;
@@ -211,6 +209,21 @@ pub fn op_mango_element_from_point(state: &mut OpState, x: f32, y: f32) -> u32 {
         return 0;
     };
     let d = doc.borrow();
+
+    // 1. Spec-compliant hit-testing against layout box tree (stacking contexts, flex order, z-index)
+    if let Some(cb_cell) = state.try_borrow::<crate::dom_bindings::HitTestCallback>() {
+        let cb_borrow = cb_cell.borrow();
+        if let Some(ref cb) = *cb_borrow {
+            if let Some(raw_id) = cb(&d, x, y) {
+                if let Some(id) = d.node_id_at_raw(raw_id) {
+                    return node_id_to_js(id);
+                }
+            }
+            return 0;
+        }
+    }
+
+    // 2. Fallback to bounding box geometry
     if let Some(bounds) = state.try_borrow::<LayoutBounds>() {
         let b = bounds.borrow();
         let mut best: Option<(u32, f32)> = None;
@@ -284,6 +297,12 @@ pub fn op_mango_scroll_into_view(state: &mut OpState, node_id: u32, smooth: bool
 
 #[op2(fast)]
 pub fn op_mango_scroll_to(state: &mut OpState, x: f32, y: f32, smooth: bool) {
+    if let Some(vs) = state.try_borrow::<crate::dom_bindings::ViewportScroll>() {
+        *vs.borrow_mut() = (x, y);
+    }
+    if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
+        *dirty.borrow_mut() = true;
+    }
     if let Some(pending_scroll) = state.try_borrow::<crate::web_apis::SharedPendingScroll>() {
         *pending_scroll.borrow_mut() = Some(crate::web_apis::PendingScroll {
             target_node: None,
@@ -291,5 +310,22 @@ pub fn op_mango_scroll_to(state: &mut OpState, x: f32, y: f32, smooth: bool) {
             y,
             smooth,
         });
+    }
+}
+
+#[op2]
+#[string]
+pub fn op_mango_get_element_namespace(state: &mut OpState, node_id: u32) -> Option<String> {
+    let doc = match state.try_borrow::<SharedDocument>() {
+        Some(d) => d.clone(),
+        None => return None,
+    };
+    let d = doc.borrow();
+    let id = node_id_from_js(node_id);
+    let node = d.get(id)?;
+    if let NodeData::Element(el) = &node.data {
+        el.namespace.as_ref().map(|a| a.to_string())
+    } else {
+        None
     }
 }

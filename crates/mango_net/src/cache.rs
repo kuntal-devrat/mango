@@ -7,12 +7,14 @@ use std::collections::HashMap;
 use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
+use bytes::Bytes;
+
 /// Default time-to-live for cached web resources (10 minutes).
 const DEFAULT_RESOURCE_TTL: Duration = Duration::from_secs(600);
 /// Maximum number of cached items before pruning old entries.
 const MAX_CACHE_ENTRIES: usize = 1000;
-/// Default maximum cache size in bytes (20 MB).
-pub const DEFAULT_MAX_CACHE_BYTES: usize = 20 * 1024 * 1024;
+/// Default maximum cache size in bytes (128 MB).
+pub const DEFAULT_MAX_CACHE_BYTES: usize = 128 * 1024 * 1024;
 
 static CACHE_ACCESS_TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -23,7 +25,7 @@ pub struct CachedResource {
     pub content_type: String,
     pub status: u16,
     pub headers: HashMap<String, String>,
-    pub body: Vec<u8>,
+    pub body: Bytes,
     pub inserted_at: Instant,
     pub last_accessed: Instant,
     pub ttl: Duration,
@@ -190,7 +192,7 @@ impl ResourceCache {
         content_type: &str,
         status: u16,
         headers: HashMap<String, String>,
-        body: Vec<u8>,
+        body: impl Into<Bytes>,
         custom_ttl: Option<Duration>,
     ) {
         // Honor Cache-Control: no-store
@@ -235,7 +237,7 @@ impl ResourceCache {
             content_type: content_type.to_string(),
             status,
             headers,
-            body,
+            body: body.into(),
             inserted_at: now,
             last_accessed: now,
             ttl,
@@ -340,7 +342,7 @@ mod tests {
         let cached = cache.get(url).expect("Should find cached item");
         assert_eq!(cached.status, 200);
         assert_eq!(cached.content_type, "text/css");
-        assert_eq!(cached.body, body);
+        assert_eq!(&cached.body[..], &body[..]);
         assert!(cache.total_bytes() > body.len());
     }
 

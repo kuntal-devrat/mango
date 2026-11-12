@@ -74,11 +74,16 @@ gleam = "0.15"
 euclid = "0.22"
 quick_cache = "0.6.9"
 bumpalo = "3.16"
+bytes = "1.10"
 bitflags = "2.4"
+smallvec = "1.13"
 unicode-segmentation = "1.13"
 kurbo = "0.13"
 smol_str = "0.2"
 tendril = "0.5"
+lightningcss = { version = "1.0.0-alpha.72", default-features = false }
+im = { version = "15", default-features = false }
+
 
 
 [package]
@@ -100,10 +105,6 @@ path = "src/main.rs"
 [[bin]]
 name = "headless"
 path = "src/bin/headless.rs"
-
-[[bin]]
-name = "wpt-runner"
-path = "src/bin/wpt_runner.rs"
 
 [dependencies]
 mango_core.workspace = true
@@ -147,9 +148,11 @@ panic = "unwind"     # Safe panic recovery without process abort
 
 [profile.dev]
 debug = 1           # Line tables only: fast linking and reduces RAM usage by >60%
+incremental = false # Enables sccache caching across all compilations and eliminates incremental churn
 
 [profile.dev.package."*"]
 opt-level = 2
 
 [profile.test]
 debug = 1           # Prevents memory spikes during parallel test binary linking
+incremental = false # Enables sccache caching across all test binaries

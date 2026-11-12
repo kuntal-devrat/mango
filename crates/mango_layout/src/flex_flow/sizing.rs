@@ -54,7 +54,7 @@ pub fn resolve_item_main_size(
     margin_cross: f32,
 ) -> (f32, bool) {
     let child_style = child.style.clone().unwrap_or_default();
-    let basis = &child_style.flex_basis;
+    let basis = &child_style.flex_basis();
     let is_basis_auto = basis.is_auto();
     let is_basis_content = matches!(basis, Length::Content)
         || basis.is_content()
@@ -73,7 +73,7 @@ pub fn resolve_item_main_size(
         None
     } else {
         child_style
-            .aspect_ratio
+            .aspect_ratio()
             .filter(|&r| r > 0.0)
             .or_else(|| match &child.box_type {
                 BoxType::ReplacedElement {
@@ -211,7 +211,7 @@ pub fn resolve_item_main_size(
             child_style
                 .width
                 .to_px_with_viewport(c_fs, c_root_fs, content_width, container_height)
-        } else if let Some(ratio) = child_style.aspect_ratio
+        } else if let Some(ratio) = child_style.aspect_ratio()
             && ratio > 0.0
             && child_style.height != Length::Auto
         {
@@ -253,7 +253,7 @@ pub fn resolve_item_main_size(
                         && child_style.height != Length::Auto
                         && *intrinsic_height > 0.0
                     {
-                        let ratio = if let Some(r) = child_style.aspect_ratio
+                        let ratio = if let Some(r) = child_style.aspect_ratio()
                             && r > 0.0
                         {
                             r
@@ -271,7 +271,26 @@ pub fn resolve_item_main_size(
                         *intrinsic_width
                     }
                 }
-                _ => crate::block_flow::calculate_shrink_to_fit_width(child, content_width),
+                _ => {
+                    let is_table = child.tag_name.as_deref() == Some("table")
+                        || matches!(
+                            child_style.display,
+                            mango_css::values::Display::Table
+                        );
+                    if is_table {
+                        let mut memo = HashMap::new();
+                        let (_, c_max) = crate::table_flow::measure_box_content_intrinsic_widths(
+                            child,
+                            c_fs,
+                            mango_render::FontWeight::Regular,
+                            mango_render::FontFamily::SansSerif,
+                            &mut memo,
+                        );
+                        (c_max - pad_main - border_main - margin_main.max(0.0)).max(0.0)
+                    } else {
+                        crate::block_flow::calculate_shrink_to_fit_width(child, content_width)
+                    }
+                }
             }
         }
     } else if let Some(h) = if let Some(ratio) = aspect_ratio {
@@ -312,7 +331,7 @@ pub fn resolve_item_main_size(
         child_style
             .height
             .to_px_with_viewport(c_fs, c_root_fs, container_height, container_height)
-    } else if let Some(ratio) = child_style.aspect_ratio
+    } else if let Some(ratio) = child_style.aspect_ratio()
         && ratio > 0.0
         && child_style.width != Length::Auto
     {
@@ -349,7 +368,7 @@ pub fn resolve_item_main_size(
                 ..
             } => {
                 if child_style.width != Length::Auto && *intrinsic_width > 0.0 {
-                    let ratio = if let Some(r) = child_style.aspect_ratio
+                    let ratio = if let Some(r) = child_style.aspect_ratio()
                         && r > 0.0
                     {
                         r
@@ -426,6 +445,12 @@ pub(crate) fn measure_flex_child_intrinsic_height(
     container_height: f32,
 ) -> f32 {
     let mut temp_child = child.clone();
+    if let Some(s) = &temp_child.style {
+        let mut new_style = (**s).clone();
+        new_style.min_height = Length::Auto;
+        new_style.max_height = Length::Auto;
+        temp_child.style = Some(std::sync::Arc::new(new_style));
+    }
     let item_w = if let Some(s) = child.style.as_ref()
         && s.width != Length::Auto
     {

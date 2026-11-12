@@ -9,7 +9,7 @@ fn test_dom_events() {
     <html>
     <body>
         <div id="parent">
-            <button id="btn">Click me</button>
+            <button id="btn">Click<!-- split text nodes --> me</button>
         </div>
         <form id="myform">
             <input id="myinput" type="text" value="hello" />
@@ -247,44 +247,82 @@ fn test_dom_events() {
     rt.execute_script(check_host_events).unwrap();
 
     // Test hover and active state management
-    assert!(rt.set_hover_state(Some(btn_id)));
-    assert!(rt.is_dom_dirty());
     rt.clear_dom_dirty();
-
-    // Verify button and parent both have data-mango-hover="true"
-    assert_eq!(
-        rt.get_node_attribute(btn_id, "data-mango-hover"),
-        Some("true".to_string())
+    assert!(rt.set_hover_state(Some(btn_id)));
+    assert!(
+        !rt.is_dom_dirty(),
+        "pseudo-class changes are not DOM mutations"
     );
+
     let parent_id = {
         let doc = rt.document_ref();
         let root = doc.root();
         doc.find_element_by_tag(root, "div")
             .expect("parent div node")
     };
-    assert_eq!(
-        rt.get_node_attribute(parent_id, "data-mango-hover"),
-        Some("true".to_string())
-    );
+
+    // Interaction state belongs to elements, never to page attributes or text nodes.
+    let (first_text, second_text) = {
+        let doc = rt.document_ref();
+        let button = doc.get(btn_id).expect("button");
+        let first = button.first_child.expect("first text node");
+        let second = doc
+            .get(first)
+            .and_then(|n| n.next_sibling)
+            .expect("second text node");
+        (first, second)
+    };
+    assert_eq!(rt.get_node_attribute(btn_id, "data-mango-hover"), None);
+    {
+        let doc = rt.document_ref();
+        assert!(rt.get_hovered_nodes().iter().all(|id| matches!(
+            doc.get(*id).unwrap().data,
+            mango_html::dom::NodeData::Element(_)
+        )));
+    }
+    assert!(!rt.set_hover_state(Some(first_text)));
+    assert!(!rt.set_hover_state(Some(second_text)));
+    {
+        let doc = rt.document_ref();
+        assert!(
+            matches!(&doc.get(btn_id).unwrap().data, mango_html::dom::NodeData::Element(el) if el.is_hovered)
+        );
+        assert!(
+            matches!(&doc.get(parent_id).unwrap().data, mango_html::dom::NodeData::Element(el) if el.is_hovered)
+        );
+        assert!(!matches!(
+            &doc.get(first_text).unwrap().data,
+            mango_html::dom::NodeData::Element(_)
+        ));
+    }
 
     // Unhover
     assert!(rt.set_hover_state(None));
+    {
+        let doc = rt.document_ref();
+        assert!(
+            matches!(&doc.get(btn_id).unwrap().data, mango_html::dom::NodeData::Element(el) if !el.is_hovered)
+        );
+        assert!(
+            matches!(&doc.get(parent_id).unwrap().data, mango_html::dom::NodeData::Element(el) if !el.is_hovered)
+        );
+    }
     assert_eq!(rt.get_node_attribute(btn_id, "data-mango-hover"), None);
-    assert_eq!(rt.get_node_attribute(parent_id, "data-mango-hover"), None);
 
-    // Test active state
+    // Test active state without exposing engine state through content attributes.
     assert!(rt.set_active_state(Some(btn_id)));
-    assert_eq!(
-        rt.get_node_attribute(btn_id, "data-mango-active"),
-        Some("true".to_string())
-    );
-    assert_eq!(
-        rt.get_node_attribute(parent_id, "data-mango-active"),
-        Some("true".to_string())
-    );
+    {
+        let doc = rt.document_ref();
+        assert!(
+            matches!(&doc.get(btn_id).unwrap().data, mango_html::dom::NodeData::Element(el) if el.is_active)
+        );
+        assert!(
+            matches!(&doc.get(parent_id).unwrap().data, mango_html::dom::NodeData::Element(el) if el.is_active)
+        );
+    }
+    assert_eq!(rt.get_node_attribute(btn_id, "data-mango-active"), None);
     assert!(rt.set_active_state(None));
     assert_eq!(rt.get_node_attribute(btn_id, "data-mango-active"), None);
-    assert_eq!(rt.get_node_attribute(parent_id, "data-mango-active"), None);
 }
 
 #[test]
@@ -400,4 +438,247 @@ fn test_input_accessor_descriptors() {
         .eval(script)
         .expect("eval input accessor descriptor test");
     assert_eq!(res, "ok");
+}
+
+#[test]
+fn test_button_activation_and_form_submission() {
+    let html = r#"<!DOCTYPE html>
+    <html>
+    <body>
+        <form id="f1">
+            <input type="text" name="q" value="mango" />
+            <button id="submitBtn" type="submit">Submit</button>
+            <button id="resetBtn" type="reset">Reset</button>
+            <input id="cb" type="checkbox" />
+            <input id="r1" type="radio" name="grp" value="1" />
+            <input id="r2" type="radio" name="grp" value="2" />
+        </form>
+    </body>
+    </html>"#;
+
+    let doc = parse_html(html);
+    let mut rt = JsRuntime::new(doc, 800.0, 600.0);
+
+    let script = r#"
+        var form = document.getElementById("f1");
+        var btn = document.getElementById("submitBtn");
+        var rbtn = document.getElementById("resetBtn");
+        var cb = document.getElementById("cb");
+        var r1 = document.getElementById("r1");
+        var r2 = document.getElementById("r2");
+
+        window.eventsFired = [];
+
+        form.addEventListener("submit", function(e) {
+            e.preventDefault();
+            window.eventsFired.push({ type: "submit", submitter: e.submitter ? e.submitter.id : null });
+        });
+        form.addEventListener("reset", function(e) {
+            window.eventsFired.push({ type: "reset" });
+        });
+        cb.addEventListener("change", function(e) {
+            window.eventsFired.push({ type: "cb-change", checked: cb.checked });
+        });
+        r1.addEventListener("change", function(e) {
+            window.eventsFired.push({ type: "r1-change", checked: r1.checked });
+        });
+        r2.addEventListener("change", function(e) {
+            window.eventsFired.push({ type: "r2-change", checked: r2.checked });
+        });
+
+        // 1. Button click activates form submission
+        btn.click();
+
+        // 2. Reset button click activates form reset
+        rbtn.click();
+
+        // 3. Checkbox click toggles and fires change event
+        cb.click();
+
+        // 4. Radio clicks select radio and deselect siblings
+        r1.click();
+        r2.click();
+
+        JSON.stringify(window.eventsFired);
+    "#;
+
+    let res = rt.eval(script).expect("eval button activation test");
+    assert!(res.contains(r#"{"type":"submit","submitter":"submitBtn"}"#), "Submit event with submitter should fire on button click: {res}");
+    assert!(res.contains(r#"{"type":"reset"}"#), "Reset event should fire on reset button click: {res}");
+    assert!(res.contains(r#"{"type":"cb-change","checked":true}"#), "Checkbox change event should fire on click: {res}");
+    assert!(res.contains(r#"{"type":"r1-change","checked":true}"#), "Radio 1 should select: {res}");
+    assert!(res.contains(r#"{"type":"r2-change","checked":true}"#), "Radio 2 should select: {res}");
+}
+
+#[test]
+fn test_keyboard_activation_space_and_enter() {
+    let html = r#"<!DOCTYPE html>
+    <html>
+    <body>
+        <form id="f1">
+            <input id="textinput" type="text" name="user" value="abc" />
+            <button id="mybtn" type="submit">Go</button>
+        </form>
+    </body>
+    </html>"#;
+
+    let doc = parse_html(html);
+    let mut rt = JsRuntime::new(doc, 800.0, 600.0);
+
+    let script = r#"
+        window.log = [];
+        var btn = document.getElementById("mybtn");
+        var input = document.getElementById("textinput");
+        var form = document.getElementById("f1");
+
+        btn.addEventListener("click", function(e) {
+            window.log.push("btn-clicked");
+        });
+        form.addEventListener("submit", function(e) {
+            e.preventDefault();
+            window.log.push("form-submitted");
+        });
+
+        // Focus the button
+        btn.focus();
+    "#;
+    rt.eval(script).unwrap();
+
+    // 1. Enter key on focused button triggers click
+    rt.dispatch_key_down("Enter", "Enter", 13, EventModifiers::NONE).unwrap();
+
+    // 2. Spacebar on focused button: keydown prevents scroll, keyup triggers click
+    rt.dispatch_key_down(" ", "Space", 32, EventModifiers::NONE).unwrap();
+    rt.dispatch_key_up(" ", "Space", 32, EventModifiers::NONE).unwrap();
+
+    let check1 = rt.eval("window.log.slice()").unwrap();
+    assert!(check1.contains("btn-clicked"), "Button should receive click via Enter/Space: {check1}");
+
+    // 3. Enter key in text input inside form triggers form submission
+    rt.eval("document.getElementById('textinput').focus(); window.log = [];").unwrap();
+    rt.dispatch_key_down("Enter", "Enter", 13, EventModifiers::NONE).unwrap();
+    let check2 = rt.eval("window.log.slice()").unwrap();
+    assert!(check2.contains("form-submitted"), "Pressing Enter in text input should submit form: {check2}");
+}
+
+#[test]
+fn test_pointer_event_interface_and_capture() {
+    let html = r#"<!DOCTYPE html>
+    <html>
+    <body>
+        <div id="target" style="width: 100px; height: 100px;"></div>
+    </body>
+    </html>"#;
+
+    let doc = parse_html(html);
+    let mut rt = JsRuntime::new(doc, 800.0, 600.0);
+
+    let script = r#"
+        var pe = new PointerEvent("pointerdown", {
+            pointerId: 42,
+            pointerType: "touch",
+            clientX: 50,
+            clientY: 50,
+            pressure: 0.75,
+            tiltX: 15,
+            tiltY: -20,
+            twist: 45
+        });
+
+        if (!(pe instanceof MouseEvent)) throw new Error("PointerEvent must inherit from MouseEvent");
+        if (pe.pointerId !== 42) throw new Error("pe.pointerId mismatch");
+        if (pe.pointerType !== "touch") throw new Error("pe.pointerType mismatch");
+        if (pe.pressure !== 0.75) throw new Error("pe.pressure mismatch");
+        if (pe.tiltX !== 15 || pe.tiltY !== -20) throw new Error("pe.tilt mismatch");
+        if (pe.twist !== 45) throw new Error("pe.twist mismatch");
+
+        var el = document.getElementById("target");
+        if (typeof el.setPointerCapture !== 'function') throw new Error("setPointerCapture missing");
+        if (typeof el.releasePointerCapture !== 'function') throw new Error("releasePointerCapture missing");
+        if (typeof el.hasPointerCapture !== 'function') throw new Error("hasPointerCapture missing");
+
+        if (el.hasPointerCapture(42)) throw new Error("should not have capture initially");
+        el.setPointerCapture(42);
+        if (!el.hasPointerCapture(42)) throw new Error("should have capture after setPointerCapture");
+        el.releasePointerCapture(42);
+        if (el.hasPointerCapture(42)) throw new Error("should not have capture after releasePointerCapture");
+
+        "ok"
+    "#;
+    let res = rt.eval(script).expect("eval pointer event test");
+    assert_eq!(res, "ok");
+
+    // Test mouse down dispatches pointerdown then mousedown
+    let verify_order_script = r#"
+        window.seq = [];
+        var el = document.getElementById("target");
+        el.addEventListener("pointerdown", function(e) { window.seq.push("pointerdown:" + e.clientX); });
+        el.addEventListener("mousedown", function(e) { window.seq.push("mousedown:" + e.clientX); });
+        el.addEventListener("pointerup", function(e) { window.seq.push("pointerup"); });
+        el.addEventListener("mouseup", function(e) { window.seq.push("mouseup"); });
+    "#;
+    rt.eval(verify_order_script).unwrap();
+
+    let node_id = {
+        let doc_ref = rt.document_ref();
+        let root = doc_ref.root();
+        doc_ref.find_element_by_id(root, "target")
+    };
+    rt.dispatch_mouse_down(node_id, 50.0, 50.0, 0, 1, EventModifiers::NONE).unwrap();
+    rt.dispatch_mouse_up(node_id, 50.0, 50.0, 0, 0, EventModifiers::NONE).unwrap();
+
+    let seq = rt.eval("window.seq.join(',')").unwrap();
+    assert_eq!(seq, "pointerdown:50,mousedown:50,pointerup,mouseup", "Event sequence must match W3C Pointer Events Level 3 spec");
+}
+
+#[test]
+fn test_shadow_dom_event_retargeting() {
+    let html = r#"<!DOCTYPE html>
+    <html>
+    <body>
+        <div id="host"></div>
+    </body>
+    </html>"#;
+
+    let doc = parse_html(html);
+    let mut rt = JsRuntime::new(doc, 800.0, 600.0);
+
+    let script = r#"
+        var host = document.getElementById("host");
+        var shadow = host.attachShadow({ mode: "open" });
+        var innerBtn = document.createElement("button");
+        innerBtn.id = "innerBtn";
+        shadow.appendChild(innerBtn);
+
+        window.observedTargets = [];
+
+        // Inner listener: should observe innerBtn as target
+        innerBtn.addEventListener("click", function(e) {
+            window.observedTargets.push({ level: "inner", targetId: e.target ? e.target.id : null });
+        });
+
+        // Shadow root listener: should observe innerBtn as target
+        shadow.addEventListener("click", function(e) {
+            window.observedTargets.push({ level: "shadow", targetId: e.target ? e.target.id : null });
+        });
+
+        // Host listener: outside shadow boundary, MUST retarget to host!
+        host.addEventListener("click", function(e) {
+            window.observedTargets.push({ level: "host", targetId: e.target ? e.target.id : null });
+        });
+
+        // Body listener: outside shadow boundary, MUST retarget to host!
+        document.body.addEventListener("click", function(e) {
+            window.observedTargets.push({ level: "body", targetId: e.target ? e.target.id : null });
+        });
+
+        innerBtn.click();
+        JSON.stringify(window.observedTargets);
+    "#;
+
+    let res = rt.eval(script).expect("eval shadow dom retargeting test");
+    assert!(res.contains(r#"{"level":"inner","targetId":"innerBtn"}"#), "Inner button should see innerBtn: {res}");
+    assert!(res.contains(r#"{"level":"shadow","targetId":"innerBtn"}"#), "Shadow root should see innerBtn: {res}");
+    assert!(res.contains(r#"{"level":"host","targetId":"host"}"#), "Host element MUST retarget event.target to host: {res}");
+    assert!(res.contains(r#"{"level":"body","targetId":"host"}"#), "Body element MUST retarget event.target to host: {res}");
 }

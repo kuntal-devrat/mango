@@ -53,46 +53,6 @@ impl CssParser {
             return;
         }
 
-        // CSS overflow shorthand (PRD 8.1)
-        if prop_lower == "overflow" {
-            let non_ws: Vec<&Token> = value_tokens
-                .iter()
-                .filter(|t| !matches!(t, Token::Whitespace | Token::Comment(_)))
-                .collect();
-            if non_ws.len() == 1 || non_ws.len() == 2 {
-                let parse_o = |tok: &Token| match tok {
-                    Token::Ident(s) => match s.to_ascii_lowercase().as_str() {
-                        "visible" => Some(Value::Overflow(Overflow::Visible)),
-                        "hidden" => Some(Value::Overflow(Overflow::Hidden)),
-                        "scroll" => Some(Value::Overflow(Overflow::Scroll)),
-                        "auto" => Some(Value::Overflow(Overflow::Auto)),
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                let ox = parse_o(non_ws[0]);
-                let oy = if non_ws.len() > 1 {
-                    parse_o(non_ws[1])
-                } else {
-                    ox.clone()
-                };
-                if let (Some(x_val), Some(y_val)) = (ox, oy) {
-                    declarations.push(Declaration {
-                        name: "overflow-x".to_string(),
-                        value: x_val,
-                        important,
-                    });
-                    declarations.push(Declaration {
-                        name: "overflow-y".to_string(),
-                        value: y_val,
-                        important,
-                    });
-                    return;
-                }
-            }
-            return;
-        }
-
         if prop_lower == "background" {
             let groups = split_commas(&value_tokens);
             if groups.len() > 1 {
@@ -489,7 +449,7 @@ impl CssParser {
                     }
                 }
                 _ => {
-                    if prop_name.starts_with("--") {
+                    if prop_name.starts_with("--") || prop_lower == "initial-value" {
                         let non_ws: Vec<&Token> = value_tokens
                             .iter()
                             .filter(|t| !matches!(t, Token::Whitespace | Token::Comment(_)))

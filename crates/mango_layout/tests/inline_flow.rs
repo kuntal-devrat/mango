@@ -216,7 +216,7 @@ fn test_soft_hyphens_and_hyphenation_manual_and_auto() {
     no_hyphen_container.dimensions.content = Rect::new(0.0, 0.0, 65.0, 0.0);
 
     let mut no_hyphen_style = style.clone();
-    no_hyphen_style.hyphens = Hyphens::None;
+    no_hyphen_style.rare_text_mut().hyphens = Hyphens::None;
     no_hyphen_container.children.push(LayoutBox::new(
         BoxType::TextNode("hy\u{00AD}phen\u{00AD}ation".to_string()),
         Some(no_hyphen_style.into()),
@@ -234,7 +234,7 @@ fn test_soft_hyphens_and_hyphenation_manual_and_auto() {
     auto_container.dimensions.content = Rect::new(0.0, 0.0, 80.0, 0.0);
 
     let mut auto_style = style;
-    auto_style.hyphens = Hyphens::Auto;
+    auto_style.rare_text_mut().hyphens = Hyphens::Auto;
     // "internationalization" is 20 chars; overflows 80px container
     auto_container.children.push(LayoutBox::new(
         BoxType::TextNode("internationalization".to_string()),
@@ -547,3 +547,4 @@ fn test_visibility_hidden_preserves_flow_space_without_painting() {
         visible_x
     );
 }
+

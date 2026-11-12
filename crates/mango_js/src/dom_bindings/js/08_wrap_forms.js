@@ -72,17 +72,31 @@
             get elements() {
                 var tag = (this.tagName || '').toLowerCase();
                 if (tag === 'form' || tag === 'fieldset') {
-                    var list = this.querySelectorAll('input, button, select, textarea, output, fieldset');
+                    var root = (this.getRootNode && typeof this.getRootNode === 'function') ? this.getRootNode() : (this.ownerDocument || (typeof document !== 'undefined' ? document : null));
+                    var candidates = (root && root.querySelectorAll)
+                        ? root.querySelectorAll('input, button, select, textarea, output, fieldset')
+                        : (this.querySelectorAll ? this.querySelectorAll('input, button, select, textarea, output, fieldset') : []);
                     var res = [];
-                    for (var i = 0; i < list.length; i++) {
-                        res[i] = list[i];
-                        var name = list[i].getAttribute('name');
-                        if (name && !(name in res)) res[name] = list[i];
-                        var id = list[i].getAttribute('id');
-                        if (id && !(id in res)) res[id] = list[i];
+                    var getOwner = (typeof _getOwnerForm === 'function') ? _getOwnerForm : (typeof globalThis._getOwnerForm === 'function' ? globalThis._getOwnerForm : null);
+                    for (var i = 0; i < candidates.length; i++) {
+                        var c = candidates[i];
+                        if (tag === 'form') {
+                            var owner = getOwner ? getOwner(c) : (c.form || null);
+                            if (owner !== this) continue;
+                        } else {
+                            if (!this.contains(c)) continue;
+                        }
+                        res.push(c);
+                        var name = c.getAttribute ? c.getAttribute('name') : null;
+                        if (name && !(name in res)) res[name] = c;
+                        var id = c.getAttribute ? c.getAttribute('id') : null;
+                        if (id && !(id in res)) res[id] = c;
                     }
                     res.item = function(index) { return res[index] || null; };
                     res.namedItem = function(name) { return res[name] || null; };
+                    if (globalThis.HTMLFormControlsCollection) {
+                        Object.setPrototypeOf(res, globalThis.HTMLFormControlsCollection.prototype);
+                    }
                     return res;
                 }
                 return undefined;
@@ -440,7 +454,22 @@
                 this.setAttribute('data-mango-selection-direction', direction || 'none');
                 this.dispatchEvent({ type: 'select', target: this });
             },
-            get src() { return this.getAttribute("src") || ""; },
+            get src() {
+                var raw = (this.getAttributeNS ? this.getAttributeNS(null, "src") : (this.getAttribute ? this.getAttribute("src") : "")) || "";
+                if (!raw) return "";
+                var tag = (this.tagName || '').toLowerCase();
+                if (tag === 'img' || tag === 'script' || tag === 'iframe' || tag === 'source' || tag === 'track' || tag === 'embed' || tag === 'video' || tag === 'audio' || tag === 'input') {
+                    var base = (this.ownerDocument && this.ownerDocument.baseURI)
+                        || (typeof document !== 'undefined' && document.baseURI)
+                        || (typeof window !== 'undefined' && window.location && window.location.href ? window.location.href : 'about:blank');
+                    try {
+                        return (new URL(raw, base)).href;
+                    } catch(e) {
+                        return raw;
+                    }
+                }
+                return raw;
+            },
             set src(val) {
                 this.setAttribute("src", val);
                 var tag = (this.tagName || '').toLowerCase();

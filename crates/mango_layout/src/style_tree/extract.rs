@@ -1,24 +1,11 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use mango_css::RuleIndex;
 use mango_css::parser::{Rule, Stylesheet, parse_stylesheet};
 use mango_html::dom::{Document, NodeData, NodeId};
 
-thread_local! {
-    static CURRENT_BASE_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
-}
-
-/// Sets the current base directory for resolving relative `@import` rules and resources.
-pub fn set_current_document_base_dir(dir: Option<PathBuf>) {
-    CURRENT_BASE_DIR.with(|c| *c.borrow_mut() = dir);
-}
-
-/// Returns the current base directory for resolving relative `@import` rules and resources.
-pub fn current_document_base_dir() -> Option<PathBuf> {
-    CURRENT_BASE_DIR.with(|c| c.borrow().clone())
-}
+pub use mango_css::{current_document_base_dir, set_current_document_base_dir};
 
 /// Resolves `@import` rules recursively in stylesheets, inlining imported rules per CSS Cascade § 2.
 pub fn resolve_sheet_imports(
@@ -81,6 +68,12 @@ pub struct ShadowContext<'a> {
 pub fn extract_style_elements(doc: &Document) -> Vec<Stylesheet> {
     let mut stylesheets = Vec::new();
     collect_styles_recursive(doc, doc.root(), &mut stylesheets);
+    for text in &doc.adopted_stylesheets {
+        let mut sheet = parse_stylesheet(text);
+        sheet.scoping_element = None;
+        sheet.owner_parent = Some(doc.root());
+        stylesheets.push(sheet);
+    }
     let base_dir = current_document_base_dir();
     let env = mango_css::current_media_environment();
     for sheet in stylesheets.iter_mut() {
@@ -148,6 +141,9 @@ pub fn collect_styles_recursive(doc: &Document, node_id: NodeId, out: &mut Vec<S
 
 /// Discovers all shadow roots in the document (including declarative and nested).
 pub fn scan_all_shadow_roots(doc: &Document) -> HashMap<NodeId, NodeId> {
+    if doc.shadow_hosts.is_empty() {
+        return HashMap::new();
+    }
     let mut map = doc.shadow_hosts.clone();
     let mut stack = vec![doc.root()];
     while let Some(nid) = stack.pop() {
@@ -170,6 +166,15 @@ pub fn scan_all_shadow_roots(doc: &Document) -> HashMap<NodeId, NodeId> {
 pub fn extract_shadow_stylesheets(doc: &Document, sr_id: NodeId) -> Vec<Stylesheet> {
     let mut stylesheets = Vec::new();
     collect_styles_recursive(doc, sr_id, &mut stylesheets);
+    if let Some(adopted) = doc.shadow_adopted_stylesheets.get(&sr_id) {
+        let host_id = doc.get_host_for_shadow_root(sr_id);
+        for text in adopted {
+            let mut sheet = parse_stylesheet(text);
+            sheet.scoping_element = host_id;
+            sheet.owner_parent = host_id;
+            stylesheets.push(sheet);
+        }
+    }
     stylesheets
 }
 
@@ -229,6 +234,9 @@ pub fn compute_slot_assignments(
 
 /// Scans the entire DOM for all `<svg>` elements (including hidden or defs) and registers their symbols.
 pub fn scan_and_register_global_svg_symbols(doc: &Document) {
+    if !doc.has_svg_elements {
+        return;
+    }
     let mut stack = vec![doc.root()];
     while let Some(nid) = stack.pop() {
         if let Some(node) = doc.get(nid) {
@@ -305,6 +313,9 @@ pub fn serialize_svg_dom_recursive(doc: &Document, node_id: NodeId, out: &mut St
 
 /// Scans the entire DOM for all `<map>` and `<area>` elements and collects them into a map.
 pub fn collect_image_maps(doc: &Document) -> HashMap<String, Vec<crate::box_tree::MapArea>> {
+    if !doc.has_image_maps {
+        return HashMap::new();
+    }
     let mut map_registry = HashMap::new();
     let mut stack = vec![doc.root()];
     while let Some(nid) = stack.pop() {
@@ -351,6 +362,9 @@ pub fn collect_image_maps(doc: &Document) -> HashMap<String, Vec<crate::box_tree
 /// Scans the entire DOM for all `<map>` and `<area>` elements and registers them in the global fallback registry.
 pub fn scan_and_register_image_maps(doc: &Document) {
     crate::box_tree::clear_image_maps();
+    if !doc.has_image_maps {
+        return;
+    }
     let maps = collect_image_maps(doc);
     for (name, areas) in maps {
         crate::box_tree::register_image_map(&name, areas);

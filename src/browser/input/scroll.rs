@@ -73,10 +73,48 @@ impl BrowserChrome {
         }
     }
 
+    /// Handles physical pixel scrolling (trackpads and precision touch surfaces)
+    /// with direct 1:1 kinetic responsiveness without artificial ease-out delay.
+    pub fn handle_wheel_scroll_pixels(&mut self, delta_x: f32, delta_y: f32) {
+        let scroll_step_y = -delta_y;
+        let scroll_step_x = -delta_x;
+
+        let content_y = HEADER_HEIGHT + 1.0;
+        let mouse_doc_x = self.mouse_x;
+        let mouse_doc_y = (self.mouse_y - content_y).max(0.0) + self.scroll_y;
+
+        // Try nested scrolling on scrollable containers under the cursor
+        let (_unconsumed_x, unconsumed_y) = if let Some(root) = &mut self.root_box {
+            let rem =
+                root.dispatch_nested_scroll(mouse_doc_x, mouse_doc_y, scroll_step_x, scroll_step_y);
+            if (rem.0 - scroll_step_x).abs() > 0.001 || (rem.1 - scroll_step_y).abs() > 0.001 {
+                self.display_list_cache.lock().unwrap().clear();
+            }
+            rem
+        } else {
+            (scroll_step_x, scroll_step_y)
+        };
+
+        if unconsumed_y.abs() > 0.001 {
+            let max = self.max_scroll() as f64;
+            let new_y = (self.scroll_y_f64 + unconsumed_y as f64).clamp(0.0, max);
+            self.scroll_y_f64 = new_y;
+            self.scroll_y = new_y as f32;
+            if let Some(tab) = self.tabs.get_mut(self.active_tab_idx) {
+                tab.scroll_y_f64 = new_y;
+                tab.scroll_y = self.scroll_y;
+            }
+            if let Some(ref renderer) = self.renderer_actor {
+                renderer.update_scroll(self.scroll_y);
+            }
+            self.smooth_scroll = None;
+        }
+    }
+
     /// Handles mouse wheel scrolling with cubic ease-out physics and nested container dispatch.
     pub fn handle_wheel_scroll_smooth(&mut self, delta_x: f32, delta_y: f32) {
-        let scroll_step_y = -delta_y * 100.0;
-        let scroll_step_x = -delta_x * 100.0;
+        let scroll_step_y = -delta_y * 80.0;
+        let scroll_step_x = -delta_x * 80.0;
 
         let content_y = HEADER_HEIGHT + 1.0;
         let mouse_doc_x = self.mouse_x;
@@ -104,7 +142,7 @@ impl BrowserChrome {
                     .map(|s| s.target_y)
                     .unwrap_or(self.scroll_y_f64);
                 let new_target = (current_target + unconsumed_y as f64).clamp(0.0, max);
-                self.scroll_smooth_to_f64(new_target, Some(std::time::Duration::from_millis(180)));
+                self.scroll_smooth_to_f64(new_target, Some(std::time::Duration::from_millis(100)));
             }
         }
     }

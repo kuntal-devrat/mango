@@ -114,7 +114,7 @@ impl DnsCache {
         }
     }
 
-    /// Raw blocking resolution running in a dedicated OS thread with timeout.
+    /// Raw blocking resolution running with timeout.
     fn resolve_raw_timeout(
         &self,
         host: &str,
@@ -122,6 +122,75 @@ impl DnsCache {
         timeout: Duration,
     ) -> Result<Vec<SocketAddr>, String> {
         let cache_key = format!("{host}:{port}");
+        // If a Tokio runtime is active on the current thread, execute via spawn_blocking with timeout
+        // to avoid unconstrained OS thread leakage upon lookup timeout.
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let host_port = cache_key.clone();
+            let host_name = host.to_string();
+            let result = std::thread::scope(|s| {
+                let join_handle = s.spawn(move || {
+                    handle.block_on(async move {
+                        tokio::time::timeout(timeout, async move {
+                            tokio::task::spawn_blocking(move || {
+                                let mut last_err = None;
+                                for attempt in 0..3 {
+                                    match host_port.to_socket_addrs() {
+                                        Ok(iter) => {
+                                            let mut addrs: Vec<SocketAddr> = iter.collect();
+                                            addrs.sort_by_key(
+                                                |addr| if addr.is_ipv4() { 0 } else { 1 },
+                                            );
+                                            if !addrs.is_empty() {
+                                                return Ok(addrs);
+                                            }
+                                        }
+                                        Err(e) => {
+                                            let msg = e.to_string();
+                                            let is_transient = msg
+                                                .to_ascii_lowercase()
+                                                .contains("temporary failure")
+                                                || msg
+                                                    .to_ascii_lowercase()
+                                                    .contains("name resolution")
+                                                || msg.to_ascii_lowercase().contains("try again");
+                                            last_err = Some(e);
+                                            if is_transient && attempt < 2 {
+                                                std::thread::sleep(Duration::from_millis(
+                                                    150 * (attempt + 1) as u64,
+                                                ));
+                                                continue;
+                                            }
+                                            break;
+                                        }
+                                    }
+                                }
+                                let err_msg =
+                                    last_err.map(|e| e.to_string()).unwrap_or_else(|| {
+                                        "Unknown DNS resolution failure".to_string()
+                                    });
+                                Err(format!(
+                                    "DNS resolution failed for '{host_name}': {err_msg}"
+                                ))
+                            })
+                            .await
+                            .map_err(|e| format!("DNS resolution task panicked: {e}"))?
+                        })
+                        .await
+                        .map_err(|_| format!("DNS resolution timed out after {:?}", timeout))?
+                    })
+                });
+                join_handle
+                    .join()
+                    .unwrap_or_else(|_| Err("DNS worker panicked".to_string()))
+            })?;
+
+            if result.is_empty() {
+                return Err(format!("No IP addresses found for host '{host}'"));
+            }
+            self.store_cached(cache_key, result.clone());
+            return Ok(result);
+        }
+
         let (tx, rx) = std::sync::mpsc::channel();
         let host_port = cache_key.clone();
         let host_name = host.to_string();
@@ -129,11 +198,42 @@ impl DnsCache {
         std::thread::Builder::new()
             .name("mango-dns-lookup".to_string())
             .spawn(move || {
-                let res = host_port
-                    .to_socket_addrs()
-                    .map(|iter| iter.collect::<Vec<_>>())
-                    .map_err(|e| format!("DNS resolution failed for '{host_name}': {e}"));
-                let _ = tx.send(res);
+                let mut last_err = None;
+                for attempt in 0..3 {
+                    match host_port.to_socket_addrs() {
+                        Ok(iter) => {
+                            let mut addrs: Vec<SocketAddr> = iter.collect();
+                            // Prefer IPv4 addresses first to prevent IPv6 route unreachability failures
+                            // on dual-stack hosts without external IPv6 routing (Happy Eyeballs ordering).
+                            addrs.sort_by_key(|addr| if addr.is_ipv4() { 0 } else { 1 });
+                            if !addrs.is_empty() {
+                                let _ = tx.send(Ok(addrs));
+                                return;
+                            }
+                        }
+                        Err(e) => {
+                            let msg = e.to_string();
+                            let is_transient =
+                                msg.to_ascii_lowercase().contains("temporary failure")
+                                    || msg.to_ascii_lowercase().contains("name resolution")
+                                    || msg.to_ascii_lowercase().contains("try again");
+                            last_err = Some(e);
+                            if is_transient && attempt < 2 {
+                                std::thread::sleep(Duration::from_millis(
+                                    150 * (attempt + 1) as u64,
+                                ));
+                                continue;
+                            }
+                            break;
+                        }
+                    }
+                }
+                let err_msg = last_err
+                    .map(|e| e.to_string())
+                    .unwrap_or_else(|| "Unknown DNS resolution failure".to_string());
+                let _ = tx.send(Err(format!(
+                    "DNS resolution failed for '{host_name}': {err_msg}"
+                )));
             })
             .map_err(|e| format!("Failed to spawn DNS thread: {e}"))?;
 
@@ -162,10 +262,36 @@ impl DnsCache {
         let host_port = cache_key.clone();
         let host_name = host.to_string();
         let addrs: Vec<SocketAddr> = tokio::task::spawn_blocking(move || {
-            host_port
-                .to_socket_addrs()
-                .map(|iter| iter.collect::<Vec<_>>())
-                .map_err(|e| format!("DNS resolution failed for '{host_name}': {e}"))
+            let mut last_err = None;
+            for attempt in 0..3 {
+                match host_port.to_socket_addrs() {
+                    Ok(iter) => {
+                        let mut addrs: Vec<SocketAddr> = iter.collect();
+                        addrs.sort_by_key(|addr| if addr.is_ipv4() { 0 } else { 1 });
+                        if !addrs.is_empty() {
+                            return Ok(addrs);
+                        }
+                    }
+                    Err(e) => {
+                        let msg = e.to_string();
+                        let is_transient = msg.to_ascii_lowercase().contains("temporary failure")
+                            || msg.to_ascii_lowercase().contains("name resolution")
+                            || msg.to_ascii_lowercase().contains("try again");
+                        last_err = Some(e);
+                        if is_transient && attempt < 2 {
+                            std::thread::sleep(Duration::from_millis(150 * (attempt + 1) as u64));
+                            continue;
+                        }
+                        break;
+                    }
+                }
+            }
+            let err_msg = last_err
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "Unknown DNS resolution failure".to_string());
+            Err(format!(
+                "DNS resolution failed for '{host_name}': {err_msg}"
+            ))
         })
         .await
         .map_err(|e| format!("DNS resolution thread task panicked: {e}"))??;

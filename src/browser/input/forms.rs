@@ -50,15 +50,19 @@ impl BrowserChrome {
                 if let Some(ref mut rt) = self.js_runtime {
                     if new_checked {
                         rt.set_node_attribute(node_id, "checked", "true");
+                        rt.set_node_attribute(node_id, "data-mango-checked", "true");
                     } else {
                         rt.remove_node_attribute(node_id, "checked");
+                        rt.set_node_attribute(node_id, "data-mango-checked", "false");
                     }
                 }
                 if let Some(ref mut doc) = self.cached_document {
                     if new_checked {
                         doc.set_attribute(node_id, "checked", "true");
+                        doc.set_attribute(node_id, "data-mango-checked", "true");
                     } else {
                         doc.remove_attribute(node_id, "checked");
+                        doc.set_attribute(node_id, "data-mango-checked", "false");
                     }
                 }
                 self.fire_dom_event(node_id, "input");
@@ -96,9 +100,11 @@ impl BrowserChrome {
                         };
                         for rid in radios_to_uncheck {
                             rt.remove_node_attribute(rid, "checked");
+                            rt.set_node_attribute(rid, "data-mango-checked", "false");
                         }
                     }
                     rt.set_node_attribute(node_id, "checked", "true");
+                    rt.set_node_attribute(node_id, "data-mango-checked", "true");
                 }
 
                 if let Some(ref mut doc) = self.cached_document {
@@ -110,6 +116,7 @@ impl BrowserChrome {
                                 && let NodeData::Element(ref mut el) = node.data
                             {
                                 el.remove_attribute("checked");
+                                el.set_attribute("data-mango-checked", "false");
                             }
                         }
                     }
@@ -117,6 +124,7 @@ impl BrowserChrome {
                         && let NodeData::Element(ref mut el) = node.data
                     {
                         el.set_attribute("checked", "true");
+                        el.set_attribute("data-mango-checked", "true");
                     }
                 }
                 let (radio_name, radio_val) = if let Some(ref rt) = self.js_runtime {
@@ -407,6 +415,11 @@ impl BrowserChrome {
                 }
 
                 if !options.is_empty() {
+                    let content_x = if self.sidebar_expanded {
+                        SIDEBAR_WIDTH
+                    } else {
+                        0.0
+                    };
                     let mut drop_x = self.mouse_x;
                     let mut drop_y = self.mouse_y + 10.0;
                     let mut drop_w = 160.0f32;
@@ -415,7 +428,7 @@ impl BrowserChrome {
                         && let Some(lbox) = root.find_box_for_node(node_id)
                     {
                         let bbox = lbox.dimensions.border_box();
-                        drop_x = bbox.x();
+                        drop_x = content_x + bbox.x();
                         drop_y = HEADER_HEIGHT + bbox.y() - self.scroll_y + bbox.height();
                         drop_w = bbox.width().max(140.0);
                     }
@@ -428,7 +441,7 @@ impl BrowserChrome {
 
                     self.select_dropdown = Some(SelectDropdown {
                         select_node_id: node_id,
-                        x: drop_x.min((self.width as f32 - drop_w - 4.0).max(0.0)),
+                        x: drop_x.min((self.width as f32 - drop_w - 4.0).max(content_x)),
                         y: drop_y,
                         width: drop_w,
                         item_height,
@@ -462,6 +475,7 @@ impl BrowserChrome {
                 }
             }
             "label" => {
+                self.fire_dom_event(node_id, "click");
                 let doc = self.active_document();
 
                 let target_node = if let Some(lbl_node) = doc.get(node_id)
@@ -507,7 +521,11 @@ impl BrowserChrome {
                             "text"
                         })
                         .to_ascii_lowercase();
-                    let t_checked = el.get_attribute("checked").is_some();
+                    let t_checked = if let Some(v) = el.get_attribute("data-mango-checked") {
+                        v.eq_ignore_ascii_case("true") || v == "1"
+                    } else {
+                        el.get_attribute("checked").is_some()
+                    };
                     self.handle_form_control_click(mango_layout::FormControlHit {
                         node_id: Some(target_id),
                         tag_name: el.tag_name.to_ascii_lowercase(),

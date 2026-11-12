@@ -15,6 +15,21 @@ pub fn op_mango_create_element(state: &mut OpState, #[string] tag_name: String) 
     node_id_to_js(d.create_element(&tag_name, Vec::new()))
 }
 
+#[op2]
+pub fn op_mango_create_element_ns(
+    state: &mut OpState,
+    #[string] namespace: Option<String>,
+    #[string] tag_name: String,
+) -> u32 {
+    let doc = match state.try_borrow::<SharedDocument>() {
+        Some(d) => d.clone(),
+        None => return 0,
+    };
+    let mut d = doc.borrow_mut();
+    let ns = namespace.as_deref().filter(|s| !s.is_empty());
+    node_id_to_js(d.create_element_ns(ns, &tag_name, Vec::new()))
+}
+
 #[op2(fast)]
 pub fn op_mango_create_text_node(state: &mut OpState, #[string] text: String) -> u32 {
     let doc = match state.try_borrow::<SharedDocument>() {
@@ -125,6 +140,9 @@ pub fn op_mango_append_child(state: &mut OpState, parent: u32, child: u32) -> u3
     if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
         *dirty.borrow_mut() = true;
     }
+    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+        *cs.borrow_mut() = None;
+    }
     child
 }
 
@@ -137,6 +155,9 @@ pub fn op_mango_remove_child(state: &mut OpState, _parent: u32, child: u32) -> u
     doc.borrow_mut().detach(node_id_from_js(child));
     if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
         *dirty.borrow_mut() = true;
+    }
+    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+        *cs.borrow_mut() = None;
     }
     child
 }
@@ -165,6 +186,9 @@ pub fn op_mango_insert_before(
     if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
         *dirty.borrow_mut() = true;
     }
+    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+        *cs.borrow_mut() = None;
+    }
     new_child
 }
 
@@ -189,6 +213,9 @@ pub fn op_mango_replace_child(
         Ok(ret) => {
             if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
                 *dirty.borrow_mut() = true;
+            }
+            if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+                *cs.borrow_mut() = None;
             }
             node_id_to_js(ret)
         }
@@ -253,6 +280,9 @@ pub fn op_mango_set_text_content(state: &mut OpState, node_id: u32, #[string] te
     if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
         *dirty.borrow_mut() = true;
     }
+    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+        *cs.borrow_mut() = None;
+    }
 }
 
 #[op2]
@@ -309,6 +339,9 @@ pub fn op_mango_set_inner_html(state: &mut OpState, node_id: u32, #[string] html
     if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
         *dirty.borrow_mut() = true;
     }
+    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+        *cs.borrow_mut() = None;
+    }
 }
 
 #[op2]
@@ -341,6 +374,9 @@ pub fn op_mango_set_outer_html(state: &mut OpState, node_id: u32, #[string] html
     if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
         *dirty.borrow_mut() = true;
     }
+    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+        *cs.borrow_mut() = None;
+    }
 }
 
 #[op2(fast)]
@@ -353,4 +389,27 @@ pub fn op_mango_get_template_content(state: &mut OpState, node_id: u32) -> u32 {
     d.template_contents(node_id_from_js(node_id))
         .map(node_id_to_js)
         .unwrap_or(0)
+}
+
+#[op2]
+pub fn op_mango_set_adopted_stylesheets(
+    state: &mut OpState,
+    node_id: u32,
+    #[serde] sheets: Vec<String>,
+) {
+    let doc = match state.try_borrow::<SharedDocument>() {
+        Some(d) => d.clone(),
+        None => return,
+    };
+    let mut d = doc.borrow_mut();
+    d.style_version += 1;
+    if node_id == 0 {
+        d.adopted_stylesheets = sheets;
+    } else {
+        let nid = node_id_from_js(node_id);
+        d.shadow_adopted_stylesheets.insert(nid, sheets);
+    }
+    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+        *cs.borrow_mut() = None;
+    }
 }

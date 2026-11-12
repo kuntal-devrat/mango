@@ -84,6 +84,10 @@ pub struct RuleIndex<'a> {
     pub env: MediaEnvironment,
     pub position_try_rules: HashMap<String, Vec<crate::properties::Declaration>>,
     pub view_transition: Option<crate::parser::ViewTransitionRule>,
+    pub has_first_rules: bool,
+    pub has_last_rules: bool,
+    pub has_nth_rules: bool,
+    pub has_empty_rules: bool,
 }
 
 impl<'a> Default for RuleIndex<'a> {
@@ -156,6 +160,10 @@ impl<'a> RuleIndex<'a> {
             env,
             position_try_rules: HashMap::new(),
             view_transition: None,
+            has_first_rules: false,
+            has_last_rules: false,
+            has_nth_rules: false,
+            has_empty_rules: false,
         }
     }
 
@@ -276,6 +284,27 @@ impl<'a> RuleIndex<'a> {
         out: &mut Vec<MatchedDeclaration>,
     ) {
         super::matching::collect_matches_for_node(self, node_id, doc, elem, source_order, out);
+    }
+
+    /// Collects candidate style rules with an existing precomputed ancestor bloom filter.
+    pub fn collect_matches_for_node_with_filter(
+        &self,
+        node_id: NodeId,
+        doc: &Document,
+        elem: &ElementData,
+        source_order: &mut usize,
+        filter: Option<&selectors::bloom::BloomFilter>,
+        out: &mut Vec<MatchedDeclaration>,
+    ) {
+        super::matching::collect_matches_for_node_with_filter(
+            self,
+            node_id,
+            doc,
+            elem,
+            source_order,
+            filter,
+            out,
+        );
     }
 
     /// Collects candidate ::part() rules from an outer document stylesheet that match the target node.

@@ -107,9 +107,22 @@ pub(crate) fn is_submittable_candidate(el: &ElementData) -> bool {
     )
 }
 
-/// Tests whether all validatable submittable controls in a <form> satisfy their constraints.
-pub(crate) fn form_is_valid(form_id: NodeId, doc: &Document) -> bool {
-    let mut stack: Vec<NodeId> = doc.children(form_id).map(|c| c.id).collect();
+fn collect_select_options(curr: NodeId, doc: &Document, options: &mut Vec<(NodeId, ElementData)>) {
+    for child in doc.children(curr) {
+        if let NodeData::Element(ref el) = child.data {
+            let tag = el.tag_name.to_ascii_lowercase();
+            if tag == "option" {
+                options.push((child.id, el.clone()));
+            } else if tag == "optgroup" {
+                collect_select_options(child.id, doc, options);
+            }
+        }
+    }
+}
+
+/// Tests whether all validatable submittable controls in a container (<form> or <fieldset>) satisfy their constraints.
+pub(crate) fn container_is_valid(container_id: NodeId, doc: &Document) -> bool {
+    let mut stack: Vec<NodeId> = doc.children(container_id).map(|c| c.id).collect();
     while let Some(id) = stack.pop() {
         if let Some(node) = doc.get(id)
             && let NodeData::Element(el) = &node.data
@@ -118,7 +131,7 @@ pub(crate) fn form_is_valid(form_id: NodeId, doc: &Document) -> bool {
             if matches!(tag.as_str(), "input" | "select" | "textarea")
                 && is_submittable_candidate(el)
                 && el.get_attribute("disabled").is_none()
-                && !element_is_valid(id, el)
+                && !element_is_valid_with_doc(id, el, Some(doc))
             {
                 return false;
             }
@@ -134,6 +147,14 @@ pub(crate) fn form_is_valid(form_id: NodeId, doc: &Document) -> bool {
 /// Returns `true` when the control satisfies its `required`, `type`, `minlength`,
 /// `maxlength`, and `pattern` constraints.
 pub fn element_is_valid(node_id: NodeId, el: &ElementData) -> bool {
+    element_is_valid_with_doc(node_id, el, None)
+}
+
+pub fn element_is_valid_with_doc(
+    node_id: NodeId,
+    el: &ElementData,
+    doc: Option<&Document>,
+) -> bool {
     let tag = el.tag_name.to_ascii_lowercase();
     if !matches!(tag.as_str(), "input" | "textarea" | "select") {
         return true;
@@ -149,18 +170,47 @@ pub fn element_is_valid(node_id: NodeId, el: &ElementData) -> bool {
     ) {
         return true;
     }
-    let _ = node_id;
 
     // Check custom validity set via JS setCustomValidity()
     if el.get_attribute("data-mango-custom-validity").is_some() {
         return false;
     }
 
-    let value = el
-        .get_attribute("data-mango-value")
-        .or_else(|| el.get_attribute("value"))
-        .unwrap_or("")
-        .to_string();
+    let value = if tag == "select" {
+        if let Some(doc) = doc {
+            let mut options = Vec::new();
+            collect_select_options(node_id, doc, &mut options);
+            let selected_opt = options
+                .iter()
+                .find(|(_, o)| {
+                    o.get_attribute("data-mango-selected")
+                        .map(|s| s == "true")
+                        .or_else(|| o.get_attribute("selected").map(|_| true))
+                        .unwrap_or(false)
+                })
+                .or_else(|| options.first());
+
+            if let Some((opt_id, opt_el)) = selected_opt {
+                if let Some(val) = opt_el.get_attribute("value") {
+                    val.to_string()
+                } else {
+                    doc.text_content(*opt_id).trim().to_string()
+                }
+            } else {
+                String::new()
+            }
+        } else {
+            el.get_attribute("data-mango-value")
+                .or_else(|| el.get_attribute("value"))
+                .unwrap_or("")
+                .to_string()
+        }
+    } else {
+        el.get_attribute("data-mango-value")
+            .or_else(|| el.get_attribute("value"))
+            .unwrap_or("")
+            .to_string()
+    };
 
     if el.get_attribute("required").is_some() {
         if matches!(input_type.as_str(), "checkbox" | "radio") {
