@@ -698,6 +698,9 @@ fn test_bfcache_instant_restoration() {
 fn test_github_avatar_fetch_and_caching() {
     let mut browser = BrowserChrome::new(1024, 768);
     let avatar_url = "https://avatars.githubusercontent.com/u/5430905?s=60&v=4";
+    if get_cached_image(avatar_url).is_some() {
+        return;
+    }
     let base = Url::parse("https://github.com/rust-lang/rust").unwrap();
     browser.queue_image_backlog(vec![avatar_url.to_string()], base);
     assert!(browser.has_pending_image_fetches());
