@@ -1,4 +1,5 @@
 use mango_css::values::Length;
+use mango_paint::{FontFamily, FontWeight};
 
 use crate::box_model::BoxType;
 use crate::box_tree::LayoutBox;
@@ -171,8 +172,8 @@ pub(crate) fn compute_child_intrinsic_size(
             crate::table_flow::measure_box_intrinsic_widths(
                 child,
                 fs,
-                mango_render::FontWeight::Regular,
-                mango_render::FontFamily::SansSerif,
+                FontWeight::Regular,
+                FontFamily::SansSerif,
                 memo,
             )
         });
@@ -227,8 +228,8 @@ pub(crate) fn compute_child_intrinsic_size(
                             crate::table_flow::measure_box_intrinsic_widths(
                                 child,
                                 fs,
-                                mango_render::FontWeight::Regular,
-                                mango_render::FontFamily::SansSerif,
+                                FontWeight::Regular,
+                                FontFamily::SansSerif,
                                 memo,
                             )
                         });
@@ -248,8 +249,8 @@ pub(crate) fn compute_child_intrinsic_size(
             crate::table_flow::measure_box_intrinsic_widths(
                 child,
                 fs,
-                mango_render::FontWeight::Regular,
-                mango_render::FontFamily::SansSerif,
+                FontWeight::Regular,
+                FontFamily::SansSerif,
                 memo,
             )
         });
@@ -290,8 +291,8 @@ pub(crate) fn compute_child_intrinsic_size(
                         measured
                     } else {
                         let (asc, desc, gap) = mango_render::font::font_manager().font_metrics(
-                            mango_render::FontFamily::SansSerif,
-                            mango_render::FontWeight::Regular,
+                            FontFamily::SansSerif,
+                            FontWeight::Regular,
                             fs,
                         );
                         s.line_height.unwrap_or(asc + desc + gap)
@@ -302,8 +303,8 @@ pub(crate) fn compute_child_intrinsic_size(
                     || !child.children.is_empty()
                 {
                     let (asc, desc, gap) = mango_render::font::font_manager().font_metrics(
-                        mango_render::FontFamily::SansSerif,
-                        mango_render::FontWeight::Regular,
+                        FontFamily::SansSerif,
+                        FontWeight::Regular,
                         fs,
                     );
                     s.line_height.unwrap_or(asc + desc + gap)
@@ -322,8 +323,8 @@ pub(crate) fn compute_child_intrinsic_size(
         || !child.children.is_empty()
     {
         let (asc, desc, gap) = mango_render::font::font_manager().font_metrics(
-            mango_render::FontFamily::SansSerif,
-            mango_render::FontWeight::Regular,
+            FontFamily::SansSerif,
+            FontWeight::Regular,
             fs,
         );
         asc + desc + gap

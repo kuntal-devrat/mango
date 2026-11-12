@@ -7,7 +7,16 @@ use mango_core::Color;
 /// Supports all 148 CSS Color Level 4 named colors (case-insensitive),
 /// including `transparent` and `rebeccapurple`.
 pub fn named_color(name: &str) -> Option<Color> {
-    match name.to_lowercase().as_str() {
+    if name.bytes().any(|b| b.is_ascii_uppercase()) {
+        let lower = name.to_ascii_lowercase();
+        named_color_lowercase(&lower)
+    } else {
+        named_color_lowercase(name)
+    }
+}
+
+fn named_color_lowercase(name: &str) -> Option<Color> {
+    match name {
         "aliceblue" => Some(Color::rgb(240, 248, 255)),
         "antiquewhite" => Some(Color::rgb(250, 235, 215)),
         "aqua" => Some(Color::rgb(0, 255, 255)),

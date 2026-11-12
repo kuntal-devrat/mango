@@ -627,24 +627,24 @@ fn test_github_underlinenav_item_width() {
     let item_meas = mango_layout::table_flow::measure_box_intrinsic_widths(
         item,
         14.0,
-        mango_render::FontWeight::Regular,
-        mango_render::FontFamily::SansSerif,
+        mango_paint::FontWeight::Regular,
+        mango_paint::FontFamily::SansSerif,
         &mut memo,
     );
     let mut memo2 = std::collections::HashMap::new();
     let link_meas = mango_layout::table_flow::measure_box_intrinsic_widths(
         link,
         14.0,
-        mango_render::FontWeight::Regular,
-        mango_render::FontFamily::SansSerif,
+        mango_paint::FontWeight::Regular,
+        mango_paint::FontFamily::SansSerif,
         &mut memo2,
     );
     let mut memo3 = std::collections::HashMap::new();
     let text_meas = mango_layout::table_flow::measure_box_intrinsic_widths(
         text,
         14.0,
-        mango_render::FontWeight::Regular,
-        mango_render::FontFamily::SansSerif,
+        mango_paint::FontWeight::Regular,
+        mango_paint::FontFamily::SansSerif,
         &mut memo3,
     );
     println!("item_meas: {:?}", item_meas);

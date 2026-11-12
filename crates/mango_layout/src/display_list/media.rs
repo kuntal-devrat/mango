@@ -1,6 +1,6 @@
 use mango_core::{Color, Rect};
 use mango_css::computed::ComputedStyle;
-use mango_paint::{DisplayCommand, DisplayList};
+use mango_paint::{DisplayCommand, DisplayList, FontFamily, FontWeight};
 
 use crate::box_model::BoxType;
 use crate::box_tree::LayoutBox;
@@ -397,8 +397,8 @@ pub(crate) fn render_iframe_embed_card(
         rect.y() + (header_h - title_font_size) / 2.0,
         apply_opacity(Color::rgb(75, 85, 99), opacity),
         title_font_size,
-        mango_render::FontWeight::Regular,
-        mango_render::FontFamily::SansSerif,
+        FontWeight::Regular,
+        FontFamily::SansSerif,
     ));
 
     // If sandboxed, render a sandbox security badge
@@ -410,8 +410,8 @@ pub(crate) fn render_iframe_embed_card(
             badge_y,
             apply_opacity(Color::rgb(156, 163, 175), opacity),
             10.0,
-            mango_render::FontWeight::Regular,
-            mango_render::FontFamily::SansSerif,
+            FontWeight::Regular,
+            FontFamily::SansSerif,
         ));
     }
 }
@@ -506,8 +506,8 @@ pub(crate) fn render_video_element(
                 center_y - play_font_size * 0.5,
                 apply_opacity(Color::WHITE, opacity),
                 play_font_size,
-                mango_render::FontWeight::Bold,
-                mango_render::FontFamily::SansSerif,
+                FontWeight::Bold,
+                FontFamily::SansSerif,
             ));
         }
 
@@ -530,8 +530,8 @@ pub(crate) fn render_video_element(
                 rect.y() + 10.0,
                 apply_opacity(Color::rgb(209, 213, 219), opacity),
                 11.0,
-                mango_render::FontWeight::Regular,
-                mango_render::FontFamily::SansSerif,
+                FontWeight::Regular,
+                FontFamily::SansSerif,
             ));
         }
     }
@@ -561,8 +561,8 @@ pub(crate) fn render_video_element(
             bar_y + (bar_h - 13.0) / 2.0,
             apply_opacity(Color::WHITE, opacity),
             13.0,
-            mango_render::FontWeight::Bold,
-            mango_render::FontFamily::SansSerif,
+            FontWeight::Bold,
+            FontFamily::SansSerif,
         ));
 
         // 4b. Current time / Duration text
@@ -577,8 +577,8 @@ pub(crate) fn render_video_element(
             bar_y + (bar_h - 11.0) / 2.0,
             apply_opacity(Color::rgb(156, 163, 175), opacity),
             11.0,
-            mango_render::FontWeight::Regular,
-            mango_render::FontFamily::SansSerif,
+            FontWeight::Regular,
+            FontFamily::SansSerif,
         ));
 
         // 4c. Scrubber track
@@ -619,8 +619,8 @@ pub(crate) fn render_video_element(
             bar_y + (bar_h - 12.0) / 2.0,
             apply_opacity(Color::rgb(209, 213, 219), opacity),
             12.0,
-            mango_render::FontWeight::Regular,
-            mango_render::FontFamily::SansSerif,
+            FontWeight::Regular,
+            FontFamily::SansSerif,
         ));
 
         // 4e. Fullscreen icon
@@ -630,8 +630,8 @@ pub(crate) fn render_video_element(
             bar_y + (bar_h - 12.0) / 2.0,
             apply_opacity(Color::rgb(156, 163, 175), opacity),
             12.0,
-            mango_render::FontWeight::Regular,
-            mango_render::FontFamily::SansSerif,
+            FontWeight::Regular,
+            FontFamily::SansSerif,
         ));
     }
 }
@@ -694,8 +694,8 @@ pub(crate) fn render_audio_element(
         btn_rect.y() + (btn_size - glyph_size) / 2.0,
         apply_opacity(Color::WHITE, opacity),
         glyph_size,
-        mango_render::FontWeight::Bold,
-        mango_render::FontFamily::SansSerif,
+        FontWeight::Bold,
+        FontFamily::SansSerif,
     ));
 
     // 3. Time text (e.g. "0:00 / 3:30")
@@ -710,8 +710,8 @@ pub(crate) fn render_audio_element(
         rect.y() + (rect.height() - 11.0) / 2.0,
         apply_opacity(Color::rgb(203, 213, 225), opacity),
         11.0,
-        mango_render::FontWeight::Regular,
-        mango_render::FontFamily::SansSerif,
+        FontWeight::Regular,
+        FontFamily::SansSerif,
     ));
 
     // 4. Progress / waveform track
@@ -750,7 +750,7 @@ pub(crate) fn render_audio_element(
         rect.y() + (rect.height() - 12.0) / 2.0,
         apply_opacity(Color::rgb(203, 213, 225), opacity),
         12.0,
-        mango_render::FontWeight::Regular,
-        mango_render::FontFamily::SansSerif,
+        FontWeight::Regular,
+        FontFamily::SansSerif,
     ));
 }

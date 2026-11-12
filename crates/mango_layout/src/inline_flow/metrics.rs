@@ -1,3 +1,5 @@
+use mango_paint::{FontFamily, FontWeight};
+
 use super::atom::{InlineAtom, InlineAtomKind};
 
 /// Measures the width of a string in pixels using `fontdue` proportional advance widths with default styling.
@@ -6,8 +8,8 @@ pub fn measure_text_width(text: &str, font_size: f32) -> f32 {
     let (width, _height) = fm.measure_text(
         text,
         font_size,
-        mango_render::FontWeight::Regular,
-        mango_render::FontFamily::SansSerif,
+        FontWeight::Regular,
+        FontFamily::SansSerif,
     );
     width
 }
@@ -16,8 +18,8 @@ pub fn measure_text_width(text: &str, font_size: f32) -> f32 {
 pub fn measure_text_width_with_style(
     text: &str,
     font_size: f32,
-    weight: mango_render::FontWeight,
-    family: mango_render::FontFamily,
+    weight: FontWeight,
+    family: FontFamily,
 ) -> f32 {
     measure_text_width_with_style_and_spacing(text, font_size, weight, family, 0.0)
 }
@@ -26,8 +28,8 @@ pub fn measure_text_width_with_style(
 pub fn measure_text_width_with_style_and_spacing(
     text: &str,
     font_size: f32,
-    weight: mango_render::FontWeight,
-    family: mango_render::FontFamily,
+    weight: FontWeight,
+    family: FontFamily,
     letter_spacing: f32,
 ) -> f32 {
     let fm = mango_render::font::font_manager();

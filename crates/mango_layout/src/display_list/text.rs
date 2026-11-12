@@ -1,6 +1,6 @@
 use mango_core::Rect;
 use mango_css::computed::ComputedStyle;
-use mango_paint::{DisplayCommand, DisplayList};
+use mango_paint::{DisplayCommand, DisplayList, FontStyle, FontWeight, TextDecoration};
 
 use crate::box_model::BoxType;
 use crate::box_tree::LayoutBox;
@@ -29,18 +29,18 @@ pub(crate) fn paint_text(
         let is_bold = crate::inline_flow::is_bold_weight(s.font_weight, s.font_size);
         let family = mango_render::font::resolve_family(&s.font_family);
         let style_font = match s.font_style {
-            mango_css::values::FontStyle::Italic => mango_render::FontStyle::Italic,
-            mango_css::values::FontStyle::Oblique => mango_render::FontStyle::Oblique,
-            mango_css::values::FontStyle::Normal => mango_render::FontStyle::Normal,
+            mango_css::values::FontStyle::Italic => FontStyle::Italic,
+            mango_css::values::FontStyle::Oblique => FontStyle::Oblique,
+            mango_css::values::FontStyle::Normal => FontStyle::Normal,
         };
         let mut decoration = if s.text_decoration.has_underline() {
-            mango_render::TextDecoration::Underline
+            TextDecoration::Underline
         } else if s.text_decoration.has_line_through() {
-            mango_render::TextDecoration::LineThrough
+            TextDecoration::LineThrough
         } else if s.text_decoration.has_overline() {
-            mango_render::TextDecoration::Overline
+            TextDecoration::Overline
         } else {
-            mango_render::TextDecoration::None
+            TextDecoration::None
         };
 
         // Custom text-decoration rendering (custom thickness, color, or underline offset)
@@ -66,9 +66,9 @@ pub(crate) fn paint_text(
             };
             let fm = mango_render::font::font_manager();
             let font_weight = if is_bold {
-                mango_render::FontWeight::Bold
+                FontWeight::Bold
             } else {
-                mango_render::FontWeight::Regular
+                FontWeight::Regular
             };
             let font = fm.select_font(family, font_weight);
             let ascent = font
@@ -110,7 +110,7 @@ pub(crate) fn paint_text(
                 });
             }
             // Suppress default decoration in DrawText so it is not drawn twice
-            decoration = mango_render::TextDecoration::None;
+            decoration = TextDecoration::None;
         }
 
         // Paint text-emphasis marks (e.g. ●, ○, •, etc.) above text glyphs
@@ -134,10 +134,10 @@ pub(crate) fn paint_text(
                             y: mark_y,
                             color: mark_color,
                             font_size: mark_size,
-                            weight: mango_render::FontWeight::Regular,
+                            weight: FontWeight::Regular,
                             family,
-                            style: mango_render::FontStyle::Normal,
-                            decoration: mango_render::TextDecoration::None,
+                            style: FontStyle::Normal,
+                            decoration: TextDecoration::None,
                             letter_spacing: 0.0,
                         });
                     }
@@ -158,9 +158,9 @@ pub(crate) fn paint_text(
                     color: apply_opacity(shadow.color, opacity),
                     font_size: s.font_size,
                     weight: if is_bold {
-                        mango_render::FontWeight::Bold
+                        FontWeight::Bold
                     } else {
-                        mango_render::FontWeight::Regular
+                        FontWeight::Regular
                     },
                     family,
                     style: style_font,
@@ -195,9 +195,9 @@ pub(crate) fn paint_text(
                 gradient_rect: border_box,
                 font_size: s.font_size,
                 weight: if is_bold {
-                    mango_render::FontWeight::Bold
+                    FontWeight::Bold
                 } else {
-                    mango_render::FontWeight::Regular
+                    FontWeight::Regular
                 },
                 family,
                 style: style_font,
@@ -221,9 +221,9 @@ pub(crate) fn paint_text(
                         color: apply_opacity(s.color, opacity),
                         font_size: s.font_size,
                         weight: if is_bold {
-                            mango_render::FontWeight::Bold
+                            FontWeight::Bold
                         } else {
-                            mango_render::FontWeight::Regular
+                            FontWeight::Regular
                         },
                         family,
                         style: style_font,
@@ -239,9 +239,9 @@ pub(crate) fn paint_text(
                     color: apply_opacity(s.color, opacity),
                     font_size: s.font_size,
                     weight: if is_bold {
-                        mango_render::FontWeight::Bold
+                        FontWeight::Bold
                     } else {
-                        mango_render::FontWeight::Regular
+                        FontWeight::Regular
                     },
                     family,
                     style: style_font,

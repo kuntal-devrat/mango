@@ -1,4 +1,5 @@
 use mango_core::{EdgeSizes, Point, Size};
+use mango_paint::{FontFamily, FontWeight};
 use mango_css::values::{
     AlignItems, AlignSelf, Display, FlexDirection, FlexWrap, Length, Position,
 };
@@ -567,8 +568,8 @@ pub fn execute_taffy_layout(
                     crate::table_flow::measure_box_content_intrinsic_widths(
                         child,
                         font_size,
-                        mango_render::FontWeight::Regular,
-                        mango_render::FontFamily::SansSerif,
+                        FontWeight::Regular,
+                        FontFamily::SansSerif,
                         memo,
                     )
                 });

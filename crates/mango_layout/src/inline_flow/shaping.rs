@@ -1,8 +1,9 @@
 use mango_css::computed::ComputedStyle;
+use mango_paint::{FontFamily, FontWeight};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-type LineHeightKey = (mango_render::FontFamily, mango_render::FontWeight, u32);
+type LineHeightKey = (FontFamily, FontWeight, u32);
 
 thread_local! {
     static NORMAL_LINE_HEIGHT_CACHE: RefCell<(u64, HashMap<LineHeightKey, f32>)> =
@@ -132,16 +133,16 @@ pub fn is_bold_weight(weight: mango_css::values::FontWeight, font_size: f32) -> 
 }
 
 /// Resolves the render weight for a computed style (CSS 400/700 → Regular/Bold).
-pub(crate) fn font_weight_for(style: &ComputedStyle) -> mango_render::FontWeight {
+pub(crate) fn font_weight_for(style: &ComputedStyle) -> FontWeight {
     if is_bold_weight(style.font_weight, style.font_size) {
-        mango_render::FontWeight::Bold
+        FontWeight::Bold
     } else {
-        mango_render::FontWeight::Regular
+        FontWeight::Regular
     }
 }
 
 /// Resolves the render font family for a computed style.
-pub(crate) fn font_family_for(style: &ComputedStyle) -> mango_render::FontFamily {
+pub(crate) fn font_family_for(style: &ComputedStyle) -> FontFamily {
     mango_render::font::resolve_family(&style.font_family)
 }
 
@@ -150,8 +151,8 @@ pub(crate) fn font_family_for(style: &ComputedStyle) -> mango_render::FontFamily
 /// rather than a fixed multiple of the font size (CSS 2.1 §10.8.1).
 pub(crate) fn used_line_height(
     style: &ComputedStyle,
-    family: mango_render::FontFamily,
-    weight: mango_render::FontWeight,
+    family: FontFamily,
+    weight: FontWeight,
 ) -> f32 {
     if let Some(explicit) = style.line_height {
         return explicit.max(0.0);

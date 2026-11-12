@@ -1,5 +1,5 @@
 use mango_core::{Color, Rect};
-use mango_paint::{DisplayCommand, DisplayList};
+use mango_paint::{DisplayCommand, DisplayList, FontFamily, FontWeight};
 
 use crate::box_model::BoxType;
 use crate::box_tree::LayoutBox;
@@ -67,8 +67,8 @@ pub(crate) fn render_form_control(
                             content.y() - 1.0,
                             Color::WHITE,
                             10.0,
-                            mango_render::FontWeight::Bold,
-                            mango_render::FontFamily::SansSerif,
+                            FontWeight::Bold,
+                            FontFamily::SansSerif,
                         ));
                     } else {
                         let border_color = apply_opacity(Color::rgb(114, 119, 125), opacity);
@@ -184,9 +184,9 @@ pub(crate) fn render_form_control(
                         let is_bold =
                             crate::inline_flow::is_bold_weight(s.font_weight, s.font_size);
                         let weight = if is_bold {
-                            mango_render::FontWeight::Bold
+                            FontWeight::Bold
                         } else {
-                            mango_render::FontWeight::Regular
+                            FontWeight::Regular
                         };
                         let family = mango_render::font::resolve_family(&s.font_family);
                         let text_w = crate::inline_flow::measure_text_width_with_style(
@@ -351,7 +351,7 @@ pub(crate) fn render_form_control(
                         content.y() + ((content.height() - font_size) / 2.0).max(0.0),
                         apply_opacity(s.color, opacity),
                         font_size,
-                        mango_render::FontWeight::Regular,
+                        FontWeight::Regular,
                         family,
                     ));
                 }
@@ -406,7 +406,7 @@ pub(crate) fn render_form_control(
                         text_y,
                         apply_opacity(s.color, opacity),
                         font_size,
-                        mango_render::FontWeight::Regular,
+                        FontWeight::Regular,
                         family,
                     ));
 
@@ -419,7 +419,7 @@ pub(crate) fn render_form_control(
                                 text_y,
                                 apply_opacity(Color::rgb(120, 124, 128), opacity),
                                 font_size,
-                                mango_render::FontWeight::Regular,
+                                FontWeight::Regular,
                                 family,
                             ));
                         } else {
@@ -429,7 +429,7 @@ pub(crate) fn render_form_control(
                                 text_y,
                                 apply_opacity(s.color, opacity),
                                 font_size,
-                                mango_render::FontWeight::Regular,
+                                FontWeight::Regular,
                                 family,
                             ));
                         }
@@ -462,7 +462,7 @@ pub(crate) fn render_form_control(
                             y,
                             apply_opacity(s.color, opacity),
                             font_size,
-                            mango_render::FontWeight::Regular,
+                            FontWeight::Regular,
                             family,
                         ));
 
@@ -480,7 +480,7 @@ pub(crate) fn render_form_control(
                             let text_w = crate::inline_flow::measure_text_width_with_style(
                                 text_before,
                                 font_size,
-                                mango_render::FontWeight::Regular,
+                                FontWeight::Regular,
                                 family,
                             );
 
@@ -513,7 +513,7 @@ pub(crate) fn render_form_control(
                                     y,
                                     apply_opacity(ph_color, opacity * ph_opacity),
                                     font_size,
-                                    mango_render::FontWeight::Regular,
+                                    FontWeight::Regular,
                                     family,
                                 ));
                             }
@@ -543,7 +543,7 @@ pub(crate) fn render_form_control(
                                 y,
                                 apply_opacity(ph_color, opacity * ph_opacity),
                                 font_size,
-                                mango_render::FontWeight::Regular,
+                                FontWeight::Regular,
                                 family,
                             ));
                         }
@@ -599,7 +599,7 @@ pub(crate) fn render_form_control(
                         line_y,
                         apply_opacity(Color::rgb(0, 50, 120), opacity),
                         font_size,
-                        mango_render::FontWeight::Regular,
+                        FontWeight::Regular,
                         family,
                     ));
                 }
@@ -614,7 +614,7 @@ pub(crate) fn render_form_control(
                         y,
                         apply_opacity(s.color, opacity),
                         font_size,
-                        mango_render::FontWeight::Regular,
+                        FontWeight::Regular,
                         family,
                     ));
                 }
@@ -716,9 +716,9 @@ pub(crate) fn render_form_control(
                                 ),
                                 font_size,
                                 if is_curr_selected {
-                                    mango_render::FontWeight::Bold
+                                    FontWeight::Bold
                                 } else {
-                                    mango_render::FontWeight::Regular
+                                    FontWeight::Regular
                                 },
                                 family,
                             ));
@@ -755,7 +755,7 @@ pub(crate) fn render_form_control(
                     y,
                     apply_opacity(s.color, opacity),
                     font_size,
-                    mango_render::FontWeight::Regular,
+                    FontWeight::Regular,
                     family,
                 ));
             } else if !has_child_text
@@ -777,7 +777,7 @@ pub(crate) fn render_form_control(
                         y,
                         apply_opacity(ph_color, opacity * ph_opacity),
                         font_size,
-                        mango_render::FontWeight::Regular,
+                        FontWeight::Regular,
                         family,
                     ));
                 }
@@ -797,7 +797,7 @@ pub(crate) fn render_form_control(
                 let text_w = crate::inline_flow::measure_text_width_with_style(
                     text_before,
                     font_size,
-                    mango_render::FontWeight::Regular,
+                    FontWeight::Regular,
                     family,
                 );
 
@@ -822,8 +822,8 @@ pub(crate) fn render_form_control(
                 marker_y,
                 apply_opacity(s.color, opacity),
                 font_size,
-                mango_render::FontWeight::Regular,
-                mango_render::FontFamily::SansSerif,
+                FontWeight::Regular,
+                FontFamily::SansSerif,
             ));
         }
         "button" => {
@@ -883,8 +883,8 @@ pub(crate) fn render_number_spinners(content: Rect, opacity: f32, list: &mut Dis
         top_y,
         color,
         arrow_font,
-        mango_render::FontWeight::Regular,
-        mango_render::FontFamily::SansSerif,
+        FontWeight::Regular,
+        FontFamily::SansSerif,
     ));
     list.push(DisplayCommand::draw_text(
         "▼",
@@ -892,7 +892,7 @@ pub(crate) fn render_number_spinners(content: Rect, opacity: f32, list: &mut Dis
         bottom_y,
         color,
         arrow_font,
-        mango_render::FontWeight::Regular,
-        mango_render::FontFamily::SansSerif,
+        FontWeight::Regular,
+        FontFamily::SansSerif,
     ));
 }
