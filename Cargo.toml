@@ -126,16 +126,12 @@ log.workspace = true
 env_logger.workspace = true
 winit.workspace = true
 arboard.workspace = true
-fontdue.workspace = true
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 percent-encoding.workspace = true
 unicode-segmentation.workspace = true
-kurbo.workspace = true
-smol_str.workspace = true
-tendril.workspace = true
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

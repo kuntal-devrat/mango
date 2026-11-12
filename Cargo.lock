@@ -2332,9 +2332,7 @@ version = "0.1.36"
 dependencies = [
  "arboard",
  "env_logger",
- "fontdue",
  "image",
- "kurbo",
  "libc",
  "log",
  "mango_core",
@@ -2353,8 +2351,6 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
- "smol_str",
- "tendril",
  "tokio",
  "unicode-segmentation",
  "winit",
