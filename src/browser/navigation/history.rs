@@ -172,6 +172,7 @@ impl BrowserChrome {
         self.cached_document = Some(doc);
         self.base_url = Url::parse(url).ok();
         self.anim_state = mango_css::AnimationState::new();
+        self.time_origin = std::time::Instant::now();
         self.style_snapshot.clear();
         self.pending_scripts.clear();
 
@@ -421,6 +422,7 @@ impl BrowserChrome {
         // Author sheets win over embedded ones, matching the cascade order used
         // for style resolution.
         self.anim_state = mango_css::AnimationState::new();
+        self.time_origin = std::time::Instant::now();
         self.style_snapshot.clear();
         self.anim_state
             .animations

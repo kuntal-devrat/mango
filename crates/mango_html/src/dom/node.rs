@@ -138,13 +138,17 @@ impl ElementData {
         self.is_active
     }
 
+    /// Returns whether this element is in the HTML namespace (or default namespace).
+    #[inline]
+    pub fn is_html_namespace(&self) -> bool {
+        self.namespace
+            .as_ref()
+            .is_none_or(|ns| ns.as_ref() == "http://www.w3.org/1999/xhtml")
+    }
+
     /// Looks up an attribute value by name (case-insensitive for HTML attributes per WHATWG DOM § 4.2.3).
     pub fn get_attribute(&self, name: &str) -> Option<&str> {
-        let is_html = self
-            .namespace
-            .as_ref()
-            .map_or(true, |ns| ns.as_ref() == "http://www.w3.org/1999/xhtml");
-        if is_html {
+        if self.is_html_namespace() {
             self.attributes
                 .iter()
                 .find(|(k, _)| k.as_str() == name || k.eq_ignore_ascii_case(name))
@@ -176,10 +180,7 @@ impl ElementData {
 
     /// Sets an attribute value by name (case-insensitive for HTML attributes).
     pub fn set_attribute(&mut self, name: &str, value: &str) {
-        let is_html = self
-            .namespace
-            .as_ref()
-            .map_or(true, |ns| ns.as_ref() == "http://www.w3.org/1999/xhtml");
+        let is_html = self.is_html_namespace();
         let found = if is_html {
             self.attributes
                 .iter_mut()
@@ -196,10 +197,7 @@ impl ElementData {
 
     /// Removes an attribute by name (case-insensitive for HTML attributes, removes first match per DOM spec).
     pub fn remove_attribute(&mut self, name: &str) {
-        let is_html = self
-            .namespace
-            .as_ref()
-            .map_or(true, |ns| ns.as_ref() == "http://www.w3.org/1999/xhtml");
+        let is_html = self.is_html_namespace();
         if let Some(pos) = self.attributes.iter().position(|(k, _)| {
             if is_html {
                 k.as_str() == name || k.eq_ignore_ascii_case(name)

@@ -289,13 +289,12 @@ impl TreeSink for MangoTreeSink {
         if let Some(node) = doc.arena.get_mut(*target) {
             if let NodeData::Element(ref mut elem) = node.data {
                 for attr in attrs {
-                    let attr_name = if let Some(ref prefix) = attr.name.prefix {
-                        format!("{}:{}", prefix, attr.name.local)
+                    let atom = if let Some(ref prefix) = attr.name.prefix {
+                        Atom::from(format!("{}:{}", prefix, attr.name.local))
                     } else {
-                        attr.name.local.to_string()
+                        Atom::from(&*attr.name.local)
                     };
-                    let atom = Atom::from(attr_name);
-                    if !elem.attributes.iter().any(|(k, _)| k == &atom) {
+                    if !elem.attributes.iter().any(|(k, _)| *k == atom) {
                         elem.attributes.push((atom, attr.value.to_string()));
                     }
                 }

@@ -28,7 +28,7 @@ pub fn expand_xml_entities(input: &str) -> std::borrow::Cow<'_, str> {
             }
             continue;
         }
-        let Some(quote_idx) = trimmed.find(|c| c == '"' || c == '\'') else {
+        let Some(quote_idx) = trimmed.find(['"', '\'']) else {
             break;
         };
         let quote_char = trimmed.as_bytes()[quote_idx] as char;

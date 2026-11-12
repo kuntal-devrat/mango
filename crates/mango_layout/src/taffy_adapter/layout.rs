@@ -600,23 +600,24 @@ pub fn execute_taffy_layout(
                     }
                 }
 
-                let mut measure_box = child.clone();
-                if !is_row {
-                    if let Some(cs) = &child.style {
-                        if cs.height == Length::Auto {
-                            match cs.flex_basis() {
-                                Length::Px(px) if px > 0.0 => {
-                                    let mut s = (**cs).clone();
-                                    s.height = Length::Px(px);
-                                    measure_box.style = Some(std::sync::Arc::new(s));
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                }
+                let maybe_overridden;
+                let child_to_measure = if !is_row
+                    && let Some(cs) = &child.style
+                    && cs.height == Length::Auto
+                    && let Length::Px(px) = cs.flex_basis()
+                    && px > 0.0
+                {
+                    let mut s = (**cs).clone();
+                    s.height = Length::Px(px);
+                    let mut b = child.clone();
+                    b.style = Some(std::sync::Arc::new(s));
+                    maybe_overridden = Some(b);
+                    maybe_overridden.as_ref().unwrap()
+                } else {
+                    child
+                };
                 let measured_tbl_h = crate::flex_flow::sizing::measure_flex_child_intrinsic_height(
-                    &measure_box,
+                    child_to_measure,
                     if child_cb_w > 0.0 { child_cb_w } else { 100.0 },
                     font_size,
                     root_font_size,
@@ -651,7 +652,7 @@ pub fn execute_taffy_layout(
                 }
 
                 if let Some(cs) = child_style {
-                    let captions_h: f32 = measure_box
+                    let captions_h: f32 = child
                         .children
                         .iter()
                         .filter(|c| crate::table_flow::types::is_table_caption(c))

@@ -302,9 +302,6 @@ impl<T> Arena<T> {
     /// Frees an active slot unless its generation has reached `max_generation`.
     ///
     /// Retired slots keep their value cleared and are deliberately kept out of
-    /// Frees an active slot unless its generation has reached `max_generation`.
-    ///
-    /// Retired slots keep their value cleared and are deliberately kept out of
     /// the free list. This is used to preserve the validity of packed handles
     /// whose generation field is narrower than the arena's `u32` generation.
     pub fn free_raw_below_generation(&mut self, index: u32, max_generation: u32) -> Option<T> {
@@ -544,6 +541,16 @@ impl<T> Arena<T> {
         for i in (0..self.items.len()).rev() {
             self.free_list.push(i as u32);
         }
+        self.active_count = 0;
+    }
+
+    /// Drops all items, clears the free list, and shrinks underlying storage buffers,
+    /// releasing allocated heap memory back to the allocator.
+    pub fn purge(&mut self) {
+        self.items.clear();
+        self.items.shrink_to_fit();
+        self.free_list.clear();
+        self.free_list.shrink_to_fit();
         self.active_count = 0;
     }
 
@@ -1233,6 +1240,15 @@ mod tests {
         arena.alloc("test");
         arena.shrink_to_fit();
         assert!(arena.capacity() >= 1);
+    }
+
+    #[test]
+    fn test_purge() {
+        let mut arena = Arena::with_capacity(100);
+        arena.alloc("test");
+        arena.purge();
+        assert_eq!(arena.len(), 0);
+        assert_eq!(arena.capacity(), 0);
     }
 
     #[test]

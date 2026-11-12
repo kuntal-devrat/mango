@@ -149,7 +149,13 @@ impl BrowserChrome {
         }
 
         let mutated = if let Some(ref mut rt) = self.js_runtime {
-            let mutated = rt.tick();
+            let mut mutated = rt.tick();
+            if rt.has_pending_animation_frames() {
+                let now = std::time::Instant::now();
+                let elapsed_ms = now.duration_since(self.time_origin).as_secs_f64() * 1000.0;
+                let ts = if elapsed_ms > 0.0 { elapsed_ms } else { 0.001 };
+                mutated |= rt.run_animation_frame_callbacks(ts);
+            }
             self.resource_scheduler.record_js_heap(rt.heap_size_bytes());
             for msg in rt.take_console_messages() {
                 let lvl = match msg.level {

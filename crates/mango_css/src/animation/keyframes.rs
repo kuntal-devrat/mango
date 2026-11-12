@@ -201,16 +201,16 @@ impl Keyframes {
                                 && p.margin_top == p.margin_bottom
                                 && p.margin_top == p.margin_left)
                         {
-                            return Value::Length(p.margin_top.clone());
+                            return Value::Length(p.margin_top);
                         }
                         if prop == "margin-right" {
-                            return Value::Length(p.margin_right.clone());
+                            return Value::Length(p.margin_right);
                         }
                         if prop == "margin-bottom" {
-                            return Value::Length(p.margin_bottom.clone());
+                            return Value::Length(p.margin_bottom);
                         }
                         if prop == "margin-left" {
-                            return Value::Length(p.margin_left.clone());
+                            return Value::Length(p.margin_left);
                         }
                         if prop == "padding-top"
                             || (prop == "padding"
@@ -218,28 +218,28 @@ impl Keyframes {
                                 && p.padding_top == p.padding_bottom
                                 && p.padding_top == p.padding_left)
                         {
-                            return Value::Length(p.padding_top.clone());
+                            return Value::Length(p.padding_top);
                         }
                         if prop == "padding-right" {
-                            return Value::Length(p.padding_right.clone());
+                            return Value::Length(p.padding_right);
                         }
                         if prop == "padding-bottom" {
-                            return Value::Length(p.padding_bottom.clone());
+                            return Value::Length(p.padding_bottom);
                         }
                         if prop == "padding-left" {
-                            return Value::Length(p.padding_left.clone());
+                            return Value::Length(p.padding_left);
                         }
                         if prop == "top" {
-                            return Value::Length(p.top.clone());
+                            return Value::Length(p.top);
                         }
                         if prop == "right" {
-                            return Value::Length(p.right.clone());
+                            return Value::Length(p.right);
                         }
                         if prop == "bottom" {
-                            return Value::Length(p.bottom.clone());
+                            return Value::Length(p.bottom);
                         }
                         if prop == "left" {
-                            return Value::Length(p.left.clone());
+                            return Value::Length(p.left);
                         }
                         if prop == "opacity" {
                             return Value::Number(p.opacity);
