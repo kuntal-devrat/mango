@@ -62,7 +62,7 @@ fn test_cjk_line_wrapping() {
 
     let raw = "这是一个测试，包含中文。";
     let text = LayoutBox::new(
-        BoxType::TextNode(raw.to_string()),
+        BoxType::TextNode(raw.into()),
         Some(child_style.clone().into()),
     );
     container.children.push(text);
@@ -98,7 +98,7 @@ fn test_cjk_line_wrapping() {
 
     let raw_unbroken = "这是一个测试包含中文";
     let text_keep = LayoutBox::new(
-        BoxType::TextNode(raw_unbroken.to_string()),
+        BoxType::TextNode(raw_unbroken.into()),
         Some(keep_style.into()),
     );
     container_keep.children.push(text_keep);
@@ -116,7 +116,7 @@ fn test_cjk_line_wrapping() {
     container_thai.dimensions.content = Rect::new(0.0, 0.0, 30.0, 0.0);
     let thai_raw = "ที่นี่"; // "thi-ni" (at this place): Consonant 'ท' + Sara I + Mai Ek, Consonant 'น' + Sara I + Mai Ek
     let text_thai = LayoutBox::new(
-        BoxType::TextNode(thai_raw.to_string()),
+        BoxType::TextNode(thai_raw.into()),
         Some(child_style.into()),
     );
     container_thai.children.push(text_thai);
@@ -195,7 +195,7 @@ fn test_text_align_justify_space_expansion() {
 
     // "Hello world from mango browser engine" - long enough to wrap across 2 lines
     let text = LayoutBox::new(
-        BoxType::TextNode("Hello world from mango browser engine".to_string()),
+        BoxType::TextNode("Hello world from mango browser engine".into()),
         Some(style.into()),
     );
     container.children.push(text);
@@ -235,7 +235,7 @@ fn test_inline_node_horizontal_spacing() {
 
     let mut span = LayoutBox::new(BoxType::InlineNode, Some(span_style.into()));
     let text = LayoutBox::new(
-        BoxType::TextNode("Inside Span".to_string()),
+        BoxType::TextNode("Inside Span".into()),
         Some(cont_style.clone().into()),
     );
     span.children.push(text);
@@ -263,7 +263,7 @@ fn test_whitespace_only_line_height_not_collapsed() {
     container.style = Some(style.clone().into());
 
     // TextNode containing only a space
-    let text = LayoutBox::new(BoxType::TextNode("   ".to_string()), Some(style.into()));
+    let text = LayoutBox::new(BoxType::TextNode("   ".into()), Some(style.into()));
     container.children.push(text);
 
     let mut float_ctx = FloatContext::new();
@@ -287,7 +287,7 @@ fn test_rtl_text_indent_start_edge() {
     style.rare_text_mut().text_indent = mango_css::values::Length::Px(40.0);
     container.style = Some(style.clone().into());
 
-    let text = LayoutBox::new(BoxType::TextNode("مرحبا".to_string()), Some(style.into()));
+    let text = LayoutBox::new(BoxType::TextNode("مرحبا".into()), Some(style.into()));
     container.children.push(text);
 
     let mut float_ctx = FloatContext::new();
@@ -314,7 +314,7 @@ fn test_inline_block_baseline_alignment() {
 
     // Text 1
     let text1 = LayoutBox::new(
-        BoxType::TextNode("Hello ".to_string()),
+        BoxType::TextNode("Hello ".into()),
         Some(style.clone().into()),
     );
 
@@ -328,7 +328,7 @@ fn test_inline_block_baseline_alignment() {
     ib_box.style = Some(ib_style.clone().into());
 
     let text2 = LayoutBox::new(
-        BoxType::TextNode("Button".to_string()),
+        BoxType::TextNode("Button".into()),
         Some(ib_style.into()),
     );
     ib_box.children.push(text2);
@@ -373,7 +373,7 @@ fn test_text_overflow_ellipsis_truncation() {
 
     let long_text = LayoutBox::new(
         BoxType::TextNode(
-            "This is a very long sentence that must be truncated with ellipsis".to_string(),
+            "This is a very long sentence that must be truncated with ellipsis".into(),
         ),
         Some(style.into()),
     );
@@ -413,7 +413,7 @@ fn test_text_wrap_balance_and_pretty() {
 
     let text = LayoutBox::new(
         BoxType::TextNode(
-            "Short heading that wraps across multiple balanced lines cleanly".to_string(),
+            "Short heading that wraps across multiple balanced lines cleanly".into(),
         ),
         Some(style.into()),
     );
@@ -444,7 +444,7 @@ fn test_text_wrap_balance_and_pretty() {
     pretty_container.style = Some(pretty_style.clone().into());
 
     let pretty_text = LayoutBox::new(
-        BoxType::TextNode("Quick brown fox jumps over dog".to_string()),
+        BoxType::TextNode("Quick brown fox jumps over dog".into()),
         Some(pretty_style.into()),
     );
     pretty_container.children.push(pretty_text);
@@ -457,7 +457,7 @@ fn test_text_wrap_balance_and_pretty() {
     for child in &pretty_container.children {
         if let BoxType::TextNode(ref t) = child.box_type {
             let y_key = (child.dimensions.content.y() * 10.0).round() as i32;
-            lines.entry(y_key).or_default().push(t.clone());
+            lines.entry(y_key).or_default().push(t.to_string());
         }
     }
     if lines.len() >= 2 {

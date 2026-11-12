@@ -253,7 +253,7 @@ fn test_float_right_contour_text_wrapping() {
     let text_child = LayoutBox::new(
             crate::box_model::BoxType::TextNode(
                 "Wikipedia is a free online encyclopedia written and maintained by a community of volunteers."
-                    .to_string(),
+                    .into(),
             ),
             Some(ComputedStyle::default().into()),
         );

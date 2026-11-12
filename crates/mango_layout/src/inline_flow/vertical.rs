@@ -237,7 +237,7 @@ pub(crate) fn layout_vertical_inline_children(
                         continue;
                     }
                     let mut box_node = LayoutBox::new(
-                        BoxType::TextNode(text.to_string()),
+                        BoxType::TextNode(text.as_str().into()),
                         Some(atom.style.clone()),
                     );
                     box_node.link_target = atom.link_target.as_ref().map(|s| s.to_string());
@@ -300,7 +300,7 @@ pub(crate) fn layout_vertical_inline_children(
                     }
 
                     let mut box_node =
-                        LayoutBox::new(BoxType::TextNode(ch_str), Some(atom.style.clone()));
+                        LayoutBox::new(BoxType::TextNode(ch_str.into()), Some(atom.style.clone()));
                     box_node.link_target = atom.link_target.as_ref().map(|s| s.to_string());
                     box_node.node_id = atom.owner_inline_id;
                     box_node.dimensions.content.origin = Point::new(0.0, cur_y);

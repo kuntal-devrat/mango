@@ -129,7 +129,7 @@ pub(crate) fn paint_text(
                         let char_x =
                             content_x + (i as f32 * char_step) + (char_step - mark_size) * 0.5;
                         list.push(DisplayCommand::DrawText {
-                            text: mark_text.clone(),
+                            text: mark_text.as_str().into(),
                             x: char_x,
                             y: mark_y,
                             color: mark_color,
@@ -215,7 +215,7 @@ pub(crate) fn paint_text(
                 let glyph_advance = s.font_size;
                 for (idx, ch) in text.chars().enumerate() {
                     list.push(DisplayCommand::DrawText {
-                        text: ch.to_string(),
+                        text: ch.into(),
                         x: content_x,
                         y: content_y + idx as f32 * glyph_advance,
                         color: apply_opacity(s.color, opacity),

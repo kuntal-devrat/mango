@@ -103,7 +103,7 @@ pub fn calculate_inline_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32
                         16.0,
                         false,
                         "sans-serif".to_string(),
-                        raw_text.clone(),
+                        raw_text.to_string(),
                         0.0,
                         0.0,
                     )

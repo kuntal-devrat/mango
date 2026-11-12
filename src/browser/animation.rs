@@ -177,6 +177,16 @@ impl BrowserChrome {
         false
     }
 
+    /// Returns true while `requestAnimationFrame` callbacks are queued in the JS runtime.
+    ///
+    /// This is narrower than [`Self::has_pending_timers`]: it reports frame work
+    /// that must run before the next paint, not timers or CSS animations.
+    pub fn has_pending_animation_frames(&self) -> bool {
+        self.js_runtime
+            .as_ref()
+            .is_some_and(|rt| rt.has_pending_animation_frames())
+    }
+
     /// Returns true if the active page has pending animations, smooth scrolling, or JavaScript timers.
     pub fn has_pending_timers(&self) -> bool {
         !self.pending_scripts.is_empty()

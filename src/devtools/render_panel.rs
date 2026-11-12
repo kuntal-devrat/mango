@@ -100,7 +100,7 @@ impl DevTools {
             };
 
             cmds.push(DisplayCommand::DrawText {
-                text: label,
+                text: label.into(),
                 x: tab_x + 6.0,
                 y: panel_y + 17.0,
                 color: text_color,
@@ -121,7 +121,7 @@ impl DevTools {
 
         // Close button [X]
         cmds.push(DisplayCommand::DrawText {
-            text: "×".to_string(),
+            text: "×".into(),
             x: width - 20.0,
             y: panel_y + 18.0,
             color: Color::rgb(160, 160, 160),
@@ -203,7 +203,7 @@ impl DevTools {
 
             let indent_x = 12.0 + (*depth as f32 * 14.0);
             cmds.push(DisplayCommand::DrawText {
-                text: text.clone(),
+                text: text.into(),
                 x: indent_x,
                 y: row_y,
                 color: if is_selected {
@@ -227,7 +227,7 @@ impl DevTools {
         let mut style_y = content_y + 16.0;
 
         cmds.push(DisplayCommand::DrawText {
-            text: "Styles & Box Metrics".to_string(),
+            text: "Styles & Box Metrics".into(),
             x: style_x,
             y: style_y,
             color: Color::rgb(200, 200, 200),
@@ -264,7 +264,7 @@ impl DevTools {
 
             for line in metrics {
                 cmds.push(DisplayCommand::DrawText {
-                    text: line,
+                    text: line.into(),
                     x: style_x,
                     y: style_y,
                     color: Color::rgb(180, 180, 180),
@@ -279,7 +279,7 @@ impl DevTools {
             }
         } else {
             cmds.push(DisplayCommand::DrawText {
-                text: "Select an element to view computed metrics".to_string(),
+                text: "Select an element to view computed metrics".into(),
                 x: style_x,
                 y: style_y,
                 color: Color::rgb(120, 120, 120),
@@ -337,7 +337,7 @@ impl DevTools {
             color: Color::rgb(33, 33, 33),
         });
         cmds.push(DisplayCommand::DrawText {
-            text: badge_text,
+            text: badge_text.into(),
             x: bb.x() + 4.0,
             y: badge_y + 12.0,
             color: Color::WHITE,

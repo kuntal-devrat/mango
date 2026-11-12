@@ -241,7 +241,7 @@ fn test_typography_balance_and_pretty_wrapping() {
     container.style = Some(balance_style.clone().into());
 
     let text_node = LayoutBox::new(
-        BoxType::TextNode("The quick brown fox jumps over the lazy dog and runs away".to_string()),
+        BoxType::TextNode("The quick brown fox jumps over the lazy dog and runs away".into()),
         Some(balance_style.into()),
     );
     container.children.push(text_node);
@@ -263,7 +263,7 @@ fn test_typography_balance_and_pretty_wrapping() {
     pretty_container.style = Some(pretty_style.clone().into());
 
     let pretty_text = LayoutBox::new(
-        BoxType::TextNode("Heading with solitary word orphan".to_string()),
+        BoxType::TextNode("Heading with solitary word orphan".into()),
         Some(pretty_style.into()),
     );
     pretty_container.children.push(pretty_text);

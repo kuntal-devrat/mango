@@ -74,7 +74,7 @@ fn test_bidi_uax9_algorithm_mixed_scripts_and_mirroring() {
     bdo_style.unicode_bidi = UnicodeBidi::BidiOverride;
 
     let bdo_child = LayoutBox::new(
-        BoxType::TextNode("MANGO".to_string()),
+        BoxType::TextNode("MANGO".into()),
         Some(bdo_style.into()),
     );
     container.children.push(bdo_child);
@@ -172,7 +172,7 @@ fn test_soft_hyphens_and_hyphenation_manual_and_auto() {
 
     let text_with_shy = "super\u{00AD}cali\u{00AD}fragil\u{00AD}istic";
     container.children.push(LayoutBox::new(
-        BoxType::TextNode(text_with_shy.to_string()),
+        BoxType::TextNode(text_with_shy.into()),
         Some(style.clone().into()),
     ));
 
@@ -192,7 +192,7 @@ fn test_soft_hyphens_and_hyphenation_manual_and_auto() {
 
     let word_with_shy = "hy\u{00AD}phen\u{00AD}ation";
     narrow_container.children.push(LayoutBox::new(
-        BoxType::TextNode(word_with_shy.to_string()),
+        BoxType::TextNode(word_with_shy.into()),
         Some(style.clone().into()),
     ));
 
@@ -218,7 +218,7 @@ fn test_soft_hyphens_and_hyphenation_manual_and_auto() {
     let mut no_hyphen_style = style.clone();
     no_hyphen_style.rare_text_mut().hyphens = Hyphens::None;
     no_hyphen_container.children.push(LayoutBox::new(
-        BoxType::TextNode("hy\u{00AD}phen\u{00AD}ation".to_string()),
+        BoxType::TextNode("hy\u{00AD}phen\u{00AD}ation".into()),
         Some(no_hyphen_style.into()),
     ));
 
@@ -237,7 +237,7 @@ fn test_soft_hyphens_and_hyphenation_manual_and_auto() {
     auto_style.rare_text_mut().hyphens = Hyphens::Auto;
     // "internationalization" is 20 chars; overflows 80px container
     auto_container.children.push(LayoutBox::new(
-        BoxType::TextNode("internationalization".to_string()),
+        BoxType::TextNode("internationalization".into()),
         Some(auto_style.into()),
     ));
 
@@ -276,7 +276,7 @@ fn test_ruby_annotation_layout() {
     let mut rb_box = LayoutBox::new(BoxType::InlineNode, Some(ruby_style.clone().into()));
     rb_box.tag_name = Some("rb".into());
     rb_box.children.push(LayoutBox::new(
-        BoxType::TextNode("漢字".to_string()),
+        BoxType::TextNode("漢字".into()),
         Some(ruby_style.clone().into()),
     ));
     ruby_box.children.push(rb_box);
@@ -285,7 +285,7 @@ fn test_ruby_annotation_layout() {
     let mut rp1_box = LayoutBox::new(BoxType::InlineNode, Some(ruby_style.clone().into()));
     rp1_box.tag_name = Some("rp".into());
     rp1_box.children.push(LayoutBox::new(
-        BoxType::TextNode("(".to_string()),
+        BoxType::TextNode("(".into()),
         Some(ruby_style.clone().into()),
     ));
     ruby_box.children.push(rp1_box);
@@ -296,7 +296,7 @@ fn test_ruby_annotation_layout() {
     let mut rt_box = LayoutBox::new(BoxType::InlineNode, Some(rt_style.clone().into()));
     rt_box.tag_name = Some("rt".into());
     rt_box.children.push(LayoutBox::new(
-        BoxType::TextNode("かんじ".to_string()),
+        BoxType::TextNode("かんじ".into()),
         Some(rt_style.into()),
     ));
     ruby_box.children.push(rt_box);
@@ -306,7 +306,7 @@ fn test_ruby_annotation_layout() {
     rp2_box.tag_name = Some("rp".into());
     rp2_box
         .children
-        .push(LayoutBox::new(BoxType::TextNode(")".to_string()), None));
+        .push(LayoutBox::new(BoxType::TextNode(")".into()), None));
     ruby_box.children.push(rp2_box);
 
     container.children.push(ruby_box);
@@ -369,7 +369,7 @@ fn test_white_space_break_spaces_and_pre_wrap() {
 
     let bs_text = "Alpha        Beta";
     bs_container.children.push(LayoutBox::new(
-        BoxType::TextNode(bs_text.to_string()),
+        BoxType::TextNode(bs_text.into()),
         Some(bs_style.into()),
     ));
 
@@ -393,7 +393,7 @@ fn test_white_space_break_spaces_and_pre_wrap() {
     wide_bs_style.white_space = WhiteSpace::BreakSpaces;
 
     wide_container.children.push(LayoutBox::new(
-        BoxType::TextNode("Hello   ".to_string()),
+        BoxType::TextNode("Hello   ".into()),
         Some(wide_bs_style.into()),
     ));
 
@@ -417,7 +417,7 @@ fn test_white_space_break_spaces_and_pre_wrap() {
 
     let pw_text = "Line 1\nLine 2\nLine 3";
     pw_container.children.push(LayoutBox::new(
-        BoxType::TextNode(pw_text.to_string()),
+        BoxType::TextNode(pw_text.into()),
         Some(pw_style.into()),
     ));
 
@@ -443,7 +443,7 @@ fn test_white_space_break_spaces_and_pre_wrap() {
 
     let pl_text = "Word1     Word2\nWord3     Word4";
     pl_container.children.push(LayoutBox::new(
-        BoxType::TextNode(pl_text.to_string()),
+        BoxType::TextNode(pl_text.into()),
         Some(pl_style.into()),
     ));
 

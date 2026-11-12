@@ -562,7 +562,9 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
                         && let BoxType::TextNode(t) = &mut last_box.box_type
                         && !t.ends_with('…')
                     {
-                        t.push('…');
+                        // Text payloads are interned, so the ellipsis produces a
+                        // new atom rather than mutating in place.
+                        *t = mango_core::Atom::from(format!("{t}…"));
                         if let Some(st) = &last_box.style {
                             let font_size = st.font_size;
                             let weight = font_weight_for(st);
@@ -715,7 +717,7 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
                     && let BoxType::TextNode(t) = &mut last_box.box_type
                     && !t.ends_with('…')
                 {
-                    t.push('…');
+                    *t = mango_core::Atom::from(format!("{t}…"));
                     if let Some(st) = &last_box.style {
                         let font_size = st.font_size;
                         let weight = font_weight_for(st);

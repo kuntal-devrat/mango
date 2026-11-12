@@ -641,7 +641,7 @@ fn test_number_spinner_clicks_and_arrow_steps() {
         .build_display_list((800, 600))
         .into_iter()
         .filter_map(|c| match c {
-            DisplayCommand::DrawText { text, .. } => Some(text),
+            DisplayCommand::DrawText { text, .. } => Some(text.to_string()),
             _ => None,
         })
         .collect();
@@ -679,7 +679,7 @@ fn test_color_picker_opens_and_picks_swatch() {
         .build_display_list((800, 600))
         .into_iter()
         .filter_map(|c| match c {
-            DisplayCommand::DrawText { text, .. } => Some(text),
+            DisplayCommand::DrawText { text, .. } => Some(text.to_string()),
             _ => None,
         })
         .collect();

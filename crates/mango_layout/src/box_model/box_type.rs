@@ -1,4 +1,5 @@
 use super::iframe::IFrameSandbox;
+use mango_core::Atom;
 use std::sync::Arc;
 
 /// The structural category of a layout box.
@@ -13,7 +14,11 @@ pub enum BoxType {
     /// An anonymous block box generated to enclose inline children inside a block container.
     AnonymousBlock,
     /// A text run inside an inline context.
-    TextNode(String),
+    ///
+    /// The payload is interned: display-list text commands clone it for every
+    /// frame, and a `String` payload made that one heap copy per text node per
+    /// rebuild. An [`Atom`] clone is a refcount bump.
+    TextNode(Atom),
     /// A replaced element (e.g. `<img>`) with intrinsic dimensions and decoded pixel data.
     ReplacedElement {
         intrinsic_width: f32,
@@ -246,12 +251,4 @@ impl BoxType {
         }
     }
 
-    /// Returns a mutable reference to string text content if this is a [`BoxType::TextNode`].
-    #[inline]
-    pub fn text_content_mut(&mut self) -> Option<&mut String> {
-        match self {
-            BoxType::TextNode(text) => Some(text),
-            _ => None,
-        }
-    }
 }

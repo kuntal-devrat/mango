@@ -132,7 +132,7 @@ fn test_text_shadow_emits_shadow_command_before_text() {
     });
 
     let mut text_box = LayoutBox::new(
-        BoxType::TextNode("Shadowed".to_string()),
+        BoxType::TextNode("Shadowed".into()),
         Some(style.into()),
     );
     text_box.dimensions.content = Rect::new(5.0, 5.0, 80.0, 20.0);
@@ -172,7 +172,7 @@ fn test_build_display_list_commands() {
     root.dimensions.border.top = 2.0;
 
     let text_child = LayoutBox::new(
-        BoxType::TextNode("Test Text".to_string()),
+        BoxType::TextNode("Test Text".into()),
         root.style.clone(),
     );
     root.children.push(text_child);

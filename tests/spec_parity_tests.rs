@@ -196,7 +196,7 @@ fn test_layout_no_synthetic_inline_spacing() {
         .iter()
         .filter_map(|cmd| {
             if let DisplayCommand::DrawText { text, .. } = cmd {
-                Some(text.clone())
+                Some(text.to_string())
             } else {
                 None
             }

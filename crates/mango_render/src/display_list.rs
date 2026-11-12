@@ -4,7 +4,7 @@
 //! this into an ordered sequence of draw commands that can be rasterized
 //! efficiently in a single pass.
 
-use mango_core::{Color, Rect};
+use mango_core::{Atom, Color, Rect};
 
 use crate::font::{FontFamily, FontStyle, FontWeight, TextDecoration};
 
@@ -43,7 +43,7 @@ pub enum DisplayCommand {
 
     /// Draw a text string at a position.
     DrawText {
-        text: String,
+        text: Atom,
         x: f32,
         y: f32,
         color: Color,
@@ -90,7 +90,7 @@ pub enum DisplayCommand {
 
     /// Draw a blurred text shadow behind a text run.
     DrawTextShadow {
-        text: String,
+        text: Atom,
         x: f32,
         y: f32,
         color: Color,
@@ -175,7 +175,7 @@ pub enum DisplayCommand {
 
     /// Draw text clipped to a gradient fill (used for `background-clip: text`).
     DrawTextWithGradient {
-        text: String,
+        text: Atom,
         x: f32,
         y: f32,
         gradient: Box<mango_css::values::Gradient>,
@@ -192,7 +192,7 @@ pub enum DisplayCommand {
 impl DisplayCommand {
     /// Convenience constructor for text with default normal style and no decoration.
     pub fn draw_text(
-        text: impl Into<String>,
+        text: impl Into<Atom>,
         x: f32,
         y: f32,
         color: Color,

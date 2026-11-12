@@ -184,7 +184,7 @@ pub fn build_box_tree_with_maps(
     }
 
     let box_type = if let Some(text) = &styled_node.text {
-        BoxType::TextNode(text.clone())
+        BoxType::TextNode(text.as_str().into())
     } else {
         match styled_node.style.display {
             Display::Block

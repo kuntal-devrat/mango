@@ -354,7 +354,7 @@ mod tests {
             color: Color::rgb(255, 0, 0),
         });
         dl.push(DisplayCommand::DrawText {
-            text: "Hello, Mango PDF!".to_string(),
+            text: "Hello, Mango PDF!".into(),
             x: 60.0,
             y: 80.0,
             color: Color::BLACK,
@@ -382,7 +382,7 @@ mod tests {
         let mut dl = DisplayList::new();
         // Page 1 item
         dl.push(DisplayCommand::DrawText {
-            text: "Page 1 Content".to_string(),
+            text: "Page 1 Content".into(),
             x: 50.0,
             y: 100.0,
             color: Color::BLACK,
@@ -395,7 +395,7 @@ mod tests {
         });
         // Content pushed down past A4 height (printable ~769 pt)
         dl.push(DisplayCommand::DrawText {
-            text: "Page 2 Content".to_string(),
+            text: "Page 2 Content".into(),
             x: 50.0,
             y: 1200.0,
             color: Color::BLACK,

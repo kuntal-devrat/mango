@@ -22,7 +22,7 @@ fn test_explicit_line_height_defines_block_height() {
     style.line_height = Some(40.0);
 
     container.children.push(LayoutBox::new(
-        BoxType::TextNode("H1".to_string()),
+        BoxType::TextNode("H1".into()),
         Some(style.into()),
     ));
 
@@ -48,7 +48,7 @@ fn test_negative_half_leading_not_clamped() {
     style.line_height = Some(40.0);
 
     container.children.push(LayoutBox::new(
-        BoxType::TextNode("H1".to_string()),
+        BoxType::TextNode("H1".into()),
         Some(style.into()),
     ));
 
@@ -76,7 +76,7 @@ fn test_normal_line_height_uses_font_metrics() {
     style.font_family = "Arial, sans-serif".to_string();
 
     container.children.push(LayoutBox::new(
-        BoxType::TextNode("one line".to_string()),
+        BoxType::TextNode("one line".into()),
         Some(style.into()),
     ));
 
@@ -111,7 +111,7 @@ fn test_layout_inline_children_wrapping() {
     child_style.font_size = 16.0;
 
     let text = LayoutBox::new(
-        BoxType::TextNode("Hello World Foo Bar".to_string()),
+        BoxType::TextNode("Hello World Foo Bar".into()),
         Some(child_style.into()),
     );
     container.children.push(text);
@@ -136,7 +136,7 @@ fn test_heading_words_do_not_overlap() {
     child_style.font_size = 32.0;
 
     let text = LayoutBox::new(
-        BoxType::TextNode("Heading With Multiple Words".to_string()),
+        BoxType::TextNode("Heading With Multiple Words".into()),
         Some(child_style.into()),
     );
     container.children.push(text);
@@ -171,11 +171,11 @@ fn test_letter_spacing_expands_text_width() {
     spaced_style.rare_text_mut().letter_spacing = mango_css::values::Length::Px(5.0);
 
     let text1 = LayoutBox::new(
-        BoxType::TextNode("SPACED".to_string()),
+        BoxType::TextNode("SPACED".into()),
         Some(base_style.into()),
     );
     let text2 = LayoutBox::new(
-        BoxType::TextNode("SPACED".to_string()),
+        BoxType::TextNode("SPACED".into()),
         Some(spaced_style.into()),
     );
 
@@ -208,7 +208,7 @@ fn test_text_indent_offsets_first_line() {
 
     let text = LayoutBox::new(
         BoxType::TextNode(
-            "Line one text that is quite long so it definitely wraps into two lines.".to_string(),
+            "Line one text that is quite long so it definitely wraps into two lines.".into(),
         ),
         Some(child_style.into()),
     );
@@ -247,7 +247,7 @@ fn test_vertical_align_super_and_middle() {
     let mut normal_style = ComputedStyle::default();
     normal_style.font_size = 16.0;
     let normal_child = LayoutBox::new(
-        BoxType::TextNode("Normal text".to_string()),
+        BoxType::TextNode("Normal text".into()),
         Some(normal_style.into()),
     );
 
@@ -255,7 +255,7 @@ fn test_vertical_align_super_and_middle() {
     super_style.font_size = 12.0;
     super_style.vertical_align = mango_css::values::VerticalAlign::Super;
     let super_child = LayoutBox::new(
-        BoxType::TextNode("[1]".to_string()),
+        BoxType::TextNode("[1]".into()),
         Some(super_style.into()),
     );
 
@@ -288,7 +288,7 @@ fn test_word_break_opportunity_wbr_and_zero_width_space() {
 
     let mut inline_node = LayoutBox::new(BoxType::InlineNode, Some(style.clone().into()));
     inline_node.children.push(LayoutBox::new(
-        BoxType::TextNode("VeryLongWord".to_string()),
+        BoxType::TextNode("VeryLongWord".into()),
         Some(style.clone().into()),
     ));
 
@@ -297,7 +297,7 @@ fn test_word_break_opportunity_wbr_and_zero_width_space() {
     inline_node.children.push(wbr_box);
 
     inline_node.children.push(LayoutBox::new(
-        BoxType::TextNode("ThatWraps".to_string()),
+        BoxType::TextNode("ThatWraps".into()),
         Some(style.into()),
     ));
 
@@ -325,7 +325,7 @@ fn test_bidi_override_visual_reversal() {
     style.direction = mango_css::values::Direction::Rtl;
     style.unicode_bidi = mango_css::values::UnicodeBidi::BidiOverride;
 
-    let text = LayoutBox::new(BoxType::TextNode("ABCDEF".to_string()), Some(style.into()));
+    let text = LayoutBox::new(BoxType::TextNode("ABCDEF".into()), Some(style.into()));
     container.children.push(text);
 
     let mut float_ctx = FloatContext::new();
@@ -349,7 +349,7 @@ fn test_word_break_break_all() {
     child_style.rare_text_mut().word_break = mango_css::values::WordBreak::BreakAll;
 
     let text = LayoutBox::new(
-        BoxType::TextNode("Supercalifragilisticexpialidocious".to_string()),
+        BoxType::TextNode("Supercalifragilisticexpialidocious".into()),
         Some(child_style.into()),
     );
     container.children.push(text);
@@ -373,7 +373,7 @@ fn test_overflow_wrap_break_word() {
     child_style.rare_text_mut().overflow_wrap = mango_css::values::OverflowWrap::BreakWord;
 
     let text = LayoutBox::new(
-        BoxType::TextNode("Incomprehensibilities".to_string()),
+        BoxType::TextNode("Incomprehensibilities".into()),
         Some(child_style.into()),
     );
     container.children.push(text);
@@ -397,7 +397,7 @@ fn test_hyphens_auto() {
     child_style.rare_text_mut().hyphens = mango_css::values::Hyphens::Auto;
 
     let text = LayoutBox::new(
-        BoxType::TextNode("Internationalization".to_string()),
+        BoxType::TextNode("Internationalization".into()),
         Some(child_style.into()),
     );
     container.children.push(text);
@@ -427,7 +427,7 @@ fn test_soft_hyphen() {
     child_style.rare_text_mut().hyphens = mango_css::values::Hyphens::Manual;
 
     let text = LayoutBox::new(
-        BoxType::TextNode("hy\u{00AD}phen\u{00AD}ation".to_string()),
+        BoxType::TextNode("hy\u{00AD}phen\u{00AD}ation".into()),
         Some(child_style.into()),
     );
     container.children.push(text);
@@ -459,7 +459,7 @@ fn test_line_clamp() {
     child_style.rare_text_mut().line_clamp = mango_css::values::LineClamp::Lines(2);
 
     let text = LayoutBox::new(
-        BoxType::TextNode("Line one text that wraps easily. Line two text that continues. Line three text that should be clamped.".to_string()),
+        BoxType::TextNode("Line one text that wraps easily. Line two text that continues. Line three text that should be clamped.".into()),
         Some(child_style.into()),
     );
     container.children.push(text);
@@ -483,7 +483,7 @@ fn test_rust_text_layout() {
 
     let raw = "Rust’s rich type system and ownership model guarantee memory-safety\nand thread-safety — enabling you to eliminate many classes of\nbugs at compile-time.";
     let collapsed = crate::style_tree::collapse_whitespace(raw);
-    let text = LayoutBox::new(BoxType::TextNode(collapsed), Some(child_style.into()));
+    let text = LayoutBox::new(BoxType::TextNode(collapsed.into()), Some(child_style.into()));
     container.children.push(text);
 
     let mut float_ctx = FloatContext::new();

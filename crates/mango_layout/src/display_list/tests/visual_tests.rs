@@ -314,7 +314,7 @@ fn test_canvas_display_list_rendering_and_fallback_suppression() {
 
     // Add a fallback child (e.g. <p>Your browser does not support canvas</p>)
     let mut fallback_child = LayoutBox::new(
-        BoxType::TextNode("Your browser does not support canvas".to_string()),
+        BoxType::TextNode("Your browser does not support canvas".into()),
         None,
     );
     fallback_child.dimensions.content = Rect::new(20.0, 30.0, 200.0, 20.0);
@@ -517,7 +517,7 @@ fn test_select_optgroup_and_multiple() {
     let texts: Vec<String> = dl
         .iter()
         .filter_map(|cmd| match cmd {
-            DisplayCommand::DrawText { text, .. } => Some(text.clone()),
+            DisplayCommand::DrawText { text, .. } => Some(text.to_string()),
             _ => None,
         })
         .collect();

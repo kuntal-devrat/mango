@@ -57,3 +57,21 @@ Remaining display-list allocation: exactly one `String` per text command, from
 `DisplayCommand::DrawText { text: String }`. The fix is to carry an interned
 `Atom` (or a shared `Arc<str>`) in the command — this belongs to the
 `mango_paint` extraction, not to a local patch.
+
+### 2026-11-12 — intern text payloads (`BoxType::TextNode`, `DisplayCommand::DrawText`)
+
+Every text node allocated twice per display-list rebuild: once for the box-tree
+`String` and once for the command's `String`. With animations and scrolling
+rebuilding the list on every frame that was ~8.4k allocations per frame on the
+bench corpus. Both now carry a `mango_core::Atom`, so cloning a text command is a
+refcount bump.
+
+| metric | before | after |
+|---|---|---|
+| display_list allocs | 8 528 | **55** |
+| load allocs | 1 572 288 | **1 316 090** |
+| relayout allocs | 631 458 | **614 660** |
+| display_list time | 11.0 ms | 10.8 ms (walk-bound, not alloc-bound) |
+
+`text_content_mut` is gone (nothing in the engine used it); the ellipsis path
+rebuilds the atom instead of pushing a char. Rendering verified bit-identical.

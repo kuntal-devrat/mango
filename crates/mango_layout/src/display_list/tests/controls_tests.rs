@@ -21,7 +21,7 @@ fn test_display_list_text_features() {
         TextDecorationThickness::Length(Length::Px(3.0));
 
     let mut text_box1 = LayoutBox::new(
-        BoxType::TextNode("Underlined Text".to_string()),
+        BoxType::TextNode("Underlined Text".into()),
         Some(style1.into()),
     );
     text_box1.dimensions.content = Rect::new(10.0, 20.0, 150.0, 24.0);
@@ -57,7 +57,7 @@ fn test_display_list_text_features() {
     style2.rare_text_mut().text_emphasis_style = TextEmphasisStyle::FilledCircle;
     style2.rare_text_mut().text_emphasis_color = Some(Color::rgb(255, 0, 0));
 
-    let mut text_box2 = LayoutBox::new(BoxType::TextNode("ABC".to_string()), Some(style2.into()));
+    let mut text_box2 = LayoutBox::new(BoxType::TextNode("ABC".into()), Some(style2.into()));
     text_box2.dimensions.content = Rect::new(10.0, 50.0, 60.0, 24.0);
 
     let dl2 = build_display_list(&text_box2);
@@ -530,7 +530,7 @@ fn test_background_clip_text_emits_gradient_text() {
     });
 
     let mut text_box = LayoutBox::new(
-        BoxType::TextNode("Hello Gradient".to_string()),
+        BoxType::TextNode("Hello Gradient".into()),
         Some(style.into()),
     );
     text_box.dimensions.content = Rect::new(10.0, 10.0, 100.0, 20.0);

@@ -284,7 +284,7 @@ fn test_writing_mode_vertical_text_layout() {
     container.style = Some(style.into());
     container.dimensions.content = Rect::new(10.0, 20.0, 100.0, 200.0);
 
-    let mut text_box = LayoutBox::new(BoxType::TextNode("Hello".to_string()), None);
+    let mut text_box = LayoutBox::new(BoxType::TextNode("Hello".into()), None);
     let mut t_style = ComputedStyle::default();
     t_style.font_size = 16.0;
     text_box.style = Some(t_style.into());
@@ -311,7 +311,7 @@ fn test_writing_mode_vertical_text_layout() {
     container_lr.style = Some(style_lr.into());
     container_lr.dimensions.content = Rect::new(10.0, 20.0, 100.0, 200.0);
 
-    let mut text_box_lr = LayoutBox::new(BoxType::TextNode("World".to_string()), None);
+    let mut text_box_lr = LayoutBox::new(BoxType::TextNode("World".into()), None);
     let mut t_style_lr = ComputedStyle::default();
     t_style_lr.font_size = 16.0;
     text_box_lr.style = Some(t_style_lr.into());

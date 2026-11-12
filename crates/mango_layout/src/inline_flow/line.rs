@@ -348,7 +348,7 @@ pub(crate) fn finalize_line(
                 }
             };
 
-            let mut box_node = LayoutBox::new(BoxType::TextNode(run.text), Some(run.style));
+            let mut box_node = LayoutBox::new(BoxType::TextNode(run.text.into()), Some(run.style));
             let sticky_margin_top = if run.owner_inline_id.is_some()
                 && box_node.style.as_ref().map(|s| s.position)
                     == Some(mango_css::values::Position::Sticky)

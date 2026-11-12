@@ -20,14 +20,13 @@ fn test_box_type_predicates() {
     assert!(inline_block.is_inline_block());
     assert!(inline_block.is_atomic_inline());
 
-    let mut text = BoxType::TextNode("Hello CSS".to_string());
+    let text = BoxType::TextNode("Hello CSS".into());
     assert!(text.is_inline());
     assert!(text.is_text());
     assert_eq!(text.text_content(), Some("Hello CSS"));
-    if let Some(t) = text.text_content_mut() {
-        t.push_str(" World");
-    }
-    assert_eq!(text.text_content(), Some("Hello CSS World"));
+    // Text payloads are interned and therefore immutable in place.
+    let replaced_text = BoxType::TextNode("Hello CSS World".into());
+    assert_eq!(replaced_text.text_content(), Some("Hello CSS World"));
 
     let replaced = BoxType::ReplacedElement {
         intrinsic_width: 100.0,

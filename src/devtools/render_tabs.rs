@@ -58,7 +58,7 @@ impl DevTools {
 
         if self.console_entries.is_empty() {
             cmds.push(DisplayCommand::DrawText {
-                text: "No console output recorded".to_string(),
+                text: "No console output recorded".into(),
                 x: 16.0,
                 y: row_y,
                 color: Color::rgb(120, 120, 120),
@@ -81,7 +81,7 @@ impl DevTools {
             };
 
             cmds.push(DisplayCommand::DrawText {
-                text: format!("{icon}  {}  {}", entry.time_str, entry.message),
+                text: format!("{icon}  {}  {}", entry.time_str, entry.message).into(),
                 x: 16.0,
                 y: row_y,
                 color,
@@ -118,7 +118,7 @@ impl DevTools {
 
         // Header row
         cmds.push(DisplayCommand::DrawText {
-            text: "Method   Status   MIME Type        Size     URL".to_string(),
+            text: "Method   Status   MIME Type        Size     URL".into(),
             x: 16.0,
             y: row_y,
             color: Color::rgb(140, 140, 140),
@@ -133,7 +133,7 @@ impl DevTools {
 
         if self.network_entries.is_empty() {
             cmds.push(DisplayCommand::DrawText {
-                text: "No network requests recorded".to_string(),
+                text: "No network requests recorded".into(),
                 x: 16.0,
                 y: row_y,
                 color: Color::rgb(120, 120, 120),
@@ -164,7 +164,7 @@ impl DevTools {
             );
 
             cmds.push(DisplayCommand::DrawText {
-                text: line,
+                text: line.into(),
                 x: 16.0,
                 y: row_y,
                 color: status_color,
@@ -200,7 +200,7 @@ impl DevTools {
         let mut row_y = content_y + 16.0;
 
         cmds.push(DisplayCommand::DrawText {
-            text: "Document Source Summary:".to_string(),
+            text: "Document Source Summary:".into(),
             x: 16.0,
             y: row_y,
             color: Color::rgb(200, 200, 200),
@@ -230,7 +230,7 @@ impl DevTools {
 
         for stat in stats {
             cmds.push(DisplayCommand::DrawText {
-                text: stat,
+                text: stat.into(),
                 x: 16.0,
                 y: row_y,
                 color: Color::rgb(180, 180, 180),
@@ -257,7 +257,7 @@ impl DevTools {
         let mut row_y = content_y + 16.0;
 
         cmds.push(DisplayCommand::DrawText {
-            text: "Computed CSS Properties & Cascade Traceability:".to_string(),
+            text: "Computed CSS Properties & Cascade Traceability:".into(),
             x: 16.0,
             y: row_y,
             color: Color::rgb(200, 200, 200),
@@ -321,7 +321,7 @@ impl DevTools {
             for (prop, val, origin) in computed_props {
                 let line = format!("{:<16} {:<18} [{}]", prop, val, origin);
                 cmds.push(DisplayCommand::DrawText {
-                    text: line,
+                    text: line.into(),
                     x: 16.0,
                     y: row_y,
                     color: Color::rgb(180, 220, 255),
@@ -336,7 +336,7 @@ impl DevTools {
             }
         } else {
             cmds.push(DisplayCommand::DrawText {
-                text: "Select an element in Elements tab to inspect computed cascade".to_string(),
+                text: "Select an element in Elements tab to inspect computed cascade".into(),
                 x: 16.0,
                 y: row_y,
                 color: Color::rgb(120, 120, 120),
@@ -360,7 +360,7 @@ impl DevTools {
         let mut row_y = content_y + 16.0;
 
         cmds.push(DisplayCommand::DrawText {
-            text: "Performance Profiler & User Timing:".to_string(),
+            text: "Performance Profiler & User Timing:".into(),
             x: 16.0,
             y: row_y,
             color: Color::rgb(200, 200, 200),
@@ -375,7 +375,7 @@ impl DevTools {
 
         if self.performance_metrics.is_empty() {
             cmds.push(DisplayCommand::DrawText {
-                text: "No performance marks or measures recorded (use performance.mark / performance.measure)".to_string(),
+                text: "No performance marks or measures recorded (use performance.mark / performance.measure)".into(),
                 x: 16.0,
                 y: row_y,
                 color: Color::rgb(120, 120, 120),
@@ -395,7 +395,7 @@ impl DevTools {
                 metric.category, metric.name, metric.start_time_ms, metric.duration_ms
             );
             cmds.push(DisplayCommand::DrawText {
-                text: line,
+                text: line.into(),
                 x: 16.0,
                 y: row_y,
                 color: Color::rgb(255, 180, 80),
@@ -426,7 +426,7 @@ impl DevTools {
         };
 
         cmds.push(DisplayCommand::DrawText {
-            text: format!("JavaScript Debugger - {}", status_str),
+            text: format!("JavaScript Debugger - {}", status_str).into(),
             x: 16.0,
             y: row_y,
             color: if self.is_paused {
@@ -445,7 +445,7 @@ impl DevTools {
 
         // Breakpoints
         cmds.push(DisplayCommand::DrawText {
-            text: format!("Breakpoints ({}):", self.breakpoints.len()),
+            text: format!("Breakpoints ({}):", self.breakpoints.len()).into(),
             x: 16.0,
             y: row_y,
             color: Color::rgb(200, 200, 200),
@@ -465,7 +465,7 @@ impl DevTools {
                 bp.id, bp.script_url, bp.line_number, status
             );
             cmds.push(DisplayCommand::DrawText {
-                text: line,
+                text: line.into(),
                 x: 16.0,
                 y: row_y,
                 color: Color::rgb(160, 160, 160),
@@ -481,7 +481,7 @@ impl DevTools {
 
         // Call Stack
         cmds.push(DisplayCommand::DrawText {
-            text: format!("Call Stack ({} frames):", self.call_stack.len()),
+            text: format!("Call Stack ({} frames):", self.call_stack.len()).into(),
             x: 16.0,
             y: row_y,
             color: Color::rgb(200, 200, 200),
@@ -500,7 +500,7 @@ impl DevTools {
                 idx, frame.function_name, frame.script_url, frame.line_number
             );
             cmds.push(DisplayCommand::DrawText {
-                text: line,
+                text: line.into(),
                 x: 16.0,
                 y: row_y,
                 color: Color::rgb(180, 180, 255),

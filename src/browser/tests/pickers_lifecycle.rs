@@ -41,7 +41,7 @@ fn test_date_picker_calendar_navigation_and_selection() {
         .build_display_list((800, 600))
         .into_iter()
         .filter_map(|c| match c {
-            DisplayCommand::DrawText { text, .. } => Some(text),
+            DisplayCommand::DrawText { text, .. } => Some(text.to_string()),
             _ => None,
         })
         .collect();
@@ -154,7 +154,7 @@ fn test_file_picker_lists_directory_and_selects() {
         .build_display_list((800, 600))
         .into_iter()
         .filter_map(|c| match c {
-            DisplayCommand::DrawText { text, .. } => Some(text),
+            DisplayCommand::DrawText { text, .. } => Some(text.to_string()),
             _ => None,
         })
         .collect();

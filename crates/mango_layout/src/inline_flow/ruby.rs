@@ -149,13 +149,13 @@ pub(crate) fn collect_ruby_atoms(
         ruby_pair_box.dimensions.content = Rect::new(0.0, 0.0, pair_w, pair_h);
 
         // Child 0: RT text box
-        let mut rt_box = LayoutBox::new(BoxType::TextNode(rt_txt), Some(rt_style));
+        let mut rt_box = LayoutBox::new(BoxType::TextNode(rt_txt.into()), Some(rt_style));
         rt_box.tag_name = Some("rt".into());
         rt_box.dimensions.content = Rect::new(rt_x, 0.0, rt_w, rt_h);
         ruby_pair_box.children.push(rt_box);
 
         // Child 1: Base text box
-        let mut base_box = LayoutBox::new(BoxType::TextNode(b_txt), Some(b_style.clone()));
+        let mut base_box = LayoutBox::new(BoxType::TextNode(b_txt.into()), Some(b_style.clone()));
         base_box.tag_name = Some("rb".into());
         base_box.dimensions.content = Rect::new(b_x, rt_h, b_w, b_h);
         ruby_pair_box.children.push(base_box);
