@@ -1,5 +1,6 @@
 use mango_core::Rect;
 use mango_css::computed::ComputedStyle;
+use mango_paint::{FontFamily, FontWeight};
 
 use crate::box_model::BoxType;
 use crate::box_tree::LayoutBox;
@@ -83,8 +84,8 @@ fn test_normal_line_height_uses_font_metrics() {
     let mut float_ctx = FloatContext::new();
     let height = layout_inline_children(&mut container, &mut float_ctx);
     let (ascent, descent, gap) = mango_render::font::font_manager().font_metrics(
-        mango_render::FontFamily::SansSerif,
-        mango_render::FontWeight::Regular,
+        FontFamily::SansSerif,
+        FontWeight::Regular,
         16.0,
     );
     let expected = ascent + descent + gap;

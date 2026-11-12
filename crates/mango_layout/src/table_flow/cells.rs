@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use mango_core::{Point, Rect};
 use mango_css::values::{Length, VerticalAlign};
+use mango_paint::{FontFamily, FontWeight};
 
 use crate::box_tree::LayoutBox;
 use crate::dimensions::Dimensions;
@@ -454,15 +455,15 @@ pub fn cell_intrinsic_metrics(
         .map(|s| crate::inline_flow::is_bold_weight(s.font_weight, s.font_size))
         .unwrap_or(false);
     let weight = if is_bold {
-        mango_render::FontWeight::Bold
+        FontWeight::Bold
     } else {
-        mango_render::FontWeight::Regular
+        FontWeight::Regular
     };
     let family = cell
         .style
         .as_ref()
         .map(|s| mango_render::font::resolve_family(&s.font_family))
-        .unwrap_or(mango_render::FontFamily::SansSerif);
+        .unwrap_or(FontFamily::SansSerif);
 
     let (content_min, content_max) =
         super::intrinsic::measure_box_intrinsic_widths(cell, font_size, weight, family, memo);

@@ -64,7 +64,7 @@ pub use flex_flow::layout_flex;
 pub use float::FloatContext;
 pub use grid_flow::{layout_grid, measure_grid_intrinsic_widths};
 pub use inline_flow::{layout_inline_children, measure_text_width};
-pub use mango_render::{DiffOp, DisplayListDiff};
+pub use mango_paint::{DiffOp, DisplayListDiff};
 pub use scratchpad::with_layout_scratchpad;
 pub use shaping::{
     is_arabic_char, is_complex_char, is_devanagari_char, is_thai_char, segment_thai_syllables,

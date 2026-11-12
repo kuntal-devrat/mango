@@ -1,5 +1,7 @@
 //! Vertical writing mode shrink-to-fit width calculation.
 
+use mango_paint::{FontFamily, FontWeight};
+
 use crate::box_tree::LayoutBox;
 
 use super::intrinsic::calculate_shrink_to_fit_width;
@@ -13,8 +15,8 @@ pub fn calculate_vertical_shrink_to_fit_width(box_node: &LayoutBox, max_width: f
         )
     } else {
         (
-            mango_render::FontFamily::Serif,
-            mango_render::FontWeight::Regular,
+            FontFamily::Serif,
+            FontWeight::Regular,
         )
     };
     let base_col_w = box_node.style.as_ref().map_or(16.0, |s| {
@@ -76,26 +78,26 @@ pub fn calculate_vertical_shrink_to_fit_width(box_node: &LayoutBox, max_width: f
         match &node.box_type {
             crate::box_model::BoxType::TextNode(raw_text) => {
                 let style = node.style.as_ref();
-                let (font_size, is_bold, family_name, letter_spacing) = if let Some(s) = style {
+                let (font_size, is_bold, family, letter_spacing) = if let Some(s) = style {
                     let bold = crate::inline_flow::is_bold_weight(s.font_weight, s.font_size);
                     let ls = s
                         .letter_spacing()
                         .to_px(s.font_size, s.root_font_size, 400.0);
-                    (s.font_size, bold, s.font_family.clone(), ls)
+                    (s.font_size, bold, mango_render::font::resolve_family(&s.font_family), ls)
                 } else {
-                    (16.0, false, "sans-serif".to_string(), 0.0)
+                    (16.0, false, FontFamily::SansSerif, 0.0)
                 };
                 let weight = if is_bold {
-                    mango_render::FontWeight::Bold
+                    FontWeight::Bold
                 } else {
-                    mango_render::FontWeight::Regular
+                    FontWeight::Regular
                 };
-                let family = mango_render::font::resolve_family(&family_name);
 
+                let mut char_buf = [0u8; 4];
                 for ch in raw_text.chars() {
-                    let ch_str = ch.to_string();
+                    let ch_str = ch.encode_utf8(&mut char_buf);
                     let glyph_adv = crate::inline_flow::measure_text_width_with_style_and_spacing(
-                        &ch_str,
+                        ch_str,
                         font_size,
                         weight,
                         family,

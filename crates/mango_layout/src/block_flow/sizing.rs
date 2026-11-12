@@ -2,6 +2,7 @@ use crate::box_tree::LayoutBox;
 use crate::dimensions::Dimensions;
 use mango_core::EdgeSizes;
 use mango_css::values::{BoxSizing, Direction, Float, Length, Position, WritingMode};
+use mango_paint::{FontFamily, FontWeight};
 
 use super::bfc::establishes_bfc;
 use super::intrinsic::calculate_shrink_to_fit_width;
@@ -240,8 +241,8 @@ pub(crate) fn calculate_block_width(box_node: &mut LayoutBox, containing_block: 
                 let (_, max_w) = crate::table_flow::measure_box_content_intrinsic_widths(
                     box_node,
                     font_size,
-                    mango_render::FontWeight::Regular,
-                    mango_render::FontFamily::SansSerif,
+                    FontWeight::Regular,
+                    FontFamily::SansSerif,
                     &mut memo,
                 );
                 (max_w - total_non_content_h).max(0.0)
@@ -271,8 +272,8 @@ pub(crate) fn calculate_block_width(box_node: &mut LayoutBox, containing_block: 
                 crate::table_flow::measure_box_content_intrinsic_widths_with_height(
                     box_node,
                     font_size,
-                    mango_render::FontWeight::Regular,
-                    mango_render::FontFamily::SansSerif,
+                    FontWeight::Regular,
+                    FontFamily::SansSerif,
                     &mut memo,
                     resolved_h,
                 );
@@ -317,8 +318,8 @@ pub(crate) fn calculate_block_width(box_node: &mut LayoutBox, containing_block: 
             let (c_min, c_max) = crate::table_flow::measure_box_content_intrinsic_widths(
                 box_node,
                 font_size,
-                mango_render::FontWeight::Regular,
-                mango_render::FontFamily::SansSerif,
+                FontWeight::Regular,
+                FontFamily::SansSerif,
                 &mut memo,
             );
             match style.max_width {
@@ -349,8 +350,8 @@ pub(crate) fn calculate_block_width(box_node: &mut LayoutBox, containing_block: 
             let (c_min, c_max) = crate::table_flow::measure_box_content_intrinsic_widths(
                 box_node,
                 font_size,
-                mango_render::FontWeight::Regular,
-                mango_render::FontFamily::SansSerif,
+                FontWeight::Regular,
+                FontFamily::SansSerif,
                 &mut memo,
             );
             match style.min_width {

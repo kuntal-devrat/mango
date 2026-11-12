@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use mango_css::values::{BoxSizing, Display, Length};
+use mango_paint::{FontFamily, FontWeight};
 
 use crate::box_tree::LayoutBox;
 
@@ -45,8 +46,8 @@ pub fn get_node_horizontal_spacing(node: &LayoutBox, _font_size: f32) -> f32 {
 pub fn measure_box_intrinsic_widths(
     node: &LayoutBox,
     default_font_size: f32,
-    default_weight: mango_render::FontWeight,
-    default_family: mango_render::FontFamily,
+    default_weight: FontWeight,
+    default_family: FontFamily,
     memo: &mut HashMap<usize, (f32, f32)>,
 ) -> (f32, f32) {
     measure_box_intrinsic_widths_internal(
@@ -65,8 +66,8 @@ pub fn measure_box_intrinsic_widths(
 pub fn measure_box_content_intrinsic_widths(
     node: &LayoutBox,
     default_font_size: f32,
-    default_weight: mango_render::FontWeight,
-    default_family: mango_render::FontFamily,
+    default_weight: FontWeight,
+    default_family: FontFamily,
     memo: &mut HashMap<usize, (f32, f32)>,
 ) -> (f32, f32) {
     measure_box_content_intrinsic_widths_with_height(
@@ -84,8 +85,8 @@ pub fn measure_box_content_intrinsic_widths(
 pub fn measure_box_content_intrinsic_widths_with_height(
     node: &LayoutBox,
     default_font_size: f32,
-    default_weight: mango_render::FontWeight,
-    default_family: mango_render::FontFamily,
+    default_weight: FontWeight,
+    default_family: FontFamily,
     memo: &mut HashMap<usize, (f32, f32)>,
     containing_height: Option<f32>,
 ) -> (f32, f32) {
@@ -103,8 +104,8 @@ pub fn measure_box_content_intrinsic_widths_with_height(
 pub fn measure_box_intrinsic_widths_with_height(
     node: &LayoutBox,
     default_font_size: f32,
-    default_weight: mango_render::FontWeight,
-    default_family: mango_render::FontFamily,
+    default_weight: FontWeight,
+    default_family: FontFamily,
     memo: &mut HashMap<usize, (f32, f32)>,
     containing_height: Option<f32>,
 ) -> (f32, f32) {
@@ -122,8 +123,8 @@ pub fn measure_box_intrinsic_widths_with_height(
 fn measure_box_intrinsic_widths_internal(
     node: &LayoutBox,
     default_font_size: f32,
-    default_weight: mango_render::FontWeight,
-    default_family: mango_render::FontFamily,
+    default_weight: FontWeight,
+    default_family: FontFamily,
     memo: &mut HashMap<usize, (f32, f32)>,
     containing_height: Option<f32>,
     ignore_own_explicit_width: bool,
@@ -144,8 +145,8 @@ fn measure_box_intrinsic_widths_internal(
 fn measure_box_intrinsic_widths_body(
     node: &LayoutBox,
     default_font_size: f32,
-    default_weight: mango_render::FontWeight,
-    default_family: mango_render::FontFamily,
+    default_weight: FontWeight,
+    default_family: FontFamily,
     memo: &mut HashMap<usize, (f32, f32)>,
     containing_height: Option<f32>,
     ignore_own_explicit_width: bool,
@@ -187,7 +188,7 @@ fn measure_box_intrinsic_widths_body(
         .map(|s| crate::inline_flow::is_bold_weight(s.font_weight, s.font_size))
         .unwrap_or(false);
     let weight = if is_bold {
-        mango_render::FontWeight::Bold
+        FontWeight::Bold
     } else {
         default_weight
     };

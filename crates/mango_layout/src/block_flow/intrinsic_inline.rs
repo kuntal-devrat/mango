@@ -1,5 +1,7 @@
 //! Inline formatting context shrink-to-fit width calculation.
 
+use mango_paint::{FontFamily, FontWeight};
+
 use crate::box_tree::LayoutBox;
 
 use super::intrinsic::calculate_shrink_to_fit_width;
@@ -78,7 +80,7 @@ pub fn calculate_inline_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32
                 let (
                     font_size,
                     is_bold,
-                    family_name,
+                    family,
                     transformed_text,
                     letter_spacing,
                     word_spacing,
@@ -93,7 +95,7 @@ pub fn calculate_inline_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32
                     (
                         s.font_size,
                         bold,
-                        s.font_family.clone(),
+                        mango_render::font::resolve_family(&s.font_family),
                         s.text_transform.apply(raw_text),
                         ls,
                         ws,
@@ -102,18 +104,17 @@ pub fn calculate_inline_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32
                     (
                         16.0,
                         false,
-                        "sans-serif".to_string(),
+                        FontFamily::SansSerif,
                         raw_text.to_string(),
                         0.0,
                         0.0,
                     )
                 };
                 let weight = if is_bold {
-                    mango_render::FontWeight::Bold
+                    FontWeight::Bold
                 } else {
-                    mango_render::FontWeight::Regular
+                    FontWeight::Regular
                 };
-                let family = mango_render::font::resolve_family(&family_name);
 
                 let space_w = (crate::inline_flow::measure_text_width_with_style_and_spacing(
                     " ",

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use mango_css::values::{BoxSizing, Display, Length};
-use mango_render::{FontFamily, FontWeight};
+use mango_paint::{FontFamily, FontWeight};
 
 use crate::box_tree::LayoutBox;
 

@@ -9,10 +9,12 @@
 //! depending on a render backend.
 
 pub mod font;
+pub mod geometry;
 
 use mango_core::{Atom, Color, Rect};
 
 pub use font::{FontFamily, FontStyle, FontWeight, TextDecoration};
+pub use geometry::*;
 
 /// A single paint command in the display list.
 #[derive(Debug, Clone, PartialEq)]

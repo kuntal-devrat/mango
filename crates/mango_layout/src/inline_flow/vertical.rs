@@ -1,5 +1,6 @@
 use mango_core::Point;
 use mango_css::values::WritingMode;
+use mango_paint::{FontFamily, FontWeight};
 
 use crate::box_model::BoxType;
 use crate::box_tree::LayoutBox;
@@ -156,8 +157,8 @@ pub(crate) fn layout_vertical_inline_children(
         (font_family_for(s), font_weight_for(s))
     } else {
         (
-            mango_render::FontFamily::Serif,
-            mango_render::FontWeight::Regular,
+            FontFamily::Serif,
+            FontWeight::Regular,
         )
     };
     let base_col_w = container

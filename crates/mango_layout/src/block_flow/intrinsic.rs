@@ -1,4 +1,5 @@
 use mango_css::values::BoxSizing;
+use mango_paint::{FontFamily, FontWeight};
 
 use crate::box_tree::LayoutBox;
 
@@ -92,12 +93,12 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
                 mango_render::font::resolve_family(&s.font_family),
             )
         } else {
-            (14.0, false, mango_render::FontFamily::SansSerif)
+            (14.0, false, FontFamily::SansSerif)
         };
         let weight = if is_bold {
-            mango_render::FontWeight::Bold
+            FontWeight::Bold
         } else {
-            mango_render::FontWeight::Regular
+            FontWeight::Regular
         };
         let preserves_spaces = style
             .map(|s| {
@@ -523,19 +524,18 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
                     "submit" | "button" => {
                         let val = box_node.get_attribute("value").unwrap_or("Submit");
                         let style = box_node.style.as_ref();
-                        let (font_size, is_bold, family_name) = if let Some(s) = style {
+                        let (font_size, is_bold, family) = if let Some(s) = style {
                             let bold =
                                 crate::inline_flow::is_bold_weight(s.font_weight, s.font_size);
-                            (s.font_size, bold, s.font_family.clone())
+                            (s.font_size, bold, mango_render::font::resolve_family(&s.font_family))
                         } else {
-                            (14.0, false, "sans-serif".to_string())
+                            (14.0, false, FontFamily::SansSerif)
                         };
                         let weight = if is_bold {
-                            mango_render::FontWeight::Bold
+                            FontWeight::Bold
                         } else {
-                            mango_render::FontWeight::Regular
+                            FontWeight::Regular
                         };
-                        let family = mango_render::font::resolve_family(&family_name);
                         let w = crate::inline_flow::measure_text_width_with_style(
                             val, font_size, weight, family,
                         );
@@ -574,18 +574,17 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
             "button" => {
                 let mut content_w = 0.0f32;
                 let style = box_node.style.as_ref();
-                let (font_size, is_bold, family_name) = if let Some(s) = style {
+                let (font_size, is_bold, family) = if let Some(s) = style {
                     let bold = crate::inline_flow::is_bold_weight(s.font_weight, s.font_size);
-                    (s.font_size, bold, s.font_family.clone())
+                    (s.font_size, bold, mango_render::font::resolve_family(&s.font_family))
                 } else {
-                    (14.0, false, "sans-serif".to_string())
+                    (14.0, false, FontFamily::SansSerif)
                 };
                 let weight = if is_bold {
-                    mango_render::FontWeight::Bold
+                    FontWeight::Bold
                 } else {
-                    mango_render::FontWeight::Regular
+                    FontWeight::Regular
                 };
-                let family = mango_render::font::resolve_family(&family_name);
 
                 for c in &box_node.children {
                     match &c.box_type {
@@ -683,21 +682,20 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
         let child_outer_w = match &child.box_type {
             crate::box_model::BoxType::TextNode(text) => {
                 let style = child.style.as_ref().or(box_node.style.as_ref());
-                let (font_size, is_bold, family_name, letter_spacing) = if let Some(s) = style {
+                let (font_size, is_bold, family, letter_spacing) = if let Some(s) = style {
                     let bold = crate::inline_flow::is_bold_weight(s.font_weight, s.font_size);
                     let ls = s
                         .letter_spacing()
                         .to_px(s.font_size, s.root_font_size, max_width);
-                    (s.font_size, bold, s.font_family.clone(), ls)
+                    (s.font_size, bold, mango_render::font::resolve_family(&s.font_family), ls)
                 } else {
-                    (16.0, false, "sans-serif".to_string(), 0.0)
+                    (16.0, false, FontFamily::SansSerif, 0.0)
                 };
                 let weight = if is_bold {
-                    mango_render::FontWeight::Bold
+                    FontWeight::Bold
                 } else {
-                    mango_render::FontWeight::Regular
+                    FontWeight::Regular
                 };
-                let family = mango_render::font::resolve_family(&family_name);
                 crate::inline_flow::measure_text_width_with_style_and_spacing(
                     text,
                     font_size,

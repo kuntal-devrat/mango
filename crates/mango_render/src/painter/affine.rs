@@ -47,33 +47,7 @@ pub(crate) fn concat_matrix(outer: [f32; 6], inner: [f32; 6]) -> [f32; 6] {
     ]
 }
 
-/// Maps a point through an affine matrix.
-#[inline]
-pub(crate) fn apply_matrix(m: [f32; 6], x: f32, y: f32) -> (f32, f32) {
-    (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
-}
-
-/// Computes the inverse of an affine matrix, or `None` when it is singular.
-pub fn invert_matrix(m: [f32; 6]) -> Option<[f32; 6]> {
-    let det = m[0] * m[3] - m[1] * m[2];
-    if det.abs() < 1e-6 {
-        return None;
-    }
-    let inv_det = 1.0 / det;
-    let a = m[3] * inv_det;
-    let b = -m[1] * inv_det;
-    let c = -m[2] * inv_det;
-    let d = m[0] * inv_det;
-    let e = -(a * m[4] + c * m[5]);
-    let f = -(b * m[4] + d * m[5]);
-    Some([a, b, c, d, e, f])
-}
-
-/// Approximates the uniform scale factor of a matrix (geometric mean of axes).
-pub(crate) fn matrix_scale(m: [f32; 6]) -> f32 {
-    let det = (m[0] * m[3] - m[1] * m[2]).abs();
-    det.sqrt().max(0.0001)
-}
+pub use mango_paint::{apply_matrix, invert_matrix, matrix_scale};
 
 /// Axis-aligned bounding box of a transformed rectangle.
 pub(crate) fn transformed_bounds(rect: &mango_core::Rect, m: [f32; 6]) -> mango_core::Rect {

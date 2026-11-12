@@ -1,4 +1,5 @@
 use mango_css::values::{BoxSizing, Display, FlexDirection, GridTrackSize, Length, Position};
+use mango_paint::{FontFamily, FontWeight};
 
 use crate::box_model::BoxType;
 use crate::box_tree::LayoutBox;
@@ -198,17 +199,17 @@ pub fn child_intrinsic_width(child: &LayoutBox, font_size: f32, is_min: bool) ->
             let (weight, family, letter_spacing) = if let Some(s) = &child.style {
                 let bold = crate::inline_flow::is_bold_weight(s.font_weight, s.font_size);
                 let w = if bold {
-                    mango_render::FontWeight::Bold
+                    FontWeight::Bold
                 } else {
-                    mango_render::FontWeight::Regular
+                    FontWeight::Regular
                 };
                 let f = mango_render::font::resolve_family(&s.font_family);
                 let ls = s.letter_spacing().to_px(s.font_size, s.root_font_size, 0.0);
                 (w, f, ls)
             } else {
                 (
-                    mango_render::FontWeight::Regular,
-                    mango_render::FontFamily::SansSerif,
+                    FontWeight::Regular,
+                    FontFamily::SansSerif,
                     0.0,
                 )
             };

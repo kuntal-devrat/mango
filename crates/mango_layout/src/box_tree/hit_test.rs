@@ -1,5 +1,6 @@
 use mango_core::{Point, Rect};
 use mango_html::dom::NodeId;
+use mango_paint::{invert_matrix, is_inside_rounded_rect, is_point_inside_clip_path};
 
 use crate::box_model::BoxType;
 
@@ -24,7 +25,7 @@ fn map_point_through_transform(b: &LayoutBox, point: Point) -> Option<Point> {
             let cy = border_box.y() + oy;
             let dx = point.x - cx;
             let dy = point.y - cy;
-            let inv = mango_render::invert_matrix([a, b_mat, c, d, e, f])?;
+            let inv = invert_matrix([a, b_mat, c, d, e, f])?;
             let lx = inv[0] * dx + inv[2] * dy + inv[4];
             let ly = inv[1] * dx + inv[3] * dy + inv[5];
             return Some(Point::new(cx + lx, cy + ly));
@@ -58,7 +59,7 @@ fn is_point_inside_box_clip(b: &LayoutBox, point: Point) -> bool {
     if let Some(s) = &b.style {
         if *s.clip_path() != mango_css::values::ClipPath::None {
             let border_box = b.dimensions.border_box();
-            if !mango_render::is_point_inside_clip_path(
+            if !is_point_inside_clip_path(
                 &s.clip_path(),
                 &border_box,
                 point.x,
@@ -118,7 +119,7 @@ fn is_point_inside_box_clip(b: &LayoutBox, point: Point) -> bool {
         if let Some(s) = &b.style {
             if s.has_border_radius() {
                 let radii = s.border_radius_with_size(pad_box.width(), pad_box.height());
-                if !mango_render::is_inside_rounded_rect(point.x, point.y, &pad_box, radii) {
+                if !is_inside_rounded_rect(point.x, point.y, &pad_box, radii) {
                     return false;
                 }
             }
@@ -137,7 +138,7 @@ fn point_hits_box(b: &LayoutBox, point: Point) -> bool {
         }
         if *s.clip_path() != mango_css::values::ClipPath::None {
             let border_box = b.dimensions.border_box();
-            if !mango_render::is_point_inside_clip_path(
+            if !is_point_inside_clip_path(
                 &s.clip_path(),
                 &border_box,
                 point.x,
@@ -194,7 +195,7 @@ fn point_hits_box(b: &LayoutBox, point: Point) -> bool {
                 return false;
             }
             let radii = s.border_radius_with_size(border_box.width(), border_box.height());
-            return mango_render::is_inside_rounded_rect(point.x, point.y, &border_box, radii);
+            return is_inside_rounded_rect(point.x, point.y, &border_box, radii);
         }
     }
     b.dimensions.border_box().contains(point)
