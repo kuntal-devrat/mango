@@ -27,7 +27,7 @@ pub fn resolve_item_cross_size(
     margin_cross: f32,
     container_style: &ComputedStyle,
 ) -> f32 {
-    let child_style = child.style.clone().unwrap_or_default();
+    let child_style = child.style_arc();
     let is_child_height_auto = matches!(
         child_style.height,
         Length::Auto

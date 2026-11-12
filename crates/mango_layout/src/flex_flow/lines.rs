@@ -389,7 +389,7 @@ pub fn resolve_flexible_lengths(
             for &idx in line {
                 let m = &mut item_metrics[idx];
                 let child = &mut container.children[m.index];
-                let child_style = child.style.clone().unwrap_or_default();
+                let child_style = child.style_arc();
                 let is_child_h_auto = child_style.height == Length::Auto
                     || (matches!(child_style.height, Length::Percent(_))
                         && (container_height <= 0.0
@@ -484,7 +484,7 @@ pub fn resolve_flexible_lengths(
             for &idx in line {
                 let m = &mut item_metrics[idx];
                 let child = &mut container.children[m.index];
-                let child_style = child.style.clone().unwrap_or_default();
+                let child_style = child.style_arc();
                 let is_child_w_auto = child_style.width == Length::Auto
                     || matches!(child_style.width, Length::Percent(p) if p >= 99.9);
                 if is_child_w_auto {

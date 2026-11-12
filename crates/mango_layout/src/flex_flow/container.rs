@@ -37,7 +37,7 @@ pub fn layout_flex(
         0.0
     };
 
-    let style = container.style.clone().unwrap_or_default();
+    let style = container.style_arc();
     let font_size = style.font_size;
     let root_font_size = style.root_font_size;
 

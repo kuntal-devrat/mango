@@ -19,6 +19,24 @@ impl LayoutBox {
             .sum::<usize>()
     }
 
+    /// Returns an Arc to the box's computed style, reusing a static default style if None.
+    #[inline]
+    pub fn style_arc(&self) -> Arc<ComputedStyle> {
+        static DEFAULT: std::sync::OnceLock<Arc<ComputedStyle>> = std::sync::OnceLock::new();
+        self.style.clone().unwrap_or_else(|| {
+            DEFAULT.get_or_init(|| Arc::new(ComputedStyle::default())).clone()
+        })
+    }
+
+    /// Returns a borrowed reference to the box's computed style, or a shared static default style.
+    #[inline]
+    pub fn style_or_default(&self) -> &ComputedStyle {
+        static DEFAULT: std::sync::OnceLock<ComputedStyle> = std::sync::OnceLock::new();
+        self.style.as_deref().unwrap_or_else(|| {
+            DEFAULT.get_or_init(ComputedStyle::default)
+        })
+    }
+
     pub fn new(box_type: BoxType, style: Option<Arc<ComputedStyle>>) -> Self {
         Self {
             box_id: next_box_id(),

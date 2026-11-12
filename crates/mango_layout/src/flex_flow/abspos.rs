@@ -26,7 +26,7 @@ pub fn calculate_abspos_static_positions(
     };
 
     for child in &mut container.children {
-        let child_style = child.style.clone().unwrap_or_default();
+        let child_style = child.style_or_default();
         if !matches!(child_style.position, Position::Absolute | Position::Fixed) {
             continue;
         }

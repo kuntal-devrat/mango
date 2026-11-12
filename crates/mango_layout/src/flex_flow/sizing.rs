@@ -53,7 +53,7 @@ pub fn resolve_item_main_size(
     border_cross: f32,
     margin_cross: f32,
 ) -> (f32, bool) {
-    let child_style = child.style.clone().unwrap_or_default();
+    let child_style = child.style_arc();
     let basis = &child_style.flex_basis();
     let is_basis_auto = basis.is_auto();
     let is_basis_content = matches!(basis, Length::Content)

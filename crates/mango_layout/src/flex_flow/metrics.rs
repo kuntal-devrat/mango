@@ -39,7 +39,7 @@ pub fn measure_item_metrics(
     let mut item_metrics: Vec<ItemMetric> = Vec::with_capacity(container.children.len());
 
     for (idx, child) in container.children.iter_mut().enumerate() {
-        let child_style = child.style.clone().unwrap_or_default();
+        let child_style = child.style_arc();
         if child_style.display == Display::None
             || matches!(child_style.position, Position::Absolute | Position::Fixed)
         {

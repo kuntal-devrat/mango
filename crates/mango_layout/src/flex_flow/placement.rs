@@ -90,7 +90,7 @@ pub fn position_flex_items_on_line(params: LinePlacementParams) {
     for &metric_idx in &item_indices {
         let m = &item_metrics[metric_idx];
         let child = &mut container.children[m.index];
-        let child_style = child.style.clone().unwrap_or_default();
+        let child_style = child.style_arc();
 
         let item_align = match child_style.align_self() {
             AlignSelf::Auto => style.align_items(),

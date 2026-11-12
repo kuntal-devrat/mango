@@ -25,7 +25,7 @@ pub fn resolve_item_base_and_limits(
     border_main: f32,
     margin_main: f32,
 ) -> (f32, f32, f32) {
-    let child_style = child.style.clone().unwrap_or_default();
+    let child_style = child.style_arc();
 
     let is_basis_content = matches!(child_style.flex_basis(), Length::Content)
         || child_style.flex_basis().is_content()

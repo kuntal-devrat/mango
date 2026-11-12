@@ -7,7 +7,7 @@ use super::bfc::establishes_bfc;
 use super::intrinsic::calculate_shrink_to_fit_width;
 
 pub(crate) fn calculate_block_width(box_node: &mut LayoutBox, containing_block: &Dimensions) {
-    let style = box_node.style.clone().unwrap_or_default();
+    let style = box_node.style_arc();
     let container_width = containing_block.content.width();
     let container_height = containing_block.content.height().max(0.0);
 
@@ -457,7 +457,7 @@ fn in_flow_block_children_bottom(box_node: &LayoutBox) -> Option<f32> {
 }
 
 pub(crate) fn calculate_block_height(box_node: &mut LayoutBox, containing_block: &Dimensions) {
-    let style = box_node.style.clone().unwrap_or_default();
+    let style = box_node.style_arc();
     let font_size = style.font_size;
     let root_font_size = style.root_font_size;
     let container_h = containing_block.content.height().max(0.0);
