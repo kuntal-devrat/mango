@@ -17,7 +17,7 @@ use super::shaping::{
 /// Computes the distance from the top margin edge of an inline-block to the baseline
 /// of its last in-flow line box, adhering to CSS 2.1 §10.8.1.
 pub use super::baseline::find_inline_block_last_baseline_from_top;
-pub(crate) use super::split::{split_overflow_text, to_roman, try_auto_hyphenate};
+pub(crate) use super::split::{split_overflow_text, try_auto_hyphenate};
 
 pub(crate) fn finalize_line(
     line_atoms: &[InlineAtom],

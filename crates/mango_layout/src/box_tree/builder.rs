@@ -15,11 +15,6 @@ use super::replaced::{
 };
 use super::types::{LayoutBox, MapArea};
 
-#[allow(dead_code)]
-pub fn collect_child_boxes(node: &StyledNode, out: &mut Vec<LayoutBox>) {
-    collect_child_boxes_with_maps(node, out, None);
-}
-
 pub fn collect_child_boxes_with_maps(
     node: &StyledNode,
     out: &mut Vec<LayoutBox>,

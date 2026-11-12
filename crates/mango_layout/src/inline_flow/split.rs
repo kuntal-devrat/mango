@@ -113,34 +113,3 @@ pub(crate) fn try_auto_hyphenate(
     }
     best_split
 }
-
-#[allow(dead_code)]
-pub(crate) fn to_roman(mut n: usize) -> String {
-    let roman_pairs = [
-        (1000, "M"),
-        (900, "CM"),
-        (500, "D"),
-        (400, "CD"),
-        (100, "C"),
-        (90, "XC"),
-        (50, "L"),
-        (40, "XL"),
-        (10, "X"),
-        (9, "IX"),
-        (5, "V"),
-        (4, "IV"),
-        (1, "I"),
-    ];
-    let mut result = String::new();
-    for (val, sym) in roman_pairs {
-        while n >= val {
-            result.push_str(sym);
-            n -= val;
-        }
-    }
-    if result.is_empty() {
-        "I".to_string()
-    } else {
-        result
-    }
-}

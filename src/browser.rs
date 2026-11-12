@@ -466,7 +466,6 @@ impl BrowserChrome {
         self.resource_scheduler.report()
     }
 
-    #[allow(dead_code)]
     pub fn current_html(&self) -> &str {
         &self.current_html
     }
@@ -484,22 +483,18 @@ impl BrowserChrome {
     /// Returns the currently active HTML document (from JS runtime snapshot or parsed cache).
     ///
     /// This deep-clones the DOM. Prefer [`BrowserChrome::document_view`] on hot paths.
-    #[allow(dead_code)]
     pub fn active_document(&self) -> Document {
         self.document_view().clone()
     }
 
-    #[allow(dead_code)]
     pub fn config(&self) -> &Config {
         &self.config
     }
 
-    #[allow(dead_code)]
     pub fn cached_stylesheets(&self) -> &[Stylesheet] {
         &self.cached_stylesheets
     }
 
-    #[allow(dead_code)]
     pub fn loader(&self) -> &ResourceLoader {
         &self.loader
     }

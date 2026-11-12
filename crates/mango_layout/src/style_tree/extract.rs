@@ -56,7 +56,6 @@ pub fn resolve_sheet_imports(
 
 /// Context for rendering elements within a shadow root.
 #[derive(Clone)]
-#[allow(dead_code)]
 pub struct ShadowContext<'a> {
     pub shadow_root: NodeId,
     pub host_id: NodeId,

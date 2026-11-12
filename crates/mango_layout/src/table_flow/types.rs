@@ -18,7 +18,6 @@ pub struct CellRef {
 pub struct BorderSide {
     pub width: f32,
     pub style: BorderStyle,
-    #[allow(dead_code)]
     pub color: Color,
     pub precedence: u8, // 4 = cell, 3 = row, 2 = rowgroup, 1 = table
 }

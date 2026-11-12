@@ -58,11 +58,6 @@ pub fn parse_srcset_candidates(srcset: &str) -> Vec<&str> {
 /// Builds a [`ReplacedElement`](BoxType::ReplacedElement) for `<img>` elements.
 ///
 /// Reads `src`, `width`, and `height` attributes. Supports `data:` URIs for inline images.
-#[allow(dead_code)]
-pub fn build_replaced_element(styled_node: &StyledNode) -> LayoutBox {
-    build_replaced_element_with_maps(styled_node, None)
-}
-
 pub fn build_replaced_element_with_maps(
     styled_node: &StyledNode,
     maps: Option<&HashMap<String, Vec<MapArea>>>,
@@ -336,11 +331,6 @@ pub fn build_embed_element(styled_node: &StyledNode) -> LayoutBox {
 }
 
 /// Attempts to build a [`BoxType::ReplacedElement`] for `<object>` elements if media data is valid.
-#[allow(dead_code)]
-pub fn try_build_object_element(styled_node: &StyledNode) -> Option<LayoutBox> {
-    try_build_object_element_with_maps(styled_node, None)
-}
-
 pub fn try_build_object_element_with_maps(
     styled_node: &StyledNode,
     maps: Option<&HashMap<String, Vec<MapArea>>>,

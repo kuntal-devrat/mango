@@ -20,7 +20,7 @@ pub use builder::{
     build_style_tree_with_size,
 };
 pub use cache::PageStyleIndex;
-pub use counters::CounterContext;
+pub use counters::{CounterContext, int_to_roman};
 pub use extract::{
     collect_image_maps, current_document_base_dir, extract_shadow_stylesheets,
     extract_style_elements, resolve_sheet_imports, scan_all_shadow_roots,

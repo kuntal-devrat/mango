@@ -603,7 +603,6 @@ fn extract_value_images(val: &mango_css::values::Value, sources: &mut Vec<String
     }
 }
 
-#[allow(dead_code)]
 pub fn collect_box_background_images(b: &mango_layout::box_tree::LayoutBox, out: &mut Vec<String>) {
     if let Some(ref s) = b.style {
         if let Some(ref bg) = s.background_image {

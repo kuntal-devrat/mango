@@ -9,7 +9,7 @@ use crate::float::FloatContext;
 
 use super::atom::{InlineAtom, InlineAtomKind};
 use super::collector::collect_inline_atoms;
-use super::line::{finalize_line, split_overflow_text, to_roman, try_auto_hyphenate};
+use super::line::{finalize_line, split_overflow_text, try_auto_hyphenate};
 use super::metrics::{
     compute_balanced_line_width, measure_text_width, measure_text_width_with_style,
     measure_text_width_with_style_and_spacing,
@@ -238,14 +238,14 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
                         .get_attribute("_mango_list_index")
                         .and_then(|v| v.parse::<usize>().ok())
                         .unwrap_or(1);
-                    Some(format!("{}. ", to_roman(idx).to_lowercase()))
+                    Some(format!("{}. ", crate::style_tree::int_to_roman(idx as u32).to_lowercase()))
                 }
                 mango_css::values::ListStyleType::UpperRoman => {
                     let idx = container
                         .get_attribute("_mango_list_index")
                         .and_then(|v| v.parse::<usize>().ok())
                         .unwrap_or(1);
-                    Some(format!("{}. ", to_roman(idx)))
+                    Some(format!("{}. ", crate::style_tree::int_to_roman(idx as u32)))
                 }
             }
         };

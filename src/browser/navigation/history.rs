@@ -29,7 +29,6 @@ impl BrowserChrome {
     }
 
     /// Public method to load HTML into the active tab.
-    #[allow(dead_code)]
     pub fn load_html(&mut self, html: String, url: String) {
         self.load_html_internal(html, url, true);
     }

@@ -15,10 +15,6 @@ use super::types::{LayoutBox, MapArea, parse_dimension_attr};
 /// - Extracts security sandbox settings ([`IFrameSandbox`])
 /// - Parses and lays out inner document from `srcdoc` or `data:text/html` into child boxes
 /// - Sets navigation target for interactive click-through
-pub fn build_iframe_element(styled_node: &StyledNode) -> LayoutBox {
-    build_iframe_element_with_maps(styled_node, None)
-}
-
 pub fn build_iframe_element_with_maps(
     styled_node: &StyledNode,
     maps: Option<&HashMap<String, Vec<MapArea>>>,
@@ -238,10 +234,6 @@ fn base64_decode_bytes(input: &[u8]) -> Option<Vec<u8>> {
 /// - Resolves and decodes `poster` image (supports `data:` URIs and cached HTTP URLs)
 /// - Extracts playback controls (`controls`, `autoplay`, `loop`, `muted`) and runtime state
 /// - Resolves intrinsic dimensions (defaults to 300×150 per HTML5 spec, or poster dimensions, overridden by CSS/attributes)
-pub fn build_video_element(styled_node: &StyledNode) -> LayoutBox {
-    build_video_element_with_maps(styled_node, None)
-}
-
 pub fn build_video_element_with_maps(
     styled_node: &StyledNode,
     maps: Option<&HashMap<String, Vec<MapArea>>>,
@@ -394,10 +386,6 @@ pub fn build_video_element_with_maps(
 /// - Resolves `src` from element attributes or child `<source>` elements
 /// - Extracts controls and playback state
 /// - Sized to standard 300×36 bar when controls are enabled, or 0×0 / hidden when without controls
-pub fn build_audio_element(styled_node: &StyledNode) -> LayoutBox {
-    build_audio_element_with_maps(styled_node, None)
-}
-
 pub fn build_audio_element_with_maps(
     styled_node: &StyledNode,
     maps: Option<&HashMap<String, Vec<MapArea>>>,

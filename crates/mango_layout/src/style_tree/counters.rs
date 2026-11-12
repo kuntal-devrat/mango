@@ -123,5 +123,9 @@ pub fn int_to_roman(mut n: u32) -> String {
             n -= val;
         }
     }
-    s
+    if s.is_empty() {
+        "I".to_string()
+    } else {
+        s
+    }
 }

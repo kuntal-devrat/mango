@@ -1,7 +1,6 @@
 //! Image prefetching, decoding channel, and per-frame queue draining.
 
 use super::BrowserChrome;
-use super::types::assert_not_on_ui_thread;
 use crate::chrome_ui::IMAGE_PREFETCH_PER_FRAME;
 use mango_net::Url;
 use mango_render::{cache_image, decode_data_uri, decode_image_bytes, get_cached_image};
@@ -117,35 +116,6 @@ impl BrowserChrome {
                 1usize
             }
         });
-    }
-
-    /// Downloads and decodes one image into the shared render cache.
-    ///
-    /// Fast path only (memory cache + `data:` URIs). Remote fetches are never
-    /// issued from the UI thread here; callers must queue them via
-    /// [`Self::queue_image_backlog`] instead. Guards the UI-freeze P0.
-    #[allow(dead_code)]
-    pub(crate) fn prefetch_image(&self, base: &Url, src: &str) {
-        assert_not_on_ui_thread("prefetch_image");
-        if get_cached_image(src).is_some() {
-            return;
-        }
-        if src.trim_start().starts_with("data:") {
-            if let Some(decoded) = decode_data_uri(src) {
-                cache_image(src, decoded);
-            }
-            return;
-        }
-        let Ok(img_bytes) = self.loader.fetch_image_bytes(base, src) else {
-            return;
-        };
-        let Some(decoded) = decode_image_bytes(&img_bytes) else {
-            return;
-        };
-        cache_image(src, decoded.clone());
-        if let Ok(resolved) = base.resolve(src) {
-            cache_image(&resolved.as_str(), decoded);
-        }
     }
 
     /// Drains and closes any stale image channel from a previous navigation.
