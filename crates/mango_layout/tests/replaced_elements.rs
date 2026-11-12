@@ -11,7 +11,7 @@ use mango_layout::dimensions::Dimensions;
 use mango_layout::display_list::build_display_list;
 use mango_layout::float::FloatContext;
 use mango_layout::style_tree::build_style_tree;
-use mango_render::display_list::DisplayCommand;
+use mango_paint::DisplayCommand;
 
 #[test]
 fn test_image_with_only_width_maintains_aspect_ratio() {

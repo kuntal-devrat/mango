@@ -83,7 +83,7 @@ pub use taffy_adapter::{compute_taffy_flex, compute_taffy_flex_or_grid, compute_
 use mango_core::{Rect, Size};
 use mango_css::parser::Stylesheet;
 use mango_html::dom::Document;
-use mango_render::display_list::DisplayList;
+use mango_paint::DisplayList;
 
 /// Visits every box in the layout tree that carries a computed style, allowing
 /// callers to override styles in place (used by the animation/transition runtime).

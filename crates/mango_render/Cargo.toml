@@ -7,6 +7,7 @@ description = "Display list generation and painting for the Mango browser engine
 [dependencies]
 mango_core.workspace = true
 mango_css.workspace = true
+mango_paint.workspace = true
 log.workspace = true
 fontdue.workspace = true
 image.workspace = true

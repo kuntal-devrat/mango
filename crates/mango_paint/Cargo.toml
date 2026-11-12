@@ -1,0 +1,12 @@
+[package]
+name = "mango_paint"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Paint command list and diffing, shared by layout and the renderers"
+publish = false
+
+[dependencies]
+mango_core.workspace = true
+mango_css.workspace = true

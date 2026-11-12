@@ -142,7 +142,7 @@ pub(crate) fn font_weight_for(style: &ComputedStyle) -> mango_render::FontWeight
 
 /// Resolves the render font family for a computed style.
 pub(crate) fn font_family_for(style: &ComputedStyle) -> mango_render::FontFamily {
-    mango_render::FontFamily::from_css_name(&style.font_family)
+    mango_render::font::resolve_family(&style.font_family)
 }
 
 /// The used line height of a run: the declared `line-height`, or the font's own

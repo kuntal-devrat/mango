@@ -1,6 +1,6 @@
 use mango_core::Rect;
 use mango_css::computed::ComputedStyle;
-use mango_render::display_list::{BorderWidths, DisplayCommand, DisplayList};
+use mango_paint::{BorderWidths, DisplayCommand, DisplayList};
 
 use crate::box_tree::LayoutBox;
 

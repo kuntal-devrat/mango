@@ -23,8 +23,6 @@ pub use shaping::{
     is_arabic_char, is_complex_char, is_devanagari_char, is_thai_char, segment_thai_syllables,
     shape_arabic, shape_complex_script, shape_devanagari, shape_thai,
 };
-pub use types::{
-    CachedGlyph, FontFamily, FontStyle, FontWeight, TextAntialias, TextDecoration,
-    bump_web_font_epoch, web_font_epoch,
-};
+pub use mango_paint::{FontFamily, FontStyle, FontWeight, TextDecoration};
+pub use types::{CachedGlyph, TextAntialias, bump_web_font_epoch, resolve_family, web_font_epoch};
 pub use variable::{VariableFontAxis, VariableFontMetadata, interpolate_axis, parse_fvar_table};

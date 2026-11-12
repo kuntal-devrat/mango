@@ -8,6 +8,7 @@ description = "Layout engine: box model, block/inline flow, and positioning for 
 mango_core.workspace = true
 mango_html.workspace = true
 mango_css.workspace = true
+mango_paint.workspace = true
 mango_render.workspace = true
 log.workspace = true
 rayon.workspace = true

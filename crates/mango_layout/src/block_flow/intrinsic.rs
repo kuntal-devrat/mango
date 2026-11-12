@@ -89,7 +89,7 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
             (
                 s.font_size,
                 bold,
-                mango_render::FontFamily::from_css_name(&s.font_family),
+                mango_render::font::resolve_family(&s.font_family),
             )
         } else {
             (14.0, false, mango_render::FontFamily::SansSerif)
@@ -535,7 +535,7 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
                         } else {
                             mango_render::FontWeight::Regular
                         };
-                        let family = mango_render::FontFamily::from_css_name(&family_name);
+                        let family = mango_render::font::resolve_family(&family_name);
                         let w = crate::inline_flow::measure_text_width_with_style(
                             val, font_size, weight, family,
                         );
@@ -585,7 +585,7 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
                 } else {
                     mango_render::FontWeight::Regular
                 };
-                let family = mango_render::FontFamily::from_css_name(&family_name);
+                let family = mango_render::font::resolve_family(&family_name);
 
                 for c in &box_node.children {
                     match &c.box_type {
@@ -697,7 +697,7 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
                 } else {
                     mango_render::FontWeight::Regular
                 };
-                let family = mango_render::FontFamily::from_css_name(&family_name);
+                let family = mango_render::font::resolve_family(&family_name);
                 crate::inline_flow::measure_text_width_with_style_and_spacing(
                     text,
                     font_size,

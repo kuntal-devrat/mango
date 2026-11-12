@@ -1,5 +1,5 @@
 use mango_core::{Color, Rect};
-use mango_render::display_list::{DisplayCommand, DisplayList};
+use mango_paint::{DisplayCommand, DisplayList};
 
 use crate::box_tree::LayoutBox;
 
@@ -28,7 +28,7 @@ pub(crate) fn render_progress_element(
     list.push(DisplayCommand::DrawBorder {
         rect: content,
         color: border_color,
-        widths: mango_render::display_list::BorderWidths {
+        widths: mango_paint::BorderWidths {
             top: 1.0,
             right: 1.0,
             bottom: 1.0,
@@ -96,7 +96,7 @@ pub(crate) fn render_meter_element(
     list.push(DisplayCommand::DrawBorder {
         rect: content,
         color: border_color,
-        widths: mango_render::display_list::BorderWidths {
+        widths: mango_paint::BorderWidths {
             top: 1.0,
             right: 1.0,
             bottom: 1.0,

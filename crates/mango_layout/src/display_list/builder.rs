@@ -1,5 +1,5 @@
 use mango_core::Rect;
-use mango_render::display_list::{DisplayCommand, DisplayList};
+use mango_paint::{DisplayCommand, DisplayList};
 
 use crate::box_model::BoxType;
 use crate::box_tree::LayoutBox;

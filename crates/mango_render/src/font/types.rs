@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+pub use mango_paint::{FontFamily, FontStyle, FontWeight, TextDecoration};
 use fontdue::Font;
 use quick_cache::Weighter;
 use quick_cache::sync::Cache;
@@ -19,12 +20,6 @@ pub fn web_font_epoch() -> u64 {
 /// Signals that new web fonts were registered or mutated, requiring layout/display-list invalidation.
 pub fn bump_web_font_epoch() {
     WEB_FONT_EPOCH.fetch_add(1, Ordering::SeqCst);
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum FontWeight {
-    Regular,
-    Bold,
 }
 
 /// A cached rasterized glyph with its metrics and 8-bit coverage bitmap.
@@ -196,39 +191,12 @@ impl super::manager::FontManager {
     }
 }
 
-/// Font style selection (normal vs. italic/oblique).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum FontStyle {
-    #[default]
-    Normal,
-    Italic,
-    Oblique,
-}
-
-/// CSS text decoration line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TextDecoration {
-    #[default]
-    None,
-    Underline,
-    LineThrough,
-    Overline,
-}
-
-/// Font family selection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum FontFamily {
-    SansSerif,
-    Serif,
-    Monospace,
-    Custom(u32),
-}
-
-impl FontFamily {
-    /// Maps a CSS `font-family` property string to a `FontFamily`.
-    pub fn from_css_name(name: &str) -> Self {
-        super::manager::FontManager::resolve_family(name)
-    }
+/// Maps a CSS `font-family` property string to a [`FontFamily`].
+///
+/// The enums themselves live in `mango_paint`; resolving one needs the font
+/// database, so the lookup function stays with the renderer.
+pub fn resolve_family(name: &str) -> FontFamily {
+    super::manager::FontManager::resolve_family(name)
 }
 
 /// Text antialiasing mode (ClearType-style subpixel LCD vs. grayscale).

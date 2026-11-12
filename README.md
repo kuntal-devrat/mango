@@ -102,7 +102,8 @@ flowchart TD
 | [`mango_html`](crates/mango_html) | WHATWG HTML5 tokenization, tree building, entity decoding, DOM nodes. |
 | [`mango_css`](crates/mango_css) | CSS3 tokenizer, parser, selectors (Level 4), specificity, computed styles. |
 | [`mango_layout`](crates/mango_layout) | Box trees, block/inline formatting, flexbox, CSS grid, table layout. |
-| [`mango_render`](crates/mango_render) | Display lists, 2D rasterizer, font shaping, SVG rasterization, compositor. |
+| [`mango_paint`](crates/mango_paint) | Display-list commands, diffing, damage rectangles, shared font value types. |
+| [`mango_render`](crates/mango_render) | 2D rasterizer, font shaping, SVG rasterization, compositor. |
 | [`mango_net`](crates/mango_net) | HTTP/1.1 & HTTP/2, TLS, DNS resolver, cookie jar, security (CSP/CORS). |
 | [`mango_js`](crates/mango_js) | JavaScript engine integration, DOM prototypes, Web APIs, event loop. |
 | [`mango_events`](crates/mango_events) | W3C DOM event propagation (capture, target, bubble phases). |

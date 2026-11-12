@@ -1,6 +1,6 @@
 use mango_core::Rect;
 use mango_css::computed::ComputedStyle;
-use mango_render::display_list::{DisplayCommand, DisplayList};
+use mango_paint::{DisplayCommand, DisplayList};
 
 use crate::box_model::BoxType;
 use crate::box_tree::LayoutBox;
@@ -27,7 +27,7 @@ pub(crate) fn paint_text(
             || !s.all_text_shadows().is_empty())
     {
         let is_bold = crate::inline_flow::is_bold_weight(s.font_weight, s.font_size);
-        let family = mango_render::FontFamily::from_css_name(&s.font_family);
+        let family = mango_render::font::resolve_family(&s.font_family);
         let style_font = match s.font_style {
             mango_css::values::FontStyle::Italic => mango_render::FontStyle::Italic,
             mango_css::values::FontStyle::Oblique => mango_render::FontStyle::Oblique,

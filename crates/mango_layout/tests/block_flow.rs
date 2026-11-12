@@ -8,7 +8,7 @@ use mango_layout::box_tree::LayoutBox;
 use mango_layout::dimensions::Dimensions;
 use mango_layout::display_list::build_display_list_with_scroll;
 use mango_layout::float::FloatContext;
-use mango_render::display_list::DisplayCommand;
+use mango_paint::DisplayCommand;
 
 #[test]
 fn test_overflow_scroll_container_and_clamping() {

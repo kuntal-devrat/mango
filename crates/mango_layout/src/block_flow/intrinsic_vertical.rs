@@ -90,7 +90,7 @@ pub fn calculate_vertical_shrink_to_fit_width(box_node: &LayoutBox, max_width: f
                 } else {
                     mango_render::FontWeight::Regular
                 };
-                let family = mango_render::FontFamily::from_css_name(&family_name);
+                let family = mango_render::font::resolve_family(&family_name);
 
                 for ch in raw_text.chars() {
                     let ch_str = ch.to_string();

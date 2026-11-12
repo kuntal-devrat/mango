@@ -1,5 +1,5 @@
 use mango_core::{Color, Rect};
-use mango_render::display_list::DisplayList;
+use mango_paint::DisplayList;
 
 use crate::box_tree::LayoutBox;
 
@@ -120,7 +120,7 @@ impl DisplayListCache {
         &mut self,
         new_list: DisplayList,
         scroll_y: f32,
-    ) -> mango_render::DisplayListDiff {
+    ) -> mango_paint::DisplayListDiff {
         self.update_and_diff_xy(new_list, 0.0, scroll_y)
     }
 
@@ -130,7 +130,7 @@ impl DisplayListCache {
         new_list: DisplayList,
         scroll_x: f32,
         scroll_y: f32,
-    ) -> mango_render::DisplayListDiff {
+    ) -> mango_paint::DisplayListDiff {
         let diff = if let Some(ref old_list) = self.cached_list {
             old_list.diff(&new_list)
         } else {

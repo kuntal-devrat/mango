@@ -20,7 +20,6 @@
 pub mod color;
 pub mod compositor;
 pub mod damage;
-pub mod display_list;
 pub mod font;
 pub mod image_decode;
 pub mod layer;
@@ -40,7 +39,11 @@ pub use canvas::{
 };
 pub use compositor::SoftwareCompositor;
 pub use damage::{DamageRegion, MAX_DAMAGE_RECTS};
-pub use display_list::{BorderWidths, DiffOp, DisplayCommand, DisplayList, DisplayListDiff};
+/// The paint vocabulary now lives in `mango_paint`; re-exported while callers migrate.
+pub mod display_list {
+    pub use mango_paint::*;
+}
+pub use mango_paint::{BorderWidths, DiffOp, DisplayCommand, DisplayList, DisplayListDiff};
 pub use font::{
     FontFamily, FontManager, FontStyle, FontWeight, TextDecoration, bump_web_font_epoch,
     decode_font_bytes, font_manager, is_arabic_char, is_complex_char, is_devanagari_char,

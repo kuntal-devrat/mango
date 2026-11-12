@@ -31,7 +31,7 @@ pub fn layout_flex_item(
             } else {
                 mango_render::FontWeight::Regular
             };
-            let family = mango_render::FontFamily::from_css_name(&s.font_family);
+            let family = mango_render::font::resolve_family(&s.font_family);
             let spacing = s.letter_spacing().to_px(s.font_size, s.root_font_size, 0.0);
             (weight, family, spacing)
         } else {

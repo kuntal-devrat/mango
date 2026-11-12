@@ -1,6 +1,6 @@
 use mango_core::Rect;
 use mango_css::computed::ComputedStyle;
-use mango_render::display_list::{DisplayCommand, DisplayList};
+use mango_paint::{DisplayCommand, DisplayList};
 use smallvec::SmallVec;
 
 use crate::box_model::BoxType;

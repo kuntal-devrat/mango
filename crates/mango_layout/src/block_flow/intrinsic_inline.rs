@@ -113,7 +113,7 @@ pub fn calculate_inline_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32
                 } else {
                     mango_render::FontWeight::Regular
                 };
-                let family = mango_render::FontFamily::from_css_name(&family_name);
+                let family = mango_render::font::resolve_family(&family_name);
 
                 let space_w = (crate::inline_flow::measure_text_width_with_style_and_spacing(
                     " ",

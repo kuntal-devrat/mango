@@ -1,12 +1,18 @@
-//! Display list: a flat list of paint commands.
+//! Paint commands: the flat list the layout engine produces and the renderers consume.
 //!
-//! The layout engine produces a tree of boxes. The display list flattens
-//! this into an ordered sequence of draw commands that can be rasterized
-//! efficiently in a single pass.
+//! The layout engine produces a tree of boxes; the display list flattens it into
+//! an ordered sequence of draw commands that any backend can rasterize in a
+//! single pass.
+//!
+//! Living in its own crate keeps the command vocabulary independent of any
+//! particular rasterizer, and lets the layout engine describe paint without
+//! depending on a render backend.
+
+pub mod font;
 
 use mango_core::{Atom, Color, Rect};
 
-use crate::font::{FontFamily, FontStyle, FontWeight, TextDecoration};
+pub use font::{FontFamily, FontStyle, FontWeight, TextDecoration};
 
 /// A single paint command in the display list.
 #[derive(Debug, Clone, PartialEq)]

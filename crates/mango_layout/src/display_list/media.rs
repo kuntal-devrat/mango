@@ -1,6 +1,6 @@
 use mango_core::{Color, Rect};
 use mango_css::computed::ComputedStyle;
-use mango_render::display_list::{DisplayCommand, DisplayList};
+use mango_paint::{DisplayCommand, DisplayList};
 
 use crate::box_model::BoxType;
 use crate::box_tree::LayoutBox;
@@ -491,7 +491,7 @@ pub(crate) fn render_video_element(
             list.push(DisplayCommand::DrawBorder {
                 rect: badge_rect,
                 color: apply_opacity(Color::rgb(255, 255, 255), opacity * 0.3),
-                widths: mango_render::BorderWidths {
+                widths: mango_paint::BorderWidths {
                     top: 1.5,
                     right: 1.5,
                     bottom: 1.5,
@@ -662,7 +662,7 @@ pub(crate) fn render_audio_element(
     list.push(DisplayCommand::DrawBorder {
         rect,
         color: apply_opacity(Color::rgb(51, 65, 85), opacity),
-        widths: mango_render::BorderWidths {
+        widths: mango_paint::BorderWidths {
             top: 1.0,
             right: 1.0,
             bottom: 1.0,

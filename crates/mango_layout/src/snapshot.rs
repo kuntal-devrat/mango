@@ -12,7 +12,7 @@ use std::sync::Arc;
 use mango_core::{Point, Rect, Size};
 use mango_css::computed::ComputedStyle;
 use mango_html::dom::{Document, NodeId};
-use mango_render::display_list::DisplayList;
+use mango_paint::DisplayList;
 
 use crate::block_flow::layout_block;
 use crate::box_tree::{FormControlHit, LayoutBox};

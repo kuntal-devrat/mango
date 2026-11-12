@@ -681,7 +681,7 @@ fn probe(browser: &BrowserChrome, selector: &str) {
                 let family = child
                     .style
                     .as_ref()
-                    .map(|s| mango_render::FontFamily::from_css_name(&s.font_family))
+                    .map(|s| mango_render::font::resolve_family(&s.font_family))
                     .unwrap_or(mango_render::FontFamily::SansSerif);
                 let (ascent, descent, gap) = mango_render::font::font_manager().font_metrics(
                     family,

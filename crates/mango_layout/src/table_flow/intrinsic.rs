@@ -194,7 +194,7 @@ fn measure_box_intrinsic_widths_body(
     let family = node
         .style
         .as_ref()
-        .map(|s| mango_render::FontFamily::from_css_name(&s.font_family))
+        .map(|s| mango_render::font::resolve_family(&s.font_family))
         .unwrap_or(default_family);
 
     // 1. Text node measurement

@@ -253,7 +253,7 @@ fn blend_glyph(
 }
 
 pub(crate) fn parse_font_family(s: &str) -> FontFamily {
-    FontFamily::from_css_name(s)
+    crate::font::resolve_family(s)
 }
 
 pub(crate) fn parse_font_weight(s: &str) -> FontWeight {

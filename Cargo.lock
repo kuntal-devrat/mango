@@ -2468,6 +2468,7 @@ dependencies = [
  "mango_core",
  "mango_css",
  "mango_html",
+ "mango_paint",
  "mango_render",
  "rayon",
  "selectors",
@@ -2496,6 +2497,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mango_paint"
+version = "0.1.36"
+dependencies = [
+ "mango_core",
+ "mango_css",
+]
+
+[[package]]
 name = "mango_platform"
 version = "0.1.36"
 dependencies = [
@@ -2521,6 +2530,7 @@ dependencies = [
  "log",
  "mango_core",
  "mango_css",
+ "mango_paint",
  "percent-encoding",
  "quick_cache",
  "rayon",

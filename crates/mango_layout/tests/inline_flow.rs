@@ -498,7 +498,7 @@ fn test_ddg_snippet_spacing() {
 
     let dl = mango_layout::display_list::build_display_list(&box_tree);
     for cmd in dl {
-        if let mango_render::DisplayCommand::DrawText { text, x, y, .. } = cmd {
+        if let mango_paint::DisplayCommand::DrawText { text, x, y, .. } = cmd {
             println!("CMD DRAW TEXT at x={:.1}, y={:.1}: {:?}", x, y, text);
         }
     }
@@ -522,7 +522,7 @@ fn test_visibility_hidden_preserves_flow_space_without_painting() {
     let mut found_hidden = false;
 
     for cmd in dl {
-        if let mango_render::DisplayCommand::DrawText { text, x, .. } = cmd {
+        if let mango_paint::DisplayCommand::DrawText { text, x, .. } = cmd {
             if text.contains("hidden prefix") {
                 found_hidden = true;
             }

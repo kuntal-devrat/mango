@@ -6,6 +6,7 @@ members = [
     "crates/mango_html",
     "crates/mango_css",
     "crates/mango_layout",
+    "crates/mango_paint",
     "crates/mango_render",
     "crates/mango_js",
     "crates/mango_platform",
@@ -29,6 +30,7 @@ mango_net = { path = "crates/mango_net" }
 mango_html = { path = "crates/mango_html" }
 mango_css = { path = "crates/mango_css" }
 mango_layout = { path = "crates/mango_layout" }
+mango_paint = { path = "crates/mango_paint" }
 mango_render = { path = "crates/mango_render" }
 mango_js = { path = "crates/mango_js" }
 mango_platform = { path = "crates/mango_platform" }

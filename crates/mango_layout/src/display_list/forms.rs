@@ -1,5 +1,5 @@
 use mango_core::{Color, Rect};
-use mango_render::display_list::{DisplayCommand, DisplayList};
+use mango_paint::{DisplayCommand, DisplayList};
 
 use crate::box_model::BoxType;
 use crate::box_tree::LayoutBox;
@@ -188,7 +188,7 @@ pub(crate) fn render_form_control(
                         } else {
                             mango_render::FontWeight::Regular
                         };
-                        let family = mango_render::FontFamily::from_css_name(&s.font_family);
+                        let family = mango_render::font::resolve_family(&s.font_family);
                         let text_w = crate::inline_flow::measure_text_width_with_style(
                             label, font_size, weight, family,
                         );
@@ -303,7 +303,7 @@ pub(crate) fn render_form_control(
                     list.push(DisplayCommand::DrawBorder {
                         rect: thumb,
                         color: apply_opacity(accent, opacity),
-                        widths: mango_render::display_list::BorderWidths {
+                        widths: mango_paint::BorderWidths {
                             top: 1.0,
                             right: 1.0,
                             bottom: 1.0,
@@ -329,7 +329,7 @@ pub(crate) fn render_form_control(
                     list.push(DisplayCommand::DrawBorder {
                         rect: swatch,
                         color: apply_opacity(Color::rgb(120, 124, 128), opacity),
-                        widths: mango_render::display_list::BorderWidths {
+                        widths: mango_paint::BorderWidths {
                             top: 1.0,
                             right: 1.0,
                             bottom: 1.0,
@@ -344,7 +344,7 @@ pub(crate) fn render_form_control(
                         raw.to_string()
                     };
                     let font_size = (s.font_size * 0.9).max(10.0);
-                    let family = mango_render::FontFamily::from_css_name(&s.font_family);
+                    let family = mango_render::font::resolve_family(&s.font_family);
                     list.push(DisplayCommand::draw_text(
                         &label,
                         swatch.right() + 6.0,
@@ -370,7 +370,7 @@ pub(crate) fn render_form_control(
                         .unwrap_or_default();
 
                     let font_size = s.font_size;
-                    let family = mango_render::FontFamily::from_css_name(&s.font_family);
+                    let family = mango_render::font::resolve_family(&s.font_family);
                     let btn_w = (content.width() * 0.4).clamp(84.0, 132.0).max(4.0);
                     let btn_h = (content.height() - 6.0).max(16.0);
                     let btn = Rect::new(
@@ -387,7 +387,7 @@ pub(crate) fn render_form_control(
                     list.push(DisplayCommand::DrawBorder {
                         rect: btn,
                         color: apply_opacity(Color::rgb(180, 185, 195), opacity),
-                        widths: mango_render::display_list::BorderWidths {
+                        widths: mango_paint::BorderWidths {
                             top: 1.0,
                             right: 1.0,
                             bottom: 1.0,
@@ -445,7 +445,7 @@ pub(crate) fn render_form_control(
                     let font_size = s.font_size;
                     let y = border_box.y() + ((border_box.height() - font_size) / 2.0).max(0.0);
                     let x = content.x().max(border_box.x() + 8.0);
-                    let family = mango_render::FontFamily::from_css_name(&s.font_family);
+                    let family = mango_render::font::resolve_family(&s.font_family);
 
                     if let Some(v) = val
                         && !v.is_empty()
@@ -557,7 +557,7 @@ pub(crate) fn render_form_control(
         }
         "select" => {
             let font_size = s.font_size;
-            let family = mango_render::FontFamily::from_css_name(&s.font_family);
+            let family = mango_render::font::resolve_family(&s.font_family);
             let is_multiple = box_node.get_attribute("_mango_is_multiple") == Some("true");
             let size_attr = box_node
                 .get_attribute("size")
@@ -688,7 +688,7 @@ pub(crate) fn render_form_control(
                         list.push(DisplayCommand::DrawBorder {
                             rect: popup_rect,
                             color: apply_opacity(Color::rgb(204, 204, 204), opacity),
-                            widths: mango_render::display_list::BorderWidths::all(1.0),
+                            widths: mango_paint::BorderWidths::all(1.0),
                             radii: [4.0; 4],
                         });
 
@@ -736,7 +736,7 @@ pub(crate) fn render_form_control(
             let font_size = s.font_size;
             let x = content.x() + 4.0;
             let y = content.y() + 4.0;
-            let family = mango_render::FontFamily::from_css_name(&s.font_family);
+            let family = mango_render::font::resolve_family(&s.font_family);
 
             let has_child_text = box_node.children.iter().any(|c| match &c.box_type {
                 BoxType::TextNode(t) => !t.trim().is_empty(),
