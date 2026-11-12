@@ -27,7 +27,6 @@ pub fn layout_block(
     containing_block: &Dimensions,
     float_ctx: &mut FloatContext,
 ) {
-    let _memory_trace = crate::LayoutMemTrace::new("layout_block", box_node);
     let display = box_node.style.as_ref().map(|s| s.display);
     if matches!(display, Some(Display::Flex) | Some(Display::InlineFlex)) {
         crate::flex_flow::layout_flex(box_node, containing_block, float_ctx);

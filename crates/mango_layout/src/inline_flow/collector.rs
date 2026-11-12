@@ -56,7 +56,6 @@ fn collect_inline_atoms_internal(
     positioned_inline_style: Option<&Arc<ComputedStyle>>,
     active_bidi_override: Option<mango_css::values::UnicodeBidi>,
 ) {
-    let mut memory_trace = crate::LayoutMemTrace::new("collect_inline_atom_node", box_node);
     let next_owner_id = if box_node.box_type == BoxType::InlineNode {
         box_node.node_id.or(owner_inline_id)
     } else {
@@ -115,7 +114,6 @@ fn collect_inline_atoms_internal(
             style = Arc::new(merged);
         }
     }
-    memory_trace.checkpoint("atom_style_resolved");
     if style.float != mango_css::values::Float::None {
         let box_clone = box_node.clone();
         out.push(InlineAtom {
@@ -192,7 +190,6 @@ fn collect_inline_atoms_internal(
             let weight = font_weight_for(&style);
             let family = font_family_for(&style);
             let line_height = used_line_height(&style, family, weight);
-            memory_trace.checkpoint("atom_font_metrics");
 
             // Most page text uses `text-transform: none`. Keep that path
             // borrowed; allocating a String per DOM text node adds up on
@@ -211,7 +208,6 @@ fn collect_inline_atoms_internal(
             } else {
                 transformed_text
             };
-            memory_trace.checkpoint("atom_text_transformed");
             let text = &shaped_text;
             let ws = style.white_space;
             let preserve_spaces = matches!(
@@ -284,13 +280,6 @@ fn collect_inline_atoms_internal(
 
             let mut current_word = String::new();
             for ch in text.chars() {
-                let char_trace = raw_text.len() <= 64 && memory_trace.is_enabled();
-                let char_started = char_trace.then(std::time::Instant::now);
-                let char_rss_before = if char_trace {
-                    crate::process_rss_kib()
-                } else {
-                    0
-                };
                 if ch == '\u{00AD}' {
                     if style.hyphens() != mango_css::values::Hyphens::None {
                         push_word(std::mem::take(&mut current_word), out);
@@ -498,30 +487,9 @@ fn collect_inline_atoms_internal(
                 } else {
                     current_word.push(ch);
                 }
-                if raw_text.len() <= 64 {
-                    if char_trace {
-                        let char_rss_after = crate::process_rss_kib();
-                        let char_delta_kib = char_rss_after as isize - char_rss_before as isize;
-                        let char_elapsed = char_started
-                            .map(|started| started.elapsed())
-                            .unwrap_or_default();
-                        if char_delta_kib >= 2048
-                            || char_elapsed >= std::time::Duration::from_millis(100)
-                        {
-                            log::debug!(
-                                "[INLINE CHAR TRACE] char=U+{:04X} delta={} KiB elapsed={:?}",
-                                ch as u32,
-                                char_delta_kib,
-                                char_elapsed
-                            );
-                        }
-                    }
-                    memory_trace.checkpoint("atom_text_char");
-                }
             }
 
             push_word(current_word, out);
-            memory_trace.checkpoint("atom_text_split");
         }
 
         BoxType::InlineNode

@@ -12,6 +12,7 @@ members = [
     "crates/mango_events",
     "crates/mango_engine",
     "crates/mango_ipc",
+    "crates/mango_bench",
 ]
 
 [workspace.package]

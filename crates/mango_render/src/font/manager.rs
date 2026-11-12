@@ -51,6 +51,14 @@ pub struct FontManager {
     pub(crate) missing_glyphs: RwLock<HashSet<char>>,
     pub(crate) web_fonts: RwLock<HashMap<u32, WebFontEntry>>,
     pub(crate) family_to_id: RwLock<HashMap<String, u32>>,
+    /// Memoised `font-family` → [`FontFamily`] lookups.
+    ///
+    /// Style resolution and the display-list builder resolve the same handful of
+    /// family strings thousands of times per layout. Resolving allocates (the
+    /// string is lowercased and split), so it must not run per text command.
+    /// Entries are dropped whenever a font is registered or pruned, which bumps
+    /// the web-font epoch.
+    pub(crate) resolved_families: RwLock<(u64, HashMap<String, FontFamily>)>,
     pub(crate) next_font_id: AtomicU32,
 }
 
@@ -103,6 +111,7 @@ impl FontManager {
             missing_glyphs: RwLock::new(HashSet::new()),
             web_fonts: RwLock::new(HashMap::new()),
             family_to_id: RwLock::new(HashMap::new()),
+            resolved_families: RwLock::new((0, HashMap::new())),
             next_font_id: AtomicU32::new(1),
         };
         let _ = mgr.register_web_font("Ahem", FontWeight::Regular, FONT_AHEM);
@@ -649,7 +658,44 @@ impl FontManager {
 
     /// Maps a CSS `font-family` string to a `FontFamily` enum, prioritizing registered web fonts
     /// and named platform system fonts (`Verdana`, `Segoe UI`, `Arial`, etc.).
+    ///
+    /// Results are memoised per web-font epoch: the resolution walks the family
+    /// list, lowercases it and consults a lock-protected map, which is far too
+    /// expensive to repeat for every text node in a display list.
     pub fn resolve_family_for(&self, family_str: &str) -> FontFamily {
+        let epoch = super::types::web_font_epoch();
+        {
+            let cache = match self.resolved_families.read() {
+                Ok(cache) => cache,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            if cache.0 == epoch
+                && let Some(&family) = cache.1.get(family_str)
+            {
+                return family;
+            }
+        }
+
+        let family = self.resolve_family_uncached(family_str);
+
+        {
+            let mut cache = match self.resolved_families.write() {
+                Ok(cache) => cache,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            if cache.0 != epoch {
+                cache.0 = epoch;
+                cache.1.clear();
+            }
+            // Page CSS controls this string, so keep the cache bounded.
+            if cache.1.len() < 512 {
+                cache.1.insert(family_str.to_string(), family);
+            }
+        }
+        family
+    }
+
+    fn resolve_family_uncached(&self, family_str: &str) -> FontFamily {
         for item in family_str.split(',') {
             let mut clean = item
                 .trim()

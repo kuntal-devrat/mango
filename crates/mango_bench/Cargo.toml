@@ -1,0 +1,18 @@
+[package]
+name = "mango_bench"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Deterministic performance and allocation harness for Mango"
+publish = false
+
+[[bin]]
+name = "mango_bench"
+path = "src/main.rs"
+
+[dependencies]
+mango-browser = { path = "../.." }
+
+[target.'cfg(not(target_env = "msvc"))'.dependencies]
+mimalloc.workspace = true

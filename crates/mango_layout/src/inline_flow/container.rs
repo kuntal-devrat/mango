@@ -22,7 +22,6 @@ use super::vertical::layout_vertical_inline_children;
 /// Converts the inline children into positioned line boxes, breaking lines at word boundaries
 /// according to available width and applying horizontal text alignment.
 pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatContext) -> f32 {
-    let mut memory_trace = crate::LayoutMemTrace::new("layout_inline_children", container);
     let container_x = container.dimensions.content.x();
     let container_y = container.dimensions.content.y();
     let mut container_width = container.dimensions.content.width();
@@ -171,7 +170,6 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
             initial_bidi_override,
         );
     }
-    memory_trace.checkpoint("inline_atoms_collected");
     if atoms.len() > 10_000 {
         let text_bytes: usize = atoms
             .iter()
@@ -745,7 +743,6 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
         line_width += atom.width;
         line_atoms.push(atom);
     }
-    memory_trace.checkpoint("inline_lines_positioned");
 
     if !line_atoms.is_empty() && max_lines.is_none_or(|max| line_count < max) {
         let line_height = line_atoms.iter().map(|a| a.height).fold(0.0f32, f32::max);
@@ -775,7 +772,6 @@ pub fn layout_inline_children(container: &mut LayoutBox, float_ctx: &mut FloatCo
         writing_mode,
         float_ctx,
     );
-    memory_trace.checkpoint("inline_containing_blocks_resolved");
 
     if resolved_cols > 1 {
         positioned_boxes = super::multicol::fragment_multicol_inline_boxes(

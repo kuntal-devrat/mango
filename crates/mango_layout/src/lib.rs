@@ -43,172 +43,6 @@ pub mod taffy_adapter;
 
 use std::sync::Arc;
 
-pub(crate) fn process_rss_kib() -> usize {
-    #[cfg(target_os = "linux")]
-    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
-        for line in status.lines() {
-            if let Some(value) = line.strip_prefix("VmRSS:")
-                && let Some(kb) = value.split_whitespace().next()
-                && let Ok(kb) = kb.parse()
-            {
-                return kb;
-            }
-        }
-    }
-    0
-}
-
-/// Opt-in per-call memory tracing for isolating layout allocations on large pages.
-/// Disabled on the normal hot path unless `MANGO_LAYOUT_TRACE=1` is set.
-pub(crate) struct LayoutMemTrace {
-    memory_enabled: bool,
-    time_enabled: bool,
-    phase: &'static str,
-    tag: Option<String>,
-    child_count: usize,
-    subtree_nodes: usize,
-    text_bytes: usize,
-    image_count: usize,
-    image_pixel_bytes: usize,
-    node_id: Option<u32>,
-    rss_start_kib: usize,
-    started: std::time::Instant,
-}
-
-impl LayoutMemTrace {
-    pub(crate) fn new(phase: &'static str, node: &LayoutBox) -> Self {
-        static MEMORY_ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        static TIME_ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let memory_enabled = *MEMORY_ENABLED
-            .get_or_init(|| std::env::var_os("MANGO_LAYOUT_TRACE").is_some_and(|v| v == "1"));
-        let time_enabled = *TIME_ENABLED
-            .get_or_init(|| std::env::var_os("MANGO_LAYOUT_TIME_TRACE").is_some_and(|v| v == "1"));
-        let enabled = memory_enabled || time_enabled;
-        let (subtree_nodes, text_bytes, image_count, image_pixel_bytes) = if memory_enabled {
-            fn count(node: &LayoutBox) -> (usize, usize, usize, usize) {
-                let text = node.box_type.text_content().map_or(0, str::len);
-                let (images, image_bytes) = match &node.box_type {
-                    crate::box_model::BoxType::ReplacedElement { pixels, .. } => {
-                        (1, pixels.len().saturating_mul(std::mem::size_of::<u32>()))
-                    }
-                    _ => (0, 0),
-                };
-                node.children.iter().fold(
-                    (1, text, images, image_bytes),
-                    |(nodes, bytes, imgs, img_bytes), child| {
-                        let (child_nodes, child_bytes, child_images, child_image_bytes) =
-                            count(child);
-                        (
-                            nodes + child_nodes,
-                            bytes + child_bytes,
-                            imgs + child_images,
-                            img_bytes + child_image_bytes,
-                        )
-                    },
-                )
-            }
-            count(node)
-        } else {
-            (0, 0, 0, 0)
-        };
-        Self {
-            memory_enabled,
-            time_enabled,
-            phase,
-            tag: enabled.then(|| {
-                node.tag_name
-                    .as_deref()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("{:?}", node.box_type))
-            }),
-            child_count: node.children.len(),
-            subtree_nodes,
-            text_bytes,
-            image_count,
-            image_pixel_bytes,
-            node_id: node.node_id.map(|id| id.raw()),
-            rss_start_kib: if memory_enabled { process_rss_kib() } else { 0 },
-            started: std::time::Instant::now(),
-        }
-    }
-
-    pub(crate) fn checkpoint(&mut self, phase: &'static str) {
-        if self.memory_enabled {
-            let now = process_rss_kib();
-            let delta_kib = now as isize - self.rss_start_kib as isize;
-            if delta_kib >= 2048 {
-                log::debug!(
-                    "[LAYOUT TRACE] phase={} tag={} node={:?} children={} subtree_nodes={} text_bytes={} images={} image_pixel_bytes={} rss_delta={} KiB elapsed={:?}",
-                    phase,
-                    self.tag.as_deref().unwrap_or("?"),
-                    self.node_id,
-                    self.child_count,
-                    self.subtree_nodes,
-                    self.text_bytes,
-                    self.image_count,
-                    self.image_pixel_bytes,
-                    delta_kib,
-                    self.started.elapsed()
-                );
-            }
-            self.rss_start_kib = now;
-            self.started = std::time::Instant::now();
-        } else if self.time_enabled {
-            let elapsed = self.started.elapsed();
-            if elapsed >= std::time::Duration::from_millis(100) {
-                log::debug!(
-                    "[LAYOUT TIME TRACE] phase={} tag={} node={:?} children={} elapsed={:?}",
-                    phase,
-                    self.tag.as_deref().unwrap_or("?"),
-                    self.node_id,
-                    self.child_count,
-                    elapsed
-                );
-            }
-            self.started = std::time::Instant::now();
-        }
-    }
-
-    pub(crate) fn is_enabled(&self) -> bool {
-        self.memory_enabled
-    }
-}
-
-impl Drop for LayoutMemTrace {
-    fn drop(&mut self) {
-        if self.memory_enabled {
-            let rss_end_kib = process_rss_kib();
-            let delta_kib = rss_end_kib as isize - self.rss_start_kib as isize;
-            if delta_kib >= 2048 {
-                log::debug!(
-                    "[LAYOUT TRACE] phase={} tag={} node={:?} children={} subtree_nodes={} text_bytes={} images={} image_pixel_bytes={} rss_delta={} KiB elapsed={:?}",
-                    self.phase,
-                    self.tag.as_deref().unwrap_or("?"),
-                    self.node_id,
-                    self.child_count,
-                    self.subtree_nodes,
-                    self.text_bytes,
-                    self.image_count,
-                    self.image_pixel_bytes,
-                    delta_kib,
-                    self.started.elapsed()
-                );
-            }
-        }
-        let elapsed = self.started.elapsed();
-        if self.time_enabled && elapsed >= std::time::Duration::from_millis(100) {
-            log::debug!(
-                "[LAYOUT TIME TRACE] phase={} tag={} node={:?} children={} elapsed={:?}",
-                self.phase,
-                self.tag.as_deref().unwrap_or("?"),
-                self.node_id,
-                self.child_count,
-                elapsed
-            );
-        }
-    }
-}
-
 pub use a11y::{A11yNode, A11yRole, A11yState, A11yTree, CheckedState, PressedState};
 pub use bidi::{BidiRun, bidi_visual_runs};
 pub use block_flow::layout_block;
@@ -404,7 +238,6 @@ pub fn layout_document_with_style_index(
     else {
         return (LayoutBox::new(BoxType::BlockNode, None), DisplayList::new());
     };
-    log::debug!("[LAYOUT RSS] styled_tree={} KiB", process_rss_kib());
     let t_style = t0.elapsed();
     let (root_box, dl) = layout_styled_document(doc, styled_root, &env, 0.0, 0.0);
     // Per-layout timing must stay off the hot path: this runs on every animation
@@ -446,7 +279,6 @@ pub fn layout_styled_document_ref(
         let maps = collect_image_maps(doc);
         let mut root_box = build_box_tree_with_maps(styled_root, Some(&maps));
         let t_box = t_box_start.elapsed();
-        log::debug!("[LAYOUT RSS] box_tree={} KiB", process_rss_kib());
         log::debug!("[LAYOUT_BENCH] build_box_tree took {:?}", t_box);
 
         let containing_block =
@@ -472,7 +304,6 @@ pub fn layout_styled_document_ref(
             layout_block(&mut root_box, &containing_block, &mut float_ctx);
         }
         let t_layout = t_layout_start.elapsed();
-        log::debug!("[LAYOUT RSS] flow_layout={} KiB", process_rss_kib());
         log::debug!("[LAYOUT_BENCH] layout_block took {:?}", t_layout);
 
         clamp_scroll_offsets(&mut root_box);
@@ -481,7 +312,6 @@ pub fn layout_styled_document_ref(
         let t_dl_start = std::time::Instant::now();
         let display_list = build_display_list_with_scroll_xy(&root_box, scroll_x, scroll_y);
         let t_dl = t_dl_start.elapsed();
-        log::debug!("[LAYOUT RSS] display_list={} KiB", process_rss_kib());
         log::debug!(
             "[LAYOUT STYLED BREAKDOWN] BoxTree: {:?}, BlockFlow: {:?}, DisplayList: {:?}",
             t_box,

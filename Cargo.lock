@@ -2361,6 +2361,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mango_bench"
+version = "0.1.36"
+dependencies = [
+ "mango-browser",
+ "mimalloc",
+]
+
+[[package]]
 name = "mango_core"
 version = "0.1.36"
 dependencies = [
