@@ -211,7 +211,6 @@ pub(crate) const MAX_WEB_FONT_FAMILIES: usize = 64;
 pub(crate) static FONT_ACCESS_TICK: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) struct WebFontEntry {
-    #[allow(dead_code)]
     pub(crate) family_name: String,
     pub(crate) regular: Vec<Arc<Font>>,
     pub(crate) regular_data: Vec<Arc<[u8]>>,

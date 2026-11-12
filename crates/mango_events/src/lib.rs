@@ -793,39 +793,33 @@ impl EventDispatcher {
 
 // Compile-time assertions: layout guarantees and thread safety
 const _: () = {
-    #[allow(dead_code)]
-    fn assert_send<T: Send>() {}
-    #[allow(dead_code)]
-    fn assert_sync<T: Sync>() {}
-    #[allow(dead_code)]
-    fn assert_copy<T: Copy>() {}
+    struct AssertSend<T: Send>(std::marker::PhantomData<T>);
+    struct AssertSync<T: Sync>(std::marker::PhantomData<T>);
+    struct AssertCopy<T: Copy>(std::marker::PhantomData<T>);
 
-    #[allow(dead_code)]
-    fn assertions() {
-        assert_send::<Event>();
-        assert_sync::<Event>();
-        assert_send::<EventDispatcher>();
-        assert_send::<EventPhase>();
-        assert_sync::<EventPhase>();
-        assert_copy::<EventPhase>();
-        assert_send::<ListenerOptions>();
-        assert_sync::<ListenerOptions>();
-        assert_copy::<ListenerOptions>();
-        assert_send::<DispatchResult>();
-        assert_sync::<DispatchResult>();
-        assert_copy::<DispatchResult>();
-        assert_send::<EventModifiers>();
-        assert_sync::<EventModifiers>();
-        assert_copy::<EventModifiers>();
-        assert_send::<MouseEventData>();
-        assert_sync::<MouseEventData>();
-        assert_copy::<MouseEventData>();
+    let _ = AssertSend::<Event>(std::marker::PhantomData);
+    let _ = AssertSync::<Event>(std::marker::PhantomData);
+    let _ = AssertSend::<EventDispatcher>(std::marker::PhantomData);
+    let _ = AssertSend::<EventPhase>(std::marker::PhantomData);
+    let _ = AssertSync::<EventPhase>(std::marker::PhantomData);
+    let _ = AssertCopy::<EventPhase>(std::marker::PhantomData);
+    let _ = AssertSend::<ListenerOptions>(std::marker::PhantomData);
+    let _ = AssertSync::<ListenerOptions>(std::marker::PhantomData);
+    let _ = AssertCopy::<ListenerOptions>(std::marker::PhantomData);
+    let _ = AssertSend::<DispatchResult>(std::marker::PhantomData);
+    let _ = AssertSync::<DispatchResult>(std::marker::PhantomData);
+    let _ = AssertCopy::<DispatchResult>(std::marker::PhantomData);
+    let _ = AssertSend::<EventModifiers>(std::marker::PhantomData);
+    let _ = AssertSync::<EventModifiers>(std::marker::PhantomData);
+    let _ = AssertCopy::<EventModifiers>(std::marker::PhantomData);
+    let _ = AssertSend::<MouseEventData>(std::marker::PhantomData);
+    let _ = AssertSync::<MouseEventData>(std::marker::PhantomData);
+    let _ = AssertCopy::<MouseEventData>(std::marker::PhantomData);
 
-        assert!(std::mem::size_of::<EventPhase>() == 1);
-        assert!(std::mem::size_of::<ListenerOptions>() == 3);
-        assert!(std::mem::size_of::<DispatchResult>() == 2);
-        assert!(std::mem::size_of::<EventModifiers>() == 4);
-    }
+    assert!(std::mem::size_of::<EventPhase>() == 1);
+    assert!(std::mem::size_of::<ListenerOptions>() == 3);
+    assert!(std::mem::size_of::<DispatchResult>() == 2);
+    assert!(std::mem::size_of::<EventModifiers>() == 4);
 };
 
 #[cfg(test)]

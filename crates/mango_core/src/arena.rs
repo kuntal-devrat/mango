@@ -1029,17 +1029,13 @@ impl<'a, T> std::iter::FusedIterator for Drain<'a, T> {}
 
 // Compile-time assertions: Arena<T> is Send+Sync when T is.
 const _: () = {
-    #[allow(dead_code)]
-    fn assert_send<T: Send>() {}
-    #[allow(dead_code)]
-    fn assert_sync<T: Sync>() {}
-    #[allow(dead_code)]
-    fn assertions() {
-        assert_send::<Arena<String>>();
-        assert_sync::<Arena<String>>();
-        assert_send::<Id<String>>();
-        assert_sync::<Id<String>>();
-    }
+    struct AssertSend<T: Send>(std::marker::PhantomData<T>);
+    struct AssertSync<T: Sync>(std::marker::PhantomData<T>);
+
+    let _ = AssertSend::<Arena<String>>(std::marker::PhantomData);
+    let _ = AssertSync::<Arena<String>>(std::marker::PhantomData);
+    let _ = AssertSend::<Id<String>>(std::marker::PhantomData);
+    let _ = AssertSync::<Id<String>>(std::marker::PhantomData);
 };
 
 #[cfg(test)]

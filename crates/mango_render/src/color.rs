@@ -214,18 +214,6 @@ fn parse_hue(s: &str) -> Option<f32> {
     t.parse::<f32>().ok()
 }
 
-#[allow(dead_code)]
-fn parse_percent_or_number_01(s: &str) -> Option<f32> {
-    let t = s.trim();
-    if let Some(p) = t.strip_suffix('%') {
-        let f = p.trim().parse::<f32>().ok()?;
-        Some((f / 100.0).clamp(0.0, 1.0))
-    } else {
-        let f = t.parse::<f32>().ok()?;
-        Some(f.clamp(0.0, 1.0))
-    }
-}
-
 fn parse_sl_fraction(s: &str) -> Option<f32> {
     let t = s.trim();
     if let Some(p) = t.strip_suffix('%') {

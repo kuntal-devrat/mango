@@ -161,12 +161,6 @@ pub(crate) fn load_system_font_bytes(filename: &str) -> Option<std::sync::Arc<[u
     bytes
 }
 
-#[allow(dead_code)]
-pub(crate) fn load_system_font(filename: &str) -> Option<Font> {
-    let bytes = load_system_font_bytes(filename)?;
-    Font::from_bytes(&bytes[..], FontSettings::default()).ok()
-}
-
 /// Decompresses font bytes if compressed with WOFF or WOFF2.
 pub fn decompress_font_bytes(bytes: &[u8]) -> Result<Cow<'_, [u8]>, String> {
     if bytes.len() < 4 {

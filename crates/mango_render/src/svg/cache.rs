@@ -85,7 +85,7 @@ impl<K: std::hash::Hash + Eq + Clone> BoundedSvgRenderStore<K> {
         Some(&entry.image)
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn contains_key(&self, key: &K) -> bool {
         self.entries.contains_key(key)
     }

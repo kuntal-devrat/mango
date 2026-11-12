@@ -212,51 +212,10 @@ impl<K: std::hash::Hash + Eq + Clone> BoundedImageStore<K> {
         self.nodes[idx].as_ref().map(|n| &n.image)
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn peek<Q>(&self, key: &Q) -> Option<&DecodedImage>
-    where
-        K: std::borrow::Borrow<Q>,
-        Q: std::hash::Hash + Eq + ?Sized,
-    {
-        let &idx = self.map.get(key)?;
-        self.nodes[idx].as_ref().map(|n| &n.image)
-    }
-
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&K, &DecodedImage)> {
         self.nodes
             .iter()
             .filter_map(|opt| opt.as_ref().map(|n| (&n.key, &n.image)))
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn remove<Q>(&mut self, key: &Q) -> Option<DecodedImage>
-    where
-        K: std::borrow::Borrow<Q>,
-        Q: std::hash::Hash + Eq + ?Sized,
-    {
-        let idx = self.map.remove(key)?;
-        let node = self.nodes[idx].take()?;
-        self.total_bytes = self.total_bytes.saturating_sub(node.bytes);
-
-        // Unlink from current position
-        if let Some(p) = node.prev {
-            if let Some(Some(prev_node)) = self.nodes.get_mut(p) {
-                prev_node.next = node.next;
-            }
-        } else {
-            self.head = node.next;
-        }
-
-        if let Some(n) = node.next {
-            if let Some(Some(next_node)) = self.nodes.get_mut(n) {
-                next_node.prev = node.prev;
-            }
-        } else {
-            self.tail = node.prev;
-        }
-
-        self.free_slots.push(idx);
-        Some(node.image)
     }
 
     pub(crate) fn clear(&mut self) {
@@ -266,16 +225,6 @@ impl<K: std::hash::Hash + Eq + Clone> BoundedImageStore<K> {
         self.head = None;
         self.tail = None;
         self.total_bytes = 0;
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn len(&self) -> usize {
-        self.map.len()
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.map.is_empty()
     }
 }
 

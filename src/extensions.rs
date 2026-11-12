@@ -7,8 +7,6 @@
 //! - Lifecycle management (`RunAt::DocumentStart`, `DocumentEnd`, `DocumentIdle`)
 //! - Add-on registration, enabling/disabling, and isolation
 
-use std::collections::HashMap;
-
 /// When a content script should run relative to document loading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RunAt {
@@ -283,75 +281,53 @@ impl ExtensionManager {
     }
 }
 
-// ── Lightweight pure-Rust JSON parser for manifest.json ─────────────────────
-
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
-enum JsonVal {
-    Null,
-    Bool(bool),
-    Number(f64),
-    Str(String),
-    Array(Vec<JsonVal>),
-    Object(HashMap<String, JsonVal>),
-}
-
 fn parse_manifest_json(s: &str) -> Result<ExtensionManifest, String> {
-    let val = parse_json_value(s.trim())?;
-    let obj = match val {
-        JsonVal::Object(m) => m,
-        _ => return Err("Root manifest must be a JSON object".to_string()),
-    };
+    let root: serde_json::Value =
+        serde_json::from_str(s).map_err(|e| format!("Invalid JSON: {e}"))?;
+    let obj = root
+        .as_object()
+        .ok_or_else(|| "Root manifest must be a JSON object".to_string())?;
 
     let name = obj
         .get("name")
-        .and_then(|v| match v {
-            JsonVal::Str(s) => Some(s.clone()),
-            _ => None,
-        })
-        .unwrap_or_else(|| "Unnamed Extension".to_string());
+        .and_then(|v| v.as_str())
+        .unwrap_or("Unnamed Extension")
+        .to_string();
 
     let version = obj
         .get("version")
-        .and_then(|v| match v {
-            JsonVal::Str(s) => Some(s.clone()),
-            _ => None,
-        })
-        .unwrap_or_else(|| "1.0.0".to_string());
+        .and_then(|v| v.as_str())
+        .unwrap_or("1.0.0")
+        .to_string();
 
     let manifest_version = obj
         .get("manifest_version")
-        .and_then(|v| match v {
-            JsonVal::Number(n) => Some(*n as u32),
-            _ => None,
-        })
-        .unwrap_or(3);
+        .and_then(|v| v.as_u64())
+        .unwrap_or(3) as u32;
 
     let description = obj
         .get("description")
-        .and_then(|v| match v {
-            JsonVal::Str(s) => Some(s.clone()),
-            _ => None,
-        })
-        .unwrap_or_default();
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
 
     let mut permissions = Vec::new();
-    if let Some(JsonVal::Array(perms)) = obj.get("permissions") {
+    if let Some(perms) = obj.get("permissions").and_then(|v| v.as_array()) {
         for p in perms {
-            if let JsonVal::Str(perm_str) = p {
-                permissions.push(perm_str.clone());
+            if let Some(s) = p.as_str() {
+                permissions.push(s.to_string());
             }
         }
     }
 
     let mut content_scripts = Vec::new();
-    if let Some(JsonVal::Array(cs_list)) = obj.get("content_scripts") {
+    if let Some(cs_list) = obj.get("content_scripts").and_then(|v| v.as_array()) {
         for cs_val in cs_list {
-            if let JsonVal::Object(cs_map) = cs_val {
+            if let Some(cs_map) = cs_val.as_object() {
                 let mut patterns = Vec::new();
-                if let Some(JsonVal::Array(match_list)) = cs_map.get("matches") {
+                if let Some(match_list) = cs_map.get("matches").and_then(|v| v.as_array()) {
                     for m in match_list {
-                        if let JsonVal::Str(pat_str) = m
+                        if let Some(pat_str) = m.as_str()
                             && let Some(pat) = MatchPattern::parse(pat_str)
                         {
                             patterns.push(pat);
@@ -360,26 +336,26 @@ fn parse_manifest_json(s: &str) -> Result<ExtensionManifest, String> {
                 }
 
                 let mut css_code = Vec::new();
-                if let Some(JsonVal::Array(css_list)) = cs_map.get("css") {
+                if let Some(css_list) = cs_map.get("css").and_then(|v| v.as_array()) {
                     for c in css_list {
-                        if let JsonVal::Str(s) = c {
-                            css_code.push(s.clone());
+                        if let Some(s) = c.as_str() {
+                            css_code.push(s.to_string());
                         }
                     }
                 }
 
                 let mut js_code = Vec::new();
-                if let Some(JsonVal::Array(js_list)) = cs_map.get("js") {
+                if let Some(js_list) = cs_map.get("js").and_then(|v| v.as_array()) {
                     for j in js_list {
-                        if let JsonVal::Str(s) = j {
-                            js_code.push(s.clone());
+                        if let Some(s) = j.as_str() {
+                            js_code.push(s.to_string());
                         }
                     }
                 }
 
-                let run_at = match cs_map.get("run_at") {
-                    Some(JsonVal::Str(s)) if s == "document_start" => RunAt::DocumentStart,
-                    Some(JsonVal::Str(s)) if s == "document_idle" => RunAt::DocumentIdle,
+                let run_at = match cs_map.get("run_at").and_then(|v| v.as_str()) {
+                    Some("document_start") => RunAt::DocumentStart,
+                    Some("document_idle") => RunAt::DocumentIdle,
                     _ => RunAt::DocumentEnd,
                 };
 
@@ -401,103 +377,6 @@ fn parse_manifest_json(s: &str) -> Result<ExtensionManifest, String> {
         permissions,
         content_scripts,
     })
-}
-
-fn parse_json_value(input: &str) -> Result<JsonVal, String> {
-    let s = input.trim();
-    if s == "null" {
-        return Ok(JsonVal::Null);
-    }
-    if s == "true" {
-        return Ok(JsonVal::Bool(true));
-    }
-    if s == "false" {
-        return Ok(JsonVal::Bool(false));
-    }
-    if s.starts_with('"') && s.ends_with('"') && s.len() >= 2 {
-        let unquoted = &s[1..s.len() - 1];
-        return Ok(JsonVal::Str(
-            unquoted.replace("\\\"", "\"").replace("\\\\", "\\"),
-        ));
-    }
-    if let Ok(num) = s.parse::<f64>() {
-        return Ok(JsonVal::Number(num));
-    }
-    if s.starts_with('[') && s.ends_with(']') {
-        let inner = &s[1..s.len() - 1].trim();
-        if inner.is_empty() {
-            return Ok(JsonVal::Array(Vec::new()));
-        }
-        let items = split_json_items(inner);
-        let mut list = Vec::new();
-        for item in items {
-            list.push(parse_json_value(item.trim())?);
-        }
-        return Ok(JsonVal::Array(list));
-    }
-    if s.starts_with('{') && s.ends_with('}') {
-        let inner = &s[1..s.len() - 1].trim();
-        if inner.is_empty() {
-            return Ok(JsonVal::Object(HashMap::new()));
-        }
-        let items = split_json_items(inner);
-        let mut map = HashMap::new();
-        for item in items {
-            if let Some((k, v)) = split_key_val(item.trim()) {
-                let key_str = k.trim().trim_matches('"');
-                let val_parsed = parse_json_value(v.trim())?;
-                map.insert(key_str.to_string(), val_parsed);
-            }
-        }
-        return Ok(JsonVal::Object(map));
-    }
-
-    Err(format!("Invalid JSON token: {s}"))
-}
-
-fn split_json_items(s: &str) -> Vec<&str> {
-    let mut items = Vec::new();
-    let mut depth_obj: usize = 0;
-    let mut depth_arr: usize = 0;
-    let mut in_str = false;
-    let mut start = 0;
-    let bytes = s.as_bytes();
-
-    for (i, &b) in bytes.iter().enumerate() {
-        if b == b'"' && (i == 0 || bytes[i - 1] != b'\\') {
-            in_str = !in_str;
-        } else if !in_str {
-            match b {
-                b'{' => depth_obj += 1,
-                b'}' => depth_obj = depth_obj.saturating_sub(1),
-                b'[' => depth_arr += 1,
-                b']' => depth_arr = depth_arr.saturating_sub(1),
-                b',' if depth_obj == 0 && depth_arr == 0 => {
-                    items.push(&s[start..i]);
-                    start = i + 1;
-                }
-                _ => {}
-            }
-        }
-    }
-    if start < s.len() {
-        items.push(&s[start..]);
-    }
-    items
-}
-
-fn split_key_val(s: &str) -> Option<(&str, &str)> {
-    let bytes = s.as_bytes();
-    let mut in_str = false;
-
-    for (i, &b) in bytes.iter().enumerate() {
-        if b == b'"' && (i == 0 || bytes[i - 1] != b'\\') {
-            in_str = !in_str;
-        } else if !in_str && b == b':' {
-            return Some((&s[..i], &s[i + 1..]));
-        }
-    }
-    None
 }
 
 #[cfg(test)]
