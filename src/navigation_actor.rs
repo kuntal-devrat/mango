@@ -216,7 +216,7 @@ impl NavCommandQueue {
 pub struct NavigationActorHandle {
     cmd_queue: Arc<NavCommandQueue>,
     result_rx: Receiver<NavResult>,
-    #[allow(dead_code)]
+    #[cfg(test)]
     result_tx: Sender<NavResult>,
     epochs: Arc<EpochTracker>,
     _workers: Vec<JoinHandle<()>>,
@@ -251,6 +251,7 @@ impl NavigationActorHandle {
         Self {
             cmd_queue,
             result_rx,
+            #[cfg(test)]
             result_tx,
             epochs,
             _workers: workers,

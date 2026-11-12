@@ -113,7 +113,6 @@ pub struct BrowserChrome {
     /// High-precision 64-bit vertical scroll offset to prevent precision loss on long pages.
     pub(crate) scroll_y_f64: f64,
     /// Browser configuration.
-    #[allow(dead_code)]
     pub(crate) config: Config,
     /// Root layout box of the currently displayed document for hit-testing.
     pub(crate) root_box: Option<mango_layout::box_tree::LayoutBox>,

@@ -5,32 +5,26 @@ use super::welcome::welcome_page_html;
 use crate::tab::Tab;
 
 impl BrowserChrome {
-    #[allow(dead_code)]
     pub fn active_tab(&self) -> Option<&Tab> {
         self.tabs.get(self.active_tab_idx)
     }
 
-    #[allow(dead_code)]
     pub fn active_tab_mut(&mut self) -> Option<&mut Tab> {
         self.tabs.get_mut(self.active_tab_idx)
     }
 
-    #[allow(dead_code)]
     pub fn tab_count(&self) -> usize {
         self.tabs.len()
     }
 
-    #[allow(dead_code)]
     pub fn active_tab_index(&self) -> usize {
         self.active_tab_idx
     }
 
-    #[allow(dead_code)]
     pub fn tabs(&self) -> &[Tab] {
         &self.tabs
     }
 
-    #[allow(dead_code)]
     pub fn tabs_mut(&mut self) -> &mut [Tab] {
         &mut self.tabs
     }
@@ -304,7 +298,6 @@ impl BrowserChrome {
 impl BrowserChrome {
     /// Sets loading state for a specific tab and keeps the active-tab mirror
     /// (`self.is_loading`) in sync.
-    #[allow(dead_code)]
     pub(crate) fn set_tab_loading(&mut self, tab_id: usize, loading: bool) {
         if let Some(tab) = self.tabs.get_mut(tab_id) {
             tab.loading = loading;
