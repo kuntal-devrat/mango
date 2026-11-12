@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use mango_core::Rect;
 use mango_css::values::Length;
+use mango_paint::{FontFamily, FontWeight};
 
 use crate::box_model::BoxType;
 use crate::box_tree::LayoutBox;
@@ -136,8 +137,8 @@ pub fn resolve_item_main_size(
             let (c_min, _) = crate::table_flow::measure_box_intrinsic_widths(
                 child,
                 c_fs,
-                mango_render::FontWeight::Regular,
-                mango_render::FontFamily::SansSerif,
+                FontWeight::Regular,
+                FontFamily::SansSerif,
                 &mut memo,
             );
             (c_min - pad_main - border_main - margin_main.max(0.0)).max(0.0)
@@ -147,16 +148,16 @@ pub fn resolve_item_main_size(
                 crate::table_flow::measure_box_content_intrinsic_widths(
                     child,
                     c_fs,
-                    mango_render::FontWeight::Regular,
-                    mango_render::FontFamily::SansSerif,
+                    FontWeight::Regular,
+                    FontFamily::SansSerif,
                     &mut memo,
                 )
             } else {
                 crate::table_flow::measure_box_intrinsic_widths(
                     child,
                     c_fs,
-                    mango_render::FontWeight::Regular,
-                    mango_render::FontFamily::SansSerif,
+                    FontWeight::Regular,
+                    FontFamily::SansSerif,
                     &mut memo,
                 )
             };
@@ -166,8 +167,8 @@ pub fn resolve_item_main_size(
             let (c_min, c_max) = crate::table_flow::measure_box_intrinsic_widths(
                 child,
                 c_fs,
-                mango_render::FontWeight::Regular,
-                mango_render::FontFamily::SansSerif,
+                FontWeight::Regular,
+                FontFamily::SansSerif,
                 &mut memo,
             );
             let fit = content_width.min(c_max).max(c_min);
@@ -180,8 +181,8 @@ pub fn resolve_item_main_size(
             let (c_min, _) = crate::table_flow::measure_box_intrinsic_widths(
                 child,
                 c_fs,
-                mango_render::FontWeight::Regular,
-                mango_render::FontFamily::SansSerif,
+                FontWeight::Regular,
+                FontFamily::SansSerif,
                 &mut memo,
             );
             (c_min - pad_main - border_main - margin_main.max(0.0)).max(0.0)
@@ -190,8 +191,8 @@ pub fn resolve_item_main_size(
             let (_, c_max) = crate::table_flow::measure_box_intrinsic_widths(
                 child,
                 c_fs,
-                mango_render::FontWeight::Regular,
-                mango_render::FontFamily::SansSerif,
+                FontWeight::Regular,
+                FontFamily::SansSerif,
                 &mut memo,
             );
             (c_max - pad_main - border_main - margin_main.max(0.0)).max(0.0)
@@ -200,8 +201,8 @@ pub fn resolve_item_main_size(
             let (c_min, c_max) = crate::table_flow::measure_box_intrinsic_widths(
                 child,
                 c_fs,
-                mango_render::FontWeight::Regular,
-                mango_render::FontFamily::SansSerif,
+                FontWeight::Regular,
+                FontFamily::SansSerif,
                 &mut memo,
             );
             let fit = content_width.min(c_max).max(c_min);
@@ -282,8 +283,8 @@ pub fn resolve_item_main_size(
                         let (_, c_max) = crate::table_flow::measure_box_content_intrinsic_widths(
                             child,
                             c_fs,
-                            mango_render::FontWeight::Regular,
-                            mango_render::FontFamily::SansSerif,
+                            FontWeight::Regular,
+                            FontFamily::SansSerif,
                             &mut memo,
                         );
                         (c_max - pad_main - border_main - margin_main.max(0.0)).max(0.0)

@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use mango_core::Rect;
 use mango_css::values::{BoxSizing, Length, Overflow};
+use mango_paint::{FontFamily, FontWeight};
 
 use crate::box_model::BoxType;
 use crate::box_tree::LayoutBox;
@@ -51,9 +52,9 @@ pub fn resolve_item_base_and_limits(
                     child_style.font_size,
                 );
                 let weight = if bold {
-                    mango_render::FontWeight::Bold
+                    FontWeight::Bold
                 } else {
-                    mango_render::FontWeight::Regular
+                    FontWeight::Regular
                 };
                 let family = mango_render::font::resolve_family(&child_style.font_family);
                 let spacing = child_style.letter_spacing().to_px(
@@ -133,8 +134,8 @@ pub fn resolve_item_base_and_limits(
                     let (c_min, _) = crate::table_flow::measure_box_intrinsic_widths(
                         child,
                         c_fs,
-                        mango_render::FontWeight::Regular,
-                        mango_render::FontFamily::SansSerif,
+                        FontWeight::Regular,
+                        FontFamily::SansSerif,
                         &mut memo,
                     );
                     c_min
@@ -144,8 +145,8 @@ pub fn resolve_item_base_and_limits(
                     let (_, c_max) = crate::table_flow::measure_box_intrinsic_widths(
                         child,
                         c_fs,
-                        mango_render::FontWeight::Regular,
-                        mango_render::FontFamily::SansSerif,
+                        FontWeight::Regular,
+                        FontFamily::SansSerif,
                         &mut memo,
                     );
                     c_max
@@ -155,8 +156,8 @@ pub fn resolve_item_base_and_limits(
                     let (c_min, c_max) = crate::table_flow::measure_box_intrinsic_widths(
                         child,
                         c_fs,
-                        mango_render::FontWeight::Regular,
-                        mango_render::FontFamily::SansSerif,
+                        FontWeight::Regular,
+                        FontFamily::SansSerif,
                         &mut memo,
                     );
                     content_width.min(c_max).max(c_min)
@@ -182,8 +183,8 @@ pub fn resolve_item_base_and_limits(
                     let (c_min, _) = crate::table_flow::measure_box_intrinsic_widths(
                         child,
                         c_fs,
-                        mango_render::FontWeight::Regular,
-                        mango_render::FontFamily::SansSerif,
+                        FontWeight::Regular,
+                        FontFamily::SansSerif,
                         &mut memo,
                     );
                     c_min
@@ -193,8 +194,8 @@ pub fn resolve_item_base_and_limits(
                     let (_, c_max) = crate::table_flow::measure_box_intrinsic_widths(
                         child,
                         c_fs,
-                        mango_render::FontWeight::Regular,
-                        mango_render::FontFamily::SansSerif,
+                        FontWeight::Regular,
+                        FontFamily::SansSerif,
                         &mut memo,
                     );
                     c_max
@@ -204,8 +205,8 @@ pub fn resolve_item_base_and_limits(
                     let (c_min, c_max) = crate::table_flow::measure_box_intrinsic_widths(
                         child,
                         c_fs,
-                        mango_render::FontWeight::Regular,
-                        mango_render::FontFamily::SansSerif,
+                        FontWeight::Regular,
+                        FontFamily::SansSerif,
                         &mut memo,
                     );
                     content_width.min(c_max).max(c_min)
@@ -284,8 +285,8 @@ pub fn resolve_item_base_and_limits(
                             crate::table_flow::measure_box_content_intrinsic_widths(
                                 child,
                                 c_fs,
-                                mango_render::FontWeight::Regular,
-                                mango_render::FontFamily::SansSerif,
+                                FontWeight::Regular,
+                                FontFamily::SansSerif,
                                 &mut memo,
                             );
                         let content_min =
@@ -311,8 +312,8 @@ pub fn resolve_item_base_and_limits(
             let (child_min, _) = crate::table_flow::measure_box_content_intrinsic_widths(
                 child,
                 c_fs,
-                mango_render::FontWeight::Regular,
-                mango_render::FontFamily::SansSerif,
+                FontWeight::Regular,
+                FontFamily::SansSerif,
                 &mut memo,
             );
             let table_min = (child_min - pad_main - border_main - margin_main.max(0.0)).max(0.0);

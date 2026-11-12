@@ -877,7 +877,11 @@ fn evaluate_relative_color(trimmed: &str) -> Option<String> {
 }
 
 pub fn parse_relative_color_val(trimmed: &str) -> Option<ColorVal> {
-    let lower = trimmed.to_ascii_lowercase();
+    let lower: std::borrow::Cow<'_, str> = if trimmed.bytes().any(|b| b.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(trimmed.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(trimmed)
+    };
     let is_rcs = lower.contains("from ");
     if !is_rcs {
         return None;
@@ -1133,7 +1137,11 @@ pub fn parse_color_lightning(s: &str) -> Option<Color> {
         return None;
     }
 
-    let lower = trimmed.to_ascii_lowercase();
+    let lower: std::borrow::Cow<'_, str> = if trimmed.bytes().any(|b| b.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(trimmed.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(trimmed)
+    };
     let is_rcs = lower.contains("from ");
 
     // Check relative color syntax

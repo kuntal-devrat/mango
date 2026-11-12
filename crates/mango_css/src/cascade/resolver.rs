@@ -224,6 +224,23 @@ pub fn resolve_cascade_with_shadow_and_part_indexes_details(
     )
 }
 
+#[inline]
+fn parse_writing_mode_keyword(k: &str) -> Option<WritingMode> {
+    if k.eq_ignore_ascii_case("vertical-rl") {
+        Some(WritingMode::VerticalRl)
+    } else if k.eq_ignore_ascii_case("vertical-lr") {
+        Some(WritingMode::VerticalLr)
+    } else if k.eq_ignore_ascii_case("sideways-rl") {
+        Some(WritingMode::SidewaysRl)
+    } else if k.eq_ignore_ascii_case("sideways-lr") {
+        Some(WritingMode::SidewaysLr)
+    } else if k.eq_ignore_ascii_case("horizontal-tb") {
+        Some(WritingMode::HorizontalTb)
+    } else {
+        None
+    }
+}
+
 fn resolve_writing_mode_and_direction(
     node_id: NodeId,
     doc: &Document,
@@ -244,13 +261,8 @@ fn resolve_writing_mode_and_direction(
                         for decl in parse_declaration_list(style_attr) {
                             if decl.name == "writing-mode" {
                                 if let Value::Keyword(ref k) = decl.value {
-                                    match k.to_ascii_lowercase().as_str() {
-                                        "vertical-rl" => wm = WritingMode::VerticalRl,
-                                        "vertical-lr" => wm = WritingMode::VerticalLr,
-                                        "sideways-rl" => wm = WritingMode::SidewaysRl,
-                                        "sideways-lr" => wm = WritingMode::SidewaysLr,
-                                        "horizontal-tb" => wm = WritingMode::HorizontalTb,
-                                        _ => {}
+                                    if let Some(parsed) = parse_writing_mode_keyword(k) {
+                                        wm = parsed;
                                     }
                                 }
                             }
@@ -288,13 +300,8 @@ fn resolve_writing_mode_and_direction(
     for matched in matched_decls {
         if matched.declaration.name == "writing-mode" {
             if let Value::Keyword(ref k) = matched.declaration.value {
-                match k.to_ascii_lowercase().as_str() {
-                    "vertical-rl" => wm = WritingMode::VerticalRl,
-                    "vertical-lr" => wm = WritingMode::VerticalLr,
-                    "sideways-rl" => wm = WritingMode::SidewaysRl,
-                    "sideways-lr" => wm = WritingMode::SidewaysLr,
-                    "horizontal-tb" => wm = WritingMode::HorizontalTb,
-                    _ => {}
+                if let Some(parsed) = parse_writing_mode_keyword(k) {
+                    wm = parsed;
                 }
             }
         } else if matched.declaration.name == "direction" {
