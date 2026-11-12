@@ -209,6 +209,39 @@ impl Document {
         }
     }
 
+    /// Resets the document to an empty state, dropping all nodes and purging
+    /// allocated arena capacity to free memory back to the OS.
+    pub fn purge(&mut self) {
+        self.arena.purge();
+        self.root = self.arena.alloc_with(|id| Node {
+            id,
+            parent: None,
+            first_child: None,
+            last_child: None,
+            prev_sibling: None,
+            next_sibling: None,
+            data: NodeData::Document,
+            dirty_flags: NodeDirtyFlags::CLEAN,
+        });
+        self.id = NEXT_DOCUMENT_ID.fetch_add(1, Ordering::Relaxed);
+        self.quirks_mode = QuirksMode::NoQuirks;
+        self.dirty_nodes.clear();
+        self.target_id = None;
+        self.shadow_hosts.clear();
+        self.version = 0;
+        self.style_version = 0;
+        self.js_wrapper_counts.clear();
+        self.detached_candidates.clear();
+        self.has_image_maps = false;
+        self.has_svg_elements = false;
+        self.hovered_elements.clear();
+        self.active_elements.clear();
+        self.last_hovered_target = None;
+        self.last_active_target = None;
+        self.adopted_stylesheets.clear();
+        self.shadow_adopted_stylesheets.clear();
+    }
+
     /// Sets an attribute on an element, automatically marking the node dirty.
     pub fn set_attribute(&mut self, node_id: NodeId, name: &str, value: &str) {
         if let Some(node) = self.arena.get_mut(node_id)

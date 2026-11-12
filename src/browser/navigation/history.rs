@@ -149,8 +149,9 @@ impl BrowserChrome {
             }
         }
 
-        if let Some(old_doc) = self.cached_document.take() {
+        if let Some(mut old_doc) = self.cached_document.take() {
             mango_render::remove_canvases_for_document(old_doc.id());
+            old_doc.purge();
         }
         if let Some(rt) = &self.js_runtime {
             mango_render::remove_canvases_for_document(rt.document_ref().id());
@@ -260,8 +261,9 @@ impl BrowserChrome {
             }
         }
 
-        if let Some(old_doc) = self.cached_document.take() {
+        if let Some(mut old_doc) = self.cached_document.take() {
             mango_render::remove_canvases_for_document(old_doc.id());
+            old_doc.purge();
         }
         if let Some(rt) = &self.js_runtime {
             mango_render::remove_canvases_for_document(rt.document_ref().id());

@@ -253,3 +253,21 @@ fn test_remove_child_and_recycle_subtree() {
     assert_eq!(doc.arena.free_slots(), 0);
     assert_eq!(doc.arena.total_slots(), initial_total);
 }
+
+#[test]
+fn test_document_purge_frees_arena_and_resets_state() {
+    let mut doc = Document::new();
+    let root = doc.root();
+    for _ in 0..100 {
+        let el = doc.create_element("div", vec![("class".into(), "box".into())]);
+        doc.append_child(root, el);
+    }
+    assert!(doc.arena.len() > 100);
+
+    doc.purge();
+    assert_eq!(doc.arena.len(), 1); // Only root placeholder remains
+    assert_eq!(doc.arena.free_slots(), 0);
+    assert!(doc.dirty_nodes.is_empty());
+    assert_eq!(doc.version, 0);
+    assert_eq!(doc.style_version, 0);
+}

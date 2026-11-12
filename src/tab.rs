@@ -39,6 +39,25 @@ pub struct TabWebContents {
     pub preloaded_scripts: Vec<crate::browser::types::ScriptToRun>,
 }
 
+impl TabWebContents {
+    pub fn purge(&mut self) {
+        if let Some(mut doc) = self.cached_document.take() {
+            mango_render::remove_canvases_for_document(doc.id());
+            doc.purge();
+        }
+        if let Some(rt) = &self.js_runtime {
+            mango_render::remove_canvases_for_document(rt.document_ref().id());
+        }
+        if let Some(mut actor) = self.renderer_actor.take() {
+            actor.shutdown();
+        }
+        if let Some(mut rt) = self.js_runtime.take() {
+            rt.clear_timers();
+            rt.gc();
+        }
+    }
+}
+
 /// A single browser tab with navigation history and isolated web contents.
 pub struct Tab {
     /// The current URL.
@@ -159,6 +178,11 @@ impl Tab {
             scroll_y_f64: 0.0,
             bfcache_snapshot: None,
         });
+
+        const MAX_HISTORY_ENTRIES: usize = 50;
+        if self.history.len() > MAX_HISTORY_ENTRIES {
+            self.history.remove(0);
+        }
         self.history_idx = self.history.len().saturating_sub(1);
     }
 

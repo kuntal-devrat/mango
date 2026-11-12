@@ -218,13 +218,13 @@ impl BrowserChrome {
             if let Some(mut actor) = self.renderer_actor.take() {
                 actor.shutdown();
             }
-            if let Some(doc) = &self.cached_document {
+            if let Some(mut doc) = self.cached_document.take() {
                 mango_render::remove_canvases_for_document(doc.id());
+                doc.purge();
             }
             if let Some(rt) = &self.js_runtime {
                 mango_render::remove_canvases_for_document(rt.document_ref().id());
             }
-            self.cached_document = None;
             self.root_box = None;
             if let Some(mut rt) = self.js_runtime.take() {
                 rt.gc();
@@ -250,9 +250,7 @@ impl BrowserChrome {
         }
         let mut closed_tab = self.tabs.remove(idx);
         if let Some(mut contents) = closed_tab.contents.take() {
-            if let Some(mut actor) = contents.renderer_actor.take() {
-                actor.shutdown();
-            }
+            contents.purge();
         }
         closed_tab.clear_history();
         if self.active_tab_idx >= self.tabs.len() || closing_active {
