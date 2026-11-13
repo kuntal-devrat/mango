@@ -8,7 +8,7 @@ use mango_render::display_list::DisplayCommand;
 fn test_web_font_face_layout_integration() {
     let fm = mango_render::font_manager();
     // Register custom web font
-    let font_bytes = include_bytes!("../../crates/mango_render/src/fonts/DejaVuSans.ttf");
+    let font_bytes = include_bytes!("../../crates/mango_text/fonts/DejaVuSans.ttf");
     let font_id = fm
         .register_web_font(
             "WikipediaModern",
