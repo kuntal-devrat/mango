@@ -49,6 +49,29 @@ pub(crate) fn apply_relative_offset(box_node: &mut LayoutBox, containing_block: 
     }
 }
 
+/// Translates a box and all its descendants by an offset (dx, dy).
+#[inline]
+pub(crate) fn translate_box(box_node: &mut LayoutBox, dx: f32, dy: f32) {
+    if dx == 0.0 && dy == 0.0 {
+        return;
+    }
+    box_node.dimensions.content.origin.x += dx;
+    box_node.dimensions.content.origin.y += dy;
+    if let Some(ref mut pt) = box_node.static_position {
+        pt.x += dx;
+        pt.y += dy;
+    }
+    if let Some(ref mut rect) = box_node.static_position_rect {
+        rect.origin.x += dx;
+        rect.origin.y += dy;
+    }
+    if let Some(ref mut cb) = box_node.custom_containing_block {
+        cb.content.origin.x += dx;
+        cb.content.origin.y += dy;
+    }
+    shift_descendants(box_node, dx, dy);
+}
+
 pub(crate) fn shift_descendants(box_node: &mut LayoutBox, dx: f32, dy: f32) {
     for child in &mut box_node.children {
         let child_pos = child
@@ -78,6 +101,10 @@ pub(crate) fn shift_descendants(box_node: &mut LayoutBox, dx: f32, dy: f32) {
                 pt.x += shift_x;
                 pt.y += shift_y;
             }
+            if let Some(ref mut rect) = child.static_position_rect {
+                rect.origin.x += shift_x;
+                rect.origin.y += shift_y;
+            }
             if let Some(ref mut cb) = child.custom_containing_block {
                 cb.content.origin.x += shift_x;
                 cb.content.origin.y += shift_y;
@@ -90,6 +117,10 @@ pub(crate) fn shift_descendants(box_node: &mut LayoutBox, dx: f32, dy: f32) {
         if let Some(ref mut pt) = child.static_position {
             pt.x += dx;
             pt.y += dy;
+        }
+        if let Some(ref mut rect) = child.static_position_rect {
+            rect.origin.x += dx;
+            rect.origin.y += dy;
         }
         if let Some(ref mut cb) = child.custom_containing_block {
             cb.content.origin.x += dx;

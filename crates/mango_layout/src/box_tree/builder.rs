@@ -217,10 +217,26 @@ pub fn build_box_tree_with_maps(
     }
 
     // Recursively build children, hoisting Display::Contents children directly into parent
-    let mut raw_children = Vec::with_capacity(styled_node.children.len());
-    for child in &styled_node.children {
-        collect_child_boxes_with_maps(child, &mut raw_children, maps);
-    }
+    let mut raw_children = if styled_node.children.len() >= 64
+        && styled_node
+            .children
+            .iter()
+            .all(|c| c.style.display != Display::Contents)
+    {
+        use rayon::prelude::*;
+        styled_node
+            .children
+            .par_iter()
+            .filter(|c| c.style.display != Display::None)
+            .map(|c| build_box_tree_with_maps(c, maps))
+            .collect::<Vec<LayoutBox>>()
+    } else {
+        let mut raw_children = Vec::with_capacity(styled_node.children.len());
+        for child in &styled_node.children {
+            collect_child_boxes_with_maps(child, &mut raw_children, maps);
+        }
+        raw_children
+    };
 
     let is_flex = styled_node.style.display == Display::Flex
         || styled_node.style.display == Display::InlineFlex;
@@ -427,11 +443,20 @@ pub fn build_box_tree_with_maps(
     ) && (root_box.is_block() || root_box.box_type == BoxType::InlineBlock) {
         // Apply CSS 2.1 §9.2.1.1: If an inline child contains an in-flow block-level box,
         // break the inline box around the block box so the block becomes an in-flow child of this container.
-        let mut split_children = Vec::new();
-        for child in raw_children {
-            split_inline_blocks(child, &mut split_children);
-        }
-        let raw_children = split_children;
+        let has_inlines = raw_children.iter().any(|c| c.is_inline());
+        let raw_children = if has_inlines
+            && raw_children
+                .iter()
+                .any(|c| is_pure_inline_box(c) && contains_in_flow_block(c))
+        {
+            let mut split_children = Vec::with_capacity(raw_children.len());
+            for child in raw_children {
+                split_inline_blocks(child, &mut split_children);
+            }
+            split_children
+        } else {
+            raw_children
+        };
 
         // If block container has mixed block and inline children,
         // wrap contiguous sequences of inline children into anonymous block boxes.
@@ -439,7 +464,7 @@ pub fn build_box_tree_with_maps(
         let has_inlines = raw_children.iter().any(|c| c.is_inline());
 
         if has_blocks && has_inlines {
-            let mut final_children = Vec::new();
+            let mut final_children = Vec::with_capacity(raw_children.len());
             let mut current_anonymous: Option<LayoutBox> = None;
 
             let is_ignorable_whitespace_box = |b: &LayoutBox| -> bool {

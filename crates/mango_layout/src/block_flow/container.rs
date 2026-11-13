@@ -19,6 +19,7 @@ use super::positioned::{
     apply_relative_offset, center_button_children, layout_positioned_children_with_cb,
     shift_descendants,
 };
+use super::relative::translate_box;
 use super::sizing::{calculate_block_height, calculate_block_width};
 
 /// Recursively lays out a block container box in a block formatting context.
@@ -160,6 +161,100 @@ pub fn layout_block(
             }
             Float::None => {}
         }
+    }
+}
+
+fn format_independent_child(
+    child: &mut LayoutBox,
+    container_dims: &Dimensions,
+    child_cb: &Dimensions,
+    box_traps_fixed: bool,
+    fixed_cb: Option<Dimensions>,
+) {
+    if box_traps_fixed {
+        child.fixed_containing_block = Some(*container_dims);
+    } else if fixed_cb.is_some() {
+        child.fixed_containing_block = fixed_cb;
+    }
+
+    // 1. Calculate child horizontal dimensions
+    calculate_block_width(child, container_dims);
+
+    // 2. Pre-calculate definite/tentative height for child
+    if let Some(child_style) = &child.style
+        && child_style.height != Length::Auto
+    {
+        let font_size = child_style.font_size;
+        let root_font_size = child_style.root_font_size;
+        let cb_h = container_dims.content.height();
+        let is_pct_indefinite = child_style.height.has_percent()
+            && (container_dims.height_indefinite
+                || (cb_h <= 0.0
+                    && !matches!(
+                        child_style.position,
+                        Position::Absolute | Position::Fixed
+                    )));
+        if !is_pct_indefinite {
+            let (_, vp_h) = mango_css::get_current_viewport();
+            let eff_cb_h = if cb_h > 0.0 {
+                cb_h
+            } else if matches!(child_style.position, Position::Absolute | Position::Fixed) {
+                vp_h
+            } else {
+                0.0
+            };
+            let tentative_h = child_style.height.to_px_with_viewport(
+                font_size,
+                root_font_size,
+                eff_cb_h,
+                vp_h,
+            );
+            let non_content_v =
+                child.dimensions.padding.vertical() + child.dimensions.border.vertical();
+            let content_h = if child_style.box_sizing == BoxSizing::BorderBox {
+                (tentative_h - non_content_v).max(0.0)
+            } else {
+                tentative_h.max(0.0)
+            };
+            child.dimensions.content.size.height = content_h;
+        }
+    }
+
+    // 3. Sizing and initial origin at relative y = 0.0
+    let is_right_aligned = container_dims.writing_mode == WritingMode::HorizontalTb
+        && container_dims.direction == Direction::Rtl;
+    let cx = if is_right_aligned {
+        let max_x = container_dims.content.right();
+        max_x - child.dimensions.border_box().width() - child.dimensions.margin.right
+            + child.dimensions.border.left
+            + child.dimensions.padding.left
+    } else {
+        let min_x = container_dims.content.x();
+        min_x
+            + child.dimensions.margin.left
+            + child.dimensions.border.left
+            + child.dimensions.padding.left
+    };
+    let cy = child.dimensions.border.top + child.dimensions.padding.top;
+    child.dimensions.content.origin = Point::new(cx, cy);
+
+    let child_origin_x = cx
+        - child.dimensions.margin.left
+        - child.dimensions.border.left
+        - child.dimensions.padding.left;
+    let mut item_cb = *container_dims;
+    item_cb.content.origin.x = child_origin_x;
+    item_cb.content.origin.y = -child.dimensions.margin.top;
+
+    let child_disp = child.style.as_ref().map(|s| s.display);
+    if matches!(child_disp, Some(Display::Flex) | Some(Display::InlineFlex)) {
+        let mut flex_float_ctx = FloatContext::new();
+        child.fixed_containing_block = Some(*child_cb);
+        crate::flex_flow::layout_flex(child, &item_cb, &mut flex_float_ctx);
+        layout_positioned_children_with_cb(child, child_cb, &mut flex_float_ctx);
+    } else if child_disp == Some(Display::Grid) || child_disp == Some(Display::InlineGrid) {
+        let mut grid_float_ctx = FloatContext::new();
+        crate::grid_flow::layout_grid(child, &item_cb, &mut grid_float_ctx);
     }
 }
 
@@ -398,7 +493,127 @@ pub(crate) fn layout_block_children(
             })
             .unwrap_or(false);
 
-        for child in box_node.children.iter_mut() {
+        let can_parallel = !float_ctx.has_floats()
+            && !is_vert_wm
+            && box_node.children.len() >= 4
+            && box_node.children.iter().all(|c| {
+                let s = c.style.as_ref();
+                let disp = s.map(|s| s.display);
+                matches!(
+                    disp,
+                    Some(Display::Flex)
+                        | Some(Display::InlineFlex)
+                        | Some(Display::Grid)
+                        | Some(Display::InlineGrid)
+                ) && !c.is_out_of_flow()
+                    && s.map(|s| s.float == Float::None && s.clear == Clear::None)
+                        .unwrap_or(true)
+            });
+
+        if can_parallel {
+            use rayon::prelude::*;
+            let (vp_w, vp_h) = mango_css::get_current_viewport();
+            let fixed_cb = box_node.fixed_containing_block;
+            box_node.children.par_iter_mut().for_each(|child| {
+                mango_css::set_current_viewport(vp_w, vp_h);
+                format_independent_child(
+                    child,
+                    &container_dims,
+                    &child_cb,
+                    box_traps_fixed,
+                    fixed_cb,
+                );
+            });
+
+            for child in box_node.children.iter_mut() {
+                // Margin collapsing with previous sibling (CSS 2.1 §8.3.1)
+                let parent_has_top_strut = container_dims.border.top > 0.0
+                    || container_dims.padding.top > 0.0
+                    || box_establishes_bfc;
+                let curr_margin_top = if child.trimmed_margins.top {
+                    child.dimensions.margin.top = 0.0;
+                    0.0
+                } else if in_flow_count == 0 && !parent_has_top_strut {
+                    let collapsed = collapsed_margin_top_for_box(child, &container_dims);
+                    child.dimensions.margin.top = collapsed;
+                    collapsed
+                } else {
+                    child.dimensions.margin.top
+                };
+
+                let is_empty_collapsing = is_empty_block_collapsing_through(child);
+
+                if in_flow_count > 0 {
+                    let collapsed_margin = collapse_margins(prev_margin_bottom, curr_margin_top);
+                    if !is_empty_collapsing {
+                        cursor_y += collapsed_margin;
+                    }
+                } else if parent_has_top_strut {
+                    if !is_empty_collapsing {
+                        cursor_y += curr_margin_top;
+                    }
+                } else {
+                    let parent_has_top_trim = box_node
+                        .style
+                        .as_ref()
+                        .map(|s| {
+                            let mt = s.margin_trim();
+                            mt.split_whitespace().any(|t| t == "block" || t == "block-start")
+                        })
+                        .unwrap_or(false);
+                    if !parent_has_top_trim {
+                        let collapsed =
+                            collapse_margins(box_node.dimensions.margin.top, curr_margin_top);
+                        let diff = collapsed - box_node.dimensions.margin.top;
+                        if diff > 0.0 {
+                            box_node.dimensions.margin.top = collapsed;
+                            box_node.dimensions.content.origin.y += diff;
+                            container_dims.content.origin.y = box_node.dimensions.content.origin.y;
+                        }
+                    }
+                    cursor_y = box_node.dimensions.content.origin.y;
+                }
+                in_flow_count += 1;
+
+                let child_offset_y = if is_empty_collapsing {
+                    if in_flow_count > 1 {
+                        collapse_margins(prev_margin_bottom, curr_margin_top)
+                    } else if parent_has_top_strut {
+                        curr_margin_top
+                    } else {
+                        0.0
+                    }
+                } else {
+                    0.0
+                };
+                let target_child_y = cursor_y
+                    + child_offset_y
+                    + child.dimensions.border.top
+                    + child.dimensions.padding.top;
+                let dy = target_child_y - child.dimensions.content.origin.y;
+                if dy != 0.0 {
+                    translate_box(child, 0.0, dy);
+                }
+
+                let in_flow_bottom = child.dimensions.border_box().bottom();
+
+                let child_pos = child
+                    .style
+                    .as_ref()
+                    .map(|s| s.position)
+                    .unwrap_or(Position::Static);
+                if child_pos == Position::Relative {
+                    apply_relative_offset(child, &container_dims);
+                }
+
+                cursor_y = in_flow_bottom;
+                if child.trimmed_margins.bottom {
+                    child.dimensions.margin.bottom = 0.0;
+                }
+                prev_margin_bottom = child.dimensions.margin.bottom;
+            }
+        } else {
+            for child in box_node.children.iter_mut() {
             if box_traps_fixed {
                 child.fixed_containing_block = Some(box_node.dimensions);
             } else if box_node.fixed_containing_block.is_some() {
@@ -843,6 +1058,7 @@ pub(crate) fn layout_block_children(
                 prev_margin_bottom = child.dimensions.margin.bottom;
             }
         }
+    }
 
         if is_vert_wm
             && box_node
