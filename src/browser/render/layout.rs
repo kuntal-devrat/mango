@@ -6,7 +6,10 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use mango_core::{Color, Size};
 use mango_css::computed::ComputedStyle;
 use mango_html::parse_html;
-use mango_layout::{extract_style_elements, layout_document_with_style_index};
+use mango_layout::{
+    build_style_tree_with_cached_index, extract_style_elements, layout_document_with_style_index,
+    layout_styled_document_ref, BoxType, LayoutBox,
+};
 
 use super::super::BrowserChrome;
 use super::super::types::DocumentView;
@@ -272,8 +275,10 @@ impl BrowserChrome {
 
         // Build or reuse the page stylesheet index. External rules are retained in
         // the cache across DOM mutations; embedded sheets are merged when styles change.
+        let doc_version = self.document_view().version;
         let style_version = self.document_view().style_version;
         let viewport_key = (self.width, self.height);
+        let mut style_index_rebuilt = false;
         if self.style_index_cache.is_none()
             || self.style_index_version != style_version
             || self.style_index_viewport != viewport_key
@@ -318,6 +323,7 @@ impl BrowserChrome {
             }
             self.style_index_version = style_version;
             self.style_index_viewport = viewport_key;
+            style_index_rebuilt = true;
         }
 
         let style_index = Arc::clone(self.style_index_cache.as_ref().unwrap());
@@ -326,6 +332,32 @@ impl BrowserChrome {
             let document = (*self.document_view()).clone();
             self.async_layout.request(document, style_index, viewport);
             return;
+        }
+
+        let mut env = mango_css::current_media_environment();
+        env.viewport_width = viewport.width;
+        env.viewport_height = viewport.height;
+
+        let needs_restyle = style_index_rebuilt
+            || self.styled_tree_cache.is_none()
+            || self.styled_tree_dom_version != doc_version
+            || self.styled_tree_style_version != style_version
+            || self.styled_tree_viewport != viewport_key;
+
+        if needs_restyle {
+            let t_style_start = std::time::Instant::now();
+            let styled_root = {
+                let doc = self.document_view();
+                build_style_tree_with_cached_index(&doc, style_index.index(), &env)
+            };
+            log::debug!(
+                "[LAYOUT TIMING] restyle took {:?}",
+                t_style_start.elapsed()
+            );
+            self.styled_tree_cache = styled_root.map(Arc::new);
+            self.styled_tree_dom_version = doc_version;
+            self.styled_tree_style_version = style_version;
+            self.styled_tree_viewport = viewport_key;
         }
 
         // Do not retain the previous full-page representation while building
@@ -342,8 +374,11 @@ impl BrowserChrome {
         let (root_box, page_dl, canvas_color) = {
             let rss_before_layout = process_rss_kib();
             let doc = self.document_view();
-            let (root_box, page_dl) =
-                layout_document_with_style_index(&doc, &style_index, viewport);
+            let (root_box, page_dl) = if let Some(ref styled_root) = self.styled_tree_cache {
+                layout_styled_document_ref(&doc, styled_root, &env, 0.0, 0.0)
+            } else {
+                (LayoutBox::new(BoxType::BlockNode, None), mango_paint::DisplayList::new())
+            };
             log::debug!(
                 "[LAYOUT RSS] tree start={} KiB complete={} KiB",
                 rss_before_layout,

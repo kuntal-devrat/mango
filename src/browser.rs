@@ -101,6 +101,12 @@ pub struct BrowserChrome {
     pub(crate) style_index_cache: Option<Arc<mango_layout::PageStyleIndex>>,
     pub(crate) style_index_version: u64,
     pub(crate) style_index_viewport: (u32, u32),
+    /// Cached styled tree of the active document. Kept across reflows when
+    /// DOM mutations, styles, and viewport haven't changed.
+    pub(crate) styled_tree_cache: Option<Arc<mango_layout::StyledNode>>,
+    pub(crate) styled_tree_dom_version: u64,
+    pub(crate) styled_tree_style_version: u64,
+    pub(crate) styled_tree_viewport: (u32, u32),
     /// DOM/style changes requested during a JS turn. The UI loop flushes this
     /// once after script and animation work instead of relayouting per callback.
     pub(crate) layout_pending: bool,
@@ -292,6 +298,10 @@ impl BrowserChrome {
             style_index_cache: None,
             style_index_version: u64::MAX,
             style_index_viewport: (0, 0),
+            styled_tree_cache: None,
+            styled_tree_dom_version: u64::MAX,
+            styled_tree_style_version: u64::MAX,
+            styled_tree_viewport: (0, 0),
             layout_pending: false,
             async_layout: render::layout::AsyncLayoutCoordinator::new(),
             scroll_y: 0.0,

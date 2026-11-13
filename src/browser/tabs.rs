@@ -37,6 +37,10 @@ impl BrowserChrome {
         self.style_index_cache = None;
         self.style_index_version = u64::MAX;
         self.style_index_viewport = (0, 0);
+        self.styled_tree_cache = None;
+        self.styled_tree_dom_version = u64::MAX;
+        self.styled_tree_style_version = u64::MAX;
+        self.styled_tree_viewport = (0, 0);
         if let Some(ref renderer) = self.renderer_actor {
             renderer.set_visibility(false);
         }
@@ -51,6 +55,7 @@ impl BrowserChrome {
                 base_url: self.base_url.take(),
                 cached_stylesheets: std::mem::take(&mut self.cached_stylesheets),
                 root_box: self.root_box.take(),
+                styled_tree_cache: self.styled_tree_cache.take(),
                 js_runtime: self.js_runtime.take(),
                 style_snapshot: std::mem::take(&mut self.style_snapshot),
                 focused_control: self.focused_control.take(),
@@ -94,6 +99,10 @@ impl BrowserChrome {
                 self.style_index_cache = None;
                 self.style_index_version = u64::MAX;
                 self.style_index_viewport = (0, 0);
+                self.styled_tree_cache = contents.styled_tree_cache;
+                self.styled_tree_dom_version = u64::MAX;
+                self.styled_tree_style_version = u64::MAX;
+                self.styled_tree_viewport = (0, 0);
                 self.root_box = contents.root_box;
                 self.js_runtime = contents.js_runtime;
                 self.style_snapshot = contents.style_snapshot;

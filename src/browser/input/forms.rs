@@ -241,6 +241,9 @@ impl BrowserChrome {
                     self.status_text = "Radio option selected".to_string();
                 }
 
+                self.style_index_cache = None;
+                self.styled_tree_cache = None;
+
                 self.fire_dom_event(node_id, "input");
                 self.fire_dom_event(node_id, "change");
                 self.relayout();

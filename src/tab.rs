@@ -24,6 +24,7 @@ pub struct TabWebContents {
     pub base_url: Option<mango_net::Url>,
     pub cached_stylesheets: Vec<mango_css::Stylesheet>,
     pub root_box: Option<mango_layout::box_tree::LayoutBox>,
+    pub styled_tree_cache: Option<std::sync::Arc<mango_layout::StyledNode>>,
     pub js_runtime: Option<mango_js::JsRuntime>,
     pub style_snapshot: std::collections::HashMap<u32, std::sync::Arc<mango_css::ComputedStyle>>,
     pub focused_control: Option<mango_html::dom::NodeId>,

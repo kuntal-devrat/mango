@@ -132,24 +132,32 @@ impl BrowserChrome {
     /// Sets the currently hovered DOM element and its ancestors.
     /// Returns `true` if the hovered element chain changed.
     pub fn set_hover_node(&mut self, node_id: Option<mango_html::dom::NodeId>) -> bool {
-        if let Some(ref mut rt) = self.js_runtime {
+        let changed = if let Some(ref mut rt) = self.js_runtime {
             rt.set_hover_state(node_id)
         } else if let Some(ref mut doc) = self.cached_document {
             doc.set_hovered_node(node_id)
         } else {
             false
+        };
+        if changed {
+            self.styled_tree_cache = None;
         }
+        changed
     }
 
     /// Sets the currently active (mouse pressed) DOM element and its ancestors.
     /// Returns `true` if the active element chain changed.
     pub fn set_active_node(&mut self, node_id: Option<mango_html::dom::NodeId>) -> bool {
-        if let Some(ref mut rt) = self.js_runtime {
+        let changed = if let Some(ref mut rt) = self.js_runtime {
             rt.set_active_state(node_id)
         } else if let Some(ref mut doc) = self.cached_document {
             doc.set_active_node(node_id)
         } else {
             false
+        };
+        if changed {
+            self.styled_tree_cache = None;
         }
+        changed
     }
 }
