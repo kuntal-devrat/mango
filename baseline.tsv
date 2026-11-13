@@ -1,0 +1,6 @@
+# metric	min_ms	avg_ms	allocs	kib
+load	230.8023	242.1920	1307679	493889
+relayout	139.8950	143.9397	614656	371294
+display_list	10.5423	11.6799	55	2732
+anim_tick	0.0000	0.0000	0	0
+scroll	0.0000	0.0000	0	0
