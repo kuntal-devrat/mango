@@ -100,6 +100,10 @@ pub struct ElementData {
     pub template_contents: Option<NodeId>,
     pub is_hovered: bool,
     pub is_active: bool,
+    /// Precomputed Atom hash of the element's id attribute for O(1) Bloom filter insertion.
+    pub id_hash: Option<u32>,
+    /// Precomputed Atom hashes of the element's class names for O(1) Bloom filter insertion.
+    pub class_hashes: smallvec::SmallVec<[u32; 4]>,
 }
 
 impl ElementData {
@@ -111,7 +115,7 @@ impl ElementData {
         K: Into<Atom>,
         V: Into<String>,
     {
-        Self {
+        let mut data = Self {
             tag_name: tag_name.into(),
             attributes: attributes
                 .into_iter()
@@ -125,7 +129,23 @@ impl ElementData {
             template_contents: None,
             is_hovered: false,
             is_active: false,
+            id_hash: None,
+            class_hashes: smallvec::SmallVec::new(),
+        };
+        data.refresh_selector_hashes();
+        data
+    }
+
+    /// Precomputes and caches 32-bit atom hashes for `id` and `class` attributes to eliminate
+    /// string scanning and atom pool contention during CSS cascade matching and Bloom filtering.
+    #[inline]
+    pub fn refresh_selector_hashes(&mut self) {
+        self.id_hash = self.id().map(|id| Atom::from(id).precomputed_hash());
+        let mut hashes = smallvec::SmallVec::new();
+        for class in self.classes() {
+            hashes.push(Atom::from(class).precomputed_hash());
         }
+        self.class_hashes = hashes;
     }
 
     /// Returns whether the element is hovered.

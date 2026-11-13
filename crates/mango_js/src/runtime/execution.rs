@@ -643,12 +643,21 @@ impl JsRuntime {
 
     /// Returns true if there are pending timers.
     pub fn has_pending_timers(&self) -> bool {
-        self.event_loop.borrow().has_pending_timers()
+        self.event_loop.borrow().has_pending_timers() || self.has_pending_animation_frames()
     }
 
-    /// Returns the earliest deadline when a timer or background task needs execution.
+    /// Returns the earliest deadline when a timer, animation frame, or background task needs execution.
     pub fn next_timer_deadline(&self) -> Option<std::time::Instant> {
-        self.event_loop.borrow().next_deadline()
+        let timer_deadline = self.event_loop.borrow().next_deadline();
+        if self.has_pending_animation_frames() {
+            let raf_deadline = std::time::Instant::now() + std::time::Duration::from_millis(16);
+            match timer_deadline {
+                Some(td) => Some(td.min(raf_deadline)),
+                None => Some(raf_deadline),
+            }
+        } else {
+            timer_deadline
+        }
     }
 
     /// Returns the V8 heap usage in bytes, for tab memory accounting.

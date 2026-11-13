@@ -49,6 +49,20 @@ impl Atom {
     pub fn as_bytes(&self) -> &[u8] {
         self.as_str().as_bytes()
     }
+
+    /// Returns the precomputed 32-bit hash for Bloom filter element and selector matching.
+    #[inline]
+    pub fn precomputed_hash(&self) -> u32 {
+        use precomputed_hash::PrecomputedHash;
+        self.0.precomputed_hash()
+    }
+}
+
+impl precomputed_hash::PrecomputedHash for Atom {
+    #[inline]
+    fn precomputed_hash(&self) -> u32 {
+        self.0.precomputed_hash()
+    }
 }
 
 impl Deref for Atom {

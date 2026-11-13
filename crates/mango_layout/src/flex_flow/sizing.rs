@@ -438,20 +438,28 @@ pub fn resolve_item_main_size(
     (explicit_main, is_main_explicit)
 }
 
-pub(crate) fn measure_flex_child_intrinsic_height(
-    child: &LayoutBox,
+pub(crate) fn measure_flex_child_intrinsic_height_mut(
+    child: &mut LayoutBox,
     cross_size: f32,
     c_fs: f32,
     c_root_fs: f32,
     container_height: f32,
 ) -> f32 {
-    let mut temp_child = child.clone();
-    if let Some(s) = &temp_child.style {
-        let mut new_style = (**s).clone();
-        new_style.min_height = Length::Auto;
-        new_style.max_height = Length::Auto;
-        temp_child.style = Some(std::sync::Arc::new(new_style));
-    }
+    let orig_style = if let Some(s) = &child.style {
+        if s.min_height != Length::Auto || s.max_height != Length::Auto {
+            let mut new_style = (**s).clone();
+            new_style.min_height = Length::Auto;
+            new_style.max_height = Length::Auto;
+            let orig = child.style.clone();
+            child.style = Some(std::sync::Arc::new(new_style));
+            Some(orig)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     let item_w = if let Some(s) = child.style.as_ref()
         && s.width != Length::Auto
     {
@@ -460,11 +468,33 @@ pub(crate) fn measure_flex_child_intrinsic_height(
     } else {
         cross_size
     };
-    temp_child.dimensions.content.size.width = item_w;
+    child.dimensions.content.size.width = item_w;
     let item_cb = Dimensions::new(Rect::new(0.0, 0.0, item_w, 0.0));
     let mut item_float_ctx = FloatContext::new();
-    layout_flex_item(&mut temp_child, &item_cb, &mut item_float_ctx, c_fs);
-    temp_child.dimensions.content.size.height
+    layout_flex_item(child, &item_cb, &mut item_float_ctx, c_fs);
+    let h = child.dimensions.content.size.height;
+
+    if let Some(orig) = orig_style {
+        child.style = orig;
+    }
+    h
+}
+
+pub(crate) fn measure_flex_child_intrinsic_height(
+    child: &LayoutBox,
+    cross_size: f32,
+    c_fs: f32,
+    c_root_fs: f32,
+    container_height: f32,
+) -> f32 {
+    let mut temp_child = child.clone();
+    measure_flex_child_intrinsic_height_mut(
+        &mut temp_child,
+        cross_size,
+        c_fs,
+        c_root_fs,
+        container_height,
+    )
 }
 
 pub use super::limits::resolve_item_base_and_limits;

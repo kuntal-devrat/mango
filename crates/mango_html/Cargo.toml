@@ -10,3 +10,4 @@ encoding_rs.workspace = true
 log.workspace = true
 html5ever.workspace = true
 bitflags.workspace = true
+smallvec.workspace = true

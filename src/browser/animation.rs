@@ -239,9 +239,14 @@ impl BrowserChrome {
         }
     }
 
-    /// Returns whether any CSS transitions, animations, or smooth scrolling are active.
+    /// Returns whether any CSS transitions, animations, smooth scrolling, or rAF frames are active.
     pub fn is_animating(&self) -> bool {
-        self.anim_state.is_animating() || self.smooth_scroll.as_ref().is_some_and(|s| s.active)
+        self.anim_state.is_animating()
+            || self.smooth_scroll.as_ref().is_some_and(|s| s.active)
+            || self
+                .js_runtime
+                .as_ref()
+                .is_some_and(|rt| rt.has_pending_animation_frames())
     }
 
     /// Returns a reference to the active CSS animation state.

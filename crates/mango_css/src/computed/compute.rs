@@ -59,16 +59,15 @@ pub fn compute_style_with_shadow_and_part_indexes(
     part_indexes: &[&crate::cascade::RuleIndex],
     parent_style: Option<&ComputedStyle>,
 ) -> ComputedStyle {
-    let (cascaded, important_props) =
-        crate::cascade::resolve_cascade_with_shadow_and_part_indexes_and_parent_details(
-            node_id,
-            doc,
-            author_index,
-            shadow_index,
-            part_indexes,
-            parent_style.map(|p| p.writing_mode),
-            parent_style.map(|p| p.direction),
-        );
+    let cascaded = crate::cascade::resolve_cascade_declarations(
+        node_id,
+        doc,
+        author_index,
+        shadow_index,
+        part_indexes,
+        parent_style.map(|p| p.writing_mode),
+        parent_style.map(|p| p.direction),
+    );
     let mut style = ComputedStyle::default();
 
     // ── 1. Inherited properties: start with parent values if available ──
@@ -150,8 +149,8 @@ pub fn compute_style_with_shadow_and_part_indexes(
     }
 
     // Collect custom properties defined directly on this element
-    let mut custom_props = Vec::new();
-    for (prop, val) in &cascaded {
+    let mut custom_props = smallvec::SmallVec::<[(&str, &Value); 4]>::new();
+    for (prop, val) in cascaded.iter() {
         if prop.starts_with("--") {
             let non_inherited = author_index
                 .property_rules
@@ -161,7 +160,7 @@ pub fn compute_style_with_shadow_and_part_indexes(
             if non_inherited {
                 style
                     .local_custom_properties
-                    .insert(prop.clone(), val.clone());
+                    .insert(prop.to_string(), val.clone());
             } else {
                 custom_props.push((prop, val));
             }
@@ -170,7 +169,7 @@ pub fn compute_style_with_shadow_and_part_indexes(
     if !custom_props.is_empty() {
         let cp = Arc::make_mut(&mut style.custom_properties);
         for (prop, val) in custom_props {
-            cp.insert(prop.clone(), val.clone());
+            cp.insert(prop.to_string(), val.clone());
         }
     }
 
@@ -215,27 +214,20 @@ pub fn compute_style_with_shadow_and_part_indexes(
     }
 
     // Pre-resolve custom property var(--*) references in cascaded declarations.
-    //
-    // Almost no declaration on a typical page is a custom property or references
-    // var(), so the resolved map would be an exact copy of the cascade result.
-    // Copying it duplicated every declaration (string key plus value clone) for
-    // every element; when nothing needs resolving the cascade map is reused
-    // instead. Anything that *does* contain custom properties still goes through
-    // the resolving copy below.
-    let mut cascaded = cascaded;
     let needs_var_pass = cascaded
         .iter()
         .any(|(prop, val)| prop.starts_with("--") || value_has_vars(val));
-    let mut visited = HashSet::new();
-    let mut resolved_cascaded: HashMap<String, Value> = if needs_var_pass {
+    let mut resolved_cascaded_opt: Option<HashMap<String, Value>> = None;
+    if needs_var_pass {
         let mut resolved: HashMap<String, Value> = HashMap::with_capacity(cascaded.len());
-        for (prop, val) in &cascaded {
+        let mut visited = HashSet::new();
+        for (prop, val) in cascaded.iter() {
             if prop.starts_with("--") {
-                resolved.insert(prop.clone(), val.clone());
+                resolved.insert(prop.to_string(), val.clone());
                 continue;
             }
             if !value_has_vars(val) {
-                resolved.insert(prop.clone(), val.clone());
+                resolved.insert(prop.to_string(), val.clone());
             } else {
                 visited.clear();
                 let resolved_val = if style.local_custom_properties.is_empty() {
@@ -249,26 +241,18 @@ pub fn compute_style_with_shadow_and_part_indexes(
                     )
                 };
                 if let Some(resolved_val) = resolved_val {
-                    resolved.insert(prop.clone(), resolved_val);
+                    resolved.insert(prop.to_string(), resolved_val);
                 } else {
-                    // CSS Custom Properties Level 1 § 3.2: If a custom property cannot be resolved
-                    // (e.g. references an unset variable without a fallback, or has a cycle),
-                    // the declaration is invalid at computed-value time, which resolves as 'unset'.
-                    resolved.insert(prop.clone(), Value::Keyword("unset".to_string()));
+                    resolved.insert(prop.to_string(), Value::Keyword("unset".to_string()));
                 }
             }
         }
-        resolved
+        expand_deferred_shorthands(&mut resolved);
+        apply_cascaded_properties(&mut style, &resolved, parent_style);
+        resolved_cascaded_opt = Some(resolved);
     } else {
-        // Left empty on purpose: the custom-property re-resolution pass further
-        // below only acts on declarations this branch has proven absent, so an
-        // empty map is equivalent to iterating the original entries.
-        std::mem::take(&mut cascaded)
-    };
-
-    expand_deferred_shorthands(&mut resolved_cascaded);
-
-    apply_cascaded_properties(&mut style, &resolved_cascaded, parent_style);
+        apply_cascaded_properties(&mut style, &cascaded, parent_style);
+    }
 
     // Apply keyframe animation styles
     // Per CSS Cascade 4 § 3, animation declarations are overridden by !important author declarations.
@@ -289,7 +273,7 @@ pub fn compute_style_with_shadow_and_part_indexes(
             let kf = crate::animation::Keyframes::from_rule(&kf_reg.keyframes);
             Some(kf.sample_with_composition(
                 progress,
-                Some(&resolved_cascaded),
+                resolved_cascaded_opt.as_ref(),
                 anim.composition,
                 parent_style,
             ))
@@ -298,7 +282,7 @@ pub fn compute_style_with_shadow_and_part_indexes(
                 let kf = crate::animation::Keyframes::from_rule(&kf_reg.keyframes);
                 kf.sample_with_composition(
                     progress,
-                    Some(&resolved_cascaded),
+                    resolved_cascaded_opt.as_ref(),
                     anim.composition,
                     parent_style,
                 )
@@ -308,7 +292,7 @@ pub fn compute_style_with_shadow_and_part_indexes(
         };
 
         if let Some(mut decls) = decls_opt {
-            decls.retain(|prop, _| !important_props.contains(prop));
+            decls.retain(|prop, _| !cascaded.is_important(prop));
             for (k, v) in &decls {
                 if k.starts_with("--") {
                     animated_custom_props = true;
@@ -323,7 +307,8 @@ pub fn compute_style_with_shadow_and_part_indexes(
 
     if animated_custom_props {
         let mut re_resolved = HashMap::new();
-        for (prop, val) in &cascaded {
+        let mut visited = HashSet::new();
+        for (prop, val) in cascaded.iter() {
             if !prop.starts_with("--") && value_has_vars(val) {
                 visited.clear();
                 let resolved = if style.local_custom_properties.is_empty() {
@@ -337,7 +322,7 @@ pub fn compute_style_with_shadow_and_part_indexes(
                     )
                 };
                 if let Some(res) = resolved {
-                    re_resolved.insert(prop.clone(), res);
+                    re_resolved.insert(prop.to_string(), res);
                 }
             }
         }
@@ -391,7 +376,7 @@ pub fn compute_pseudo_style_with_shadow_index(
         return None;
     }
 
-    let cascaded = crate::cascade::resolve_pseudo_element_cascade_with_shadow_index(
+    let cascaded = crate::cascade::resolve_pseudo_element_cascade_declarations(
         node_id,
         doc,
         author_index,
@@ -428,26 +413,31 @@ pub fn compute_pseudo_style_with_shadow_index(
         ..Default::default()
     };
 
-    let mut resolved_cascaded: HashMap<String, Value> = HashMap::with_capacity(cascaded.len());
-    let mut visited = HashSet::new();
-    for (prop, val) in &cascaded {
-        if prop.starts_with("--") {
-            resolved_cascaded.insert(prop.clone(), val.clone());
-            continue;
+    let needs_var_pass = cascaded
+        .iter()
+        .any(|(prop, val)| prop.starts_with("--") || value_has_vars(val));
+    if needs_var_pass {
+        let mut resolved_cascaded: HashMap<String, Value> = HashMap::with_capacity(cascaded.len());
+        let mut visited = HashSet::new();
+        for (prop, val) in cascaded.iter() {
+            if prop.starts_with("--") {
+                resolved_cascaded.insert(prop.to_string(), val.clone());
+                continue;
+            }
+            if !value_has_vars(val) {
+                resolved_cascaded.insert(prop.to_string(), val.clone());
+            } else {
+                visited.clear();
+                let resolved_val = resolve_value_vars(val, &style.custom_properties, &mut visited)
+                    .unwrap_or_else(|| val.clone());
+                resolved_cascaded.insert(prop.to_string(), resolved_val);
+            }
         }
-        if !value_has_vars(val) {
-            resolved_cascaded.insert(prop.clone(), val.clone());
-        } else {
-            visited.clear();
-            let resolved_val = resolve_value_vars(val, &style.custom_properties, &mut visited)
-                .unwrap_or_else(|| val.clone());
-            resolved_cascaded.insert(prop.clone(), resolved_val);
-        }
+        expand_deferred_shorthands(&mut resolved_cascaded);
+        apply_cascaded_properties(&mut style, &resolved_cascaded, Some(host_style));
+    } else {
+        apply_cascaded_properties(&mut style, &cascaded, Some(host_style));
     }
-
-    expand_deferred_shorthands(&mut resolved_cascaded);
-
-    apply_cascaded_properties(&mut style, &resolved_cascaded, Some(host_style));
     Some(style)
 }
 

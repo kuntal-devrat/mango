@@ -276,25 +276,25 @@ impl<'a> RuleIndex<'a> {
 
     /// Collects candidate style rules that could match the given element node.
     pub fn collect_matches_for_node(
-        &self,
+        &'a self,
         node_id: NodeId,
         doc: &Document,
         elem: &ElementData,
         source_order: &mut usize,
-        out: &mut Vec<MatchedDeclaration>,
+        out: &mut smallvec::SmallVec<[MatchedDeclaration<'a>; 32]>,
     ) {
         super::matching::collect_matches_for_node(self, node_id, doc, elem, source_order, out);
     }
 
     /// Collects candidate style rules with an existing precomputed ancestor bloom filter.
     pub fn collect_matches_for_node_with_filter(
-        &self,
+        &'a self,
         node_id: NodeId,
         doc: &Document,
         elem: &ElementData,
         source_order: &mut usize,
         filter: Option<&selectors::bloom::BloomFilter>,
-        out: &mut Vec<MatchedDeclaration>,
+        out: &mut smallvec::SmallVec<[MatchedDeclaration<'a>; 32]>,
     ) {
         super::matching::collect_matches_for_node_with_filter(
             self,
@@ -309,23 +309,23 @@ impl<'a> RuleIndex<'a> {
 
     /// Collects candidate ::part() rules from an outer document stylesheet that match the target node.
     pub fn collect_part_matches_for_node(
-        &self,
+        &'a self,
         node_id: NodeId,
         doc: &Document,
         source_order: &mut usize,
-        out: &mut Vec<MatchedDeclaration>,
+        out: &mut smallvec::SmallVec<[MatchedDeclaration<'a>; 32]>,
     ) {
         super::matching::collect_part_matches_for_node(self, node_id, doc, source_order, out);
     }
 
     /// Collects candidate rules for a pseudo-element on the target node using indexed buckets.
     pub fn collect_pseudo_matches_for_node(
-        &self,
+        &'a self,
         node_id: NodeId,
         doc: &Document,
         pseudo: &str,
         source_order: &mut usize,
-        out: &mut Vec<MatchedDeclaration>,
+        out: &mut smallvec::SmallVec<[MatchedDeclaration<'a>; 32]>,
     ) {
         super::matching::collect_pseudo_matches_for_node(
             self,

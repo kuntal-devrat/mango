@@ -1,6 +1,7 @@
 //! Cascade priority resolution and style aggregation.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use mango_html::dom::{Document, NodeData, NodeId};
 
@@ -10,7 +11,7 @@ use crate::values::{Direction, Value, WritingMode};
 
 use super::hints::collect_presentational_hints;
 use super::rule_index::RuleIndex;
-use super::types::{MatchedDeclaration, Origin, compare_layer_paths};
+use super::types::{CascadedDeclarations, MatchedDeclaration, Origin, compare_layer_paths};
 use super::user_agent::user_agent_stylesheet;
 
 /// The cached global User-Agent RuleIndex.
@@ -77,20 +78,22 @@ pub fn resolve_cascade_with_shadow_and_part_index_details(
 
 /// Resolves all specified property values with author index, optional shadow index, multiple outer part indexes,
 /// and parent writing-mode / direction context for accurate logical property canonicalization.
-pub fn resolve_cascade_with_shadow_and_part_indexes_and_parent_details(
+/// Resolves all specified property values into a zero-allocation `CascadedDeclarations` container.
+pub fn resolve_cascade_declarations<'a>(
     node_id: NodeId,
     doc: &Document,
-    author_index: &RuleIndex,
-    shadow_index: Option<&RuleIndex>,
-    part_indexes: &[&RuleIndex],
+    author_index: &'a RuleIndex<'a>,
+    shadow_index: Option<&'a RuleIndex<'a>>,
+    part_indexes: &[&'a RuleIndex<'a>],
     parent_wm: Option<WritingMode>,
     parent_dir: Option<Direction>,
-) -> (HashMap<String, Value>, std::collections::HashSet<String>) {
-    let mut matched_decls: Vec<MatchedDeclaration> = Vec::new();
+) -> CascadedDeclarations<'a> {
+    let mut matched_decls: smallvec::SmallVec<[MatchedDeclaration<'a>; 32]> =
+        smallvec::SmallVec::new();
     let mut source_order = 0;
 
     let Some(node) = doc.get(node_id) else {
-        return (HashMap::new(), std::collections::HashSet::new());
+        return CascadedDeclarations::new();
     };
 
     if let NodeData::Element(elem) = &node.data {
@@ -171,11 +174,11 @@ pub fn resolve_cascade_with_shadow_and_part_indexes_and_parent_details(
                     for expanded in decl.expand_shorthand() {
                         source_order += 1;
                         matched_decls.push(MatchedDeclaration {
-                            declaration: expanded,
+                            declaration: std::borrow::Cow::Owned(expanded),
                             specificity: Specificity(1, 0, 0),
                             origin: Origin::Inline,
                             source_order,
-                            layer_path: std::sync::Arc::from([]),
+                            layer_path: std::borrow::Cow::Borrowed(&[]),
                             rule_id: inline_rule_id,
                             scope_proximity: None,
                         });
@@ -183,11 +186,11 @@ pub fn resolve_cascade_with_shadow_and_part_indexes_and_parent_details(
                 } else {
                     source_order += 1;
                     matched_decls.push(MatchedDeclaration {
-                        declaration: decl,
+                        declaration: std::borrow::Cow::Owned(decl),
                         specificity: Specificity(1, 0, 0),
                         origin: Origin::Inline,
                         source_order,
-                        layer_path: std::sync::Arc::from([]),
+                        layer_path: std::borrow::Cow::Borrowed(&[]),
                         rule_id: inline_rule_id,
                         scope_proximity: None,
                     });
@@ -197,12 +200,33 @@ pub fn resolve_cascade_with_shadow_and_part_indexes_and_parent_details(
     }
 
     if matched_decls.is_empty() {
-        return (HashMap::new(), std::collections::HashSet::new());
+        return CascadedDeclarations::new();
     }
     matched_decls.sort_by(|a, b| a.compare_cascade(b));
     let (wm, dir) =
         resolve_writing_mode_and_direction(node_id, doc, &matched_decls, parent_wm, parent_dir);
-    resolve_matched_declarations_with_importance(&matched_decls, wm, dir)
+    resolve_matched_declarations_into_cascaded(matched_decls, wm, dir)
+}
+
+pub fn resolve_cascade_with_shadow_and_part_indexes_and_parent_details(
+    node_id: NodeId,
+    doc: &Document,
+    author_index: &RuleIndex,
+    shadow_index: Option<&RuleIndex>,
+    part_indexes: &[&RuleIndex],
+    parent_wm: Option<WritingMode>,
+    parent_dir: Option<Direction>,
+) -> (HashMap<String, Value>, std::collections::HashSet<String>) {
+    let cascaded = resolve_cascade_declarations(
+        node_id,
+        doc,
+        author_index,
+        shadow_index,
+        part_indexes,
+        parent_wm,
+        parent_dir,
+    );
+    cascaded.to_map_and_set()
 }
 
 /// Resolves all specified property values with author index, optional shadow index, and multiple outer part indexes.
@@ -316,15 +340,6 @@ fn resolve_writing_mode_and_direction(
     }
 
     (wm, dir)
-}
-
-fn resolve_matched_declarations(matched_decls: &[MatchedDeclaration]) -> HashMap<String, Value> {
-    resolve_matched_declarations_with_importance(
-        matched_decls,
-        WritingMode::HorizontalTb,
-        Direction::Ltr,
-    )
-    .0
 }
 
 fn map_logical_side(side: &str, wm: WritingMode, dir: Direction) -> &'static str {
@@ -469,6 +484,59 @@ fn canonical_property_name(name: &str, wm: WritingMode, dir: Direction) -> &str 
     }
 }
 
+fn resolve_matched_declarations_into_cascaded<'a>(
+    matched_decls: smallvec::SmallVec<[MatchedDeclaration<'a>; 32]>,
+    wm: WritingMode,
+    dir: Direction,
+) -> CascadedDeclarations<'a> {
+    if matched_decls.is_empty() {
+        return CascadedDeclarations::new();
+    }
+
+    let has_revert = matched_decls.iter().any(|m| match &m.declaration.value {
+        Value::Keyword(k) => {
+            k.eq_ignore_ascii_case("revert")
+                || k.eq_ignore_ascii_case("revert-layer")
+                || k.eq_ignore_ascii_case("revert-rule")
+        }
+        _ => false,
+    });
+
+    if !has_revert {
+        let mut cascaded = CascadedDeclarations::new();
+        let mut seen = smallvec::SmallVec::<[smol_str::SmolStr; 24]>::new();
+
+        for matched in matched_decls.iter().rev() {
+            let prop_str = canonical_property_name(&matched.declaration.name, wm, dir);
+            let prop_smol = smol_str::SmolStr::new(prop_str);
+            if seen.contains(&prop_smol) {
+                continue;
+            }
+            seen.push(prop_smol.clone());
+            if matched.declaration.important {
+                cascaded.important.push(prop_smol.clone());
+            }
+            let val = match &matched.declaration {
+                std::borrow::Cow::Borrowed(d) => std::borrow::Cow::Borrowed(&d.value),
+                std::borrow::Cow::Owned(d) => std::borrow::Cow::Owned(d.value.clone()),
+            };
+            cascaded.entries.push((prop_smol, val));
+        }
+
+        return cascaded;
+    }
+
+    let (map, imp) = resolve_matched_declarations_with_importance(&matched_decls, wm, dir);
+    let mut cascaded = CascadedDeclarations::new();
+    for (k, v) in map {
+        cascaded.entries.push((smol_str::SmolStr::new(&k), std::borrow::Cow::Owned(v)));
+    }
+    for k in imp {
+        cascaded.important.push(smol_str::SmolStr::new(&k));
+    }
+    cascaded
+}
+
 fn resolve_matched_declarations_with_importance(
     matched_decls: &[MatchedDeclaration],
     wm: WritingMode,
@@ -571,7 +639,7 @@ fn resolve_matched_declarations_with_importance(
                                     == std::cmp::Ordering::Less
                         });
                         if has_earlier_layer {
-                            skipping_layers.push((decl.origin, decl.layer_path.clone()));
+                            skipping_layers.push((decl.origin, Arc::from(decl.layer_path.as_ref())));
                         } else {
                             skipping_origins |= 1u8 << (decl.origin as u8);
                         }
@@ -614,15 +682,16 @@ pub fn resolve_cascade_with_index(
     resolve_cascade_with_shadow_index(node_id, doc, author_index, None)
 }
 
-/// Resolves pseudo-element cascade matching using the indexed author stylesheet rules and optional shadow index.
-pub fn resolve_pseudo_element_cascade_with_shadow_index(
+/// Resolves pseudo-element cascade matching into a zero-allocation `CascadedDeclarations` container.
+pub fn resolve_pseudo_element_cascade_declarations<'a>(
     node_id: NodeId,
     doc: &Document,
-    author_index: &RuleIndex,
-    shadow_index: Option<&RuleIndex>,
+    author_index: &'a RuleIndex<'a>,
+    shadow_index: Option<&'a RuleIndex<'a>>,
     pseudo: &str,
-) -> HashMap<String, Value> {
-    let mut matched_decls: Vec<MatchedDeclaration> = Vec::new();
+) -> CascadedDeclarations<'a> {
+    let mut matched_decls: smallvec::SmallVec<[MatchedDeclaration<'a>; 32]> =
+        smallvec::SmallVec::new();
     let mut source_order = 0;
 
     if let Some(s_index) = shadow_index {
@@ -658,11 +727,33 @@ pub fn resolve_pseudo_element_cascade_with_shadow_index(
     );
 
     if matched_decls.is_empty() {
-        return HashMap::new();
+        return CascadedDeclarations::new();
     }
 
     matched_decls.sort_by(|a, b| a.compare_cascade(b));
-    resolve_matched_declarations(&matched_decls)
+    resolve_matched_declarations_into_cascaded(
+        matched_decls,
+        WritingMode::HorizontalTb,
+        Direction::Ltr,
+    )
+}
+
+/// Resolves pseudo-element cascade matching using the indexed author stylesheet rules and optional shadow index.
+pub fn resolve_pseudo_element_cascade_with_shadow_index(
+    node_id: NodeId,
+    doc: &Document,
+    author_index: &RuleIndex,
+    shadow_index: Option<&RuleIndex>,
+    pseudo: &str,
+) -> HashMap<String, Value> {
+    let cascaded = resolve_pseudo_element_cascade_declarations(
+        node_id,
+        doc,
+        author_index,
+        shadow_index,
+        pseudo,
+    );
+    cascaded.to_map_and_set().0
 }
 
 /// Resolves pseudo-element cascade matching using the indexed author stylesheet rules.

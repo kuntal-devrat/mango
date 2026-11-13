@@ -1,7 +1,5 @@
 //! Font, text, and typography property application.
 
-use std::collections::HashMap;
-
 use crate::computed::style::ComputedStyle;
 use crate::values::{
     Clear, Direction, Float, FontStyle, FontWeight, JustifyContent, Length, TextAlign,
@@ -12,10 +10,10 @@ use crate::values::{
 /// Pre-applies `font-size` early so subsequent length values (like `em`) can resolve against it.
 pub(crate) fn pre_apply_font_size(
     style: &mut ComputedStyle,
-    resolved_cascaded: &HashMap<String, Value>,
+    resolved_cascaded: &impl crate::cascade::CascadePropertyMap,
     parent_style: Option<&ComputedStyle>,
 ) {
-    if let Some(val) = resolved_cascaded.get("font-size") {
+    if let Some(val) = resolved_cascaded.get_property("font-size") {
         if super::css_wide::apply_css_wide_keyword(style, "font-size", val, parent_style) {
             return;
         }

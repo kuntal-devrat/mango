@@ -1,8 +1,85 @@
-use mango_css::values::Length;
+use mango_css::values::{Display, Float, Length, Position};
 use mango_paint::{FontFamily, FontWeight};
 
 use crate::box_model::BoxType;
 use crate::box_tree::LayoutBox;
+
+fn try_fast_block_intrinsic_height(
+    child: &LayoutBox,
+    _available_w: f32,
+    root_fs: f32,
+) -> Option<f32> {
+    let s = child.style.as_deref()?;
+    if matches!(s.position, Position::Absolute | Position::Fixed)
+        || s.float != Float::None
+        || !matches!(s.display, Display::Block | Display::InlineBlock | Display::FlowRoot)
+    {
+        return None;
+    }
+
+    let mut total_height = 0.0f32;
+    let mut prev_margin_bottom = 0.0f32;
+    let mut is_first = true;
+
+    for c in &child.children {
+        let cs = c.style.as_deref()?;
+        if cs.display == Display::None
+            || matches!(cs.position, Position::Absolute | Position::Fixed)
+        {
+            continue;
+        }
+        if cs.float != Float::None {
+            return None;
+        }
+
+        let pad_v = cs.padding_top.to_px_with_viewport(cs.font_size, root_fs, 0.0, 0.0)
+            + cs.padding_bottom.to_px_with_viewport(cs.font_size, root_fs, 0.0, 0.0);
+        let border_v = cs.border_top_width + cs.border_bottom_width;
+        let margin_top = cs.margin_top.to_px_with_viewport(cs.font_size, root_fs, 0.0, 0.0);
+        let margin_bottom = cs.margin_bottom.to_px_with_viewport(cs.font_size, root_fs, 0.0, 0.0);
+
+        let content_h = match cs.height {
+            Length::Px(px) => px,
+            Length::Auto => {
+                if let Some(_t) = c.text() {
+                    let fam = crate::inline_flow::shaping::font_family_for(cs);
+                    let wt = crate::inline_flow::shaping::font_weight_for(cs);
+                    crate::inline_flow::shaping::used_line_height(cs, fam, wt)
+                } else if c.children.len() == 1 && c.children[0].text().is_some() {
+                    let text_node = &c.children[0];
+                    let text_s = text_node.style.as_deref().unwrap_or(cs);
+                    let fam = crate::inline_flow::shaping::font_family_for(text_s);
+                    let wt = crate::inline_flow::shaping::font_weight_for(text_s);
+                    let lh = crate::inline_flow::shaping::used_line_height(text_s, fam, wt);
+                    let pad_inner = cs.padding_top.to_px_with_viewport(cs.font_size, root_fs, 0.0, 0.0)
+                        + cs.padding_bottom.to_px_with_viewport(cs.font_size, root_fs, 0.0, 0.0);
+                    let border_inner = cs.border_top_width + cs.border_bottom_width;
+                    lh + pad_inner + border_inner
+                } else if c.children.is_empty() {
+                    0.0
+                } else {
+                    return None;
+                }
+            }
+            _ => return None,
+        };
+
+        let collapsed_margin = if is_first {
+            margin_top
+        } else {
+            margin_top.max(prev_margin_bottom)
+        };
+        total_height += collapsed_margin + pad_v + border_v + content_h;
+        prev_margin_bottom = margin_bottom;
+        is_first = false;
+    }
+
+    if !is_first {
+        total_height += prev_margin_bottom;
+    }
+
+    Some(total_height)
+}
 
 /// Intrinsic dimension context stored per leaf node in the Taffy tree.
 #[derive(Clone, Copy, Debug, Default)]
@@ -13,12 +90,13 @@ pub struct LeafContext {
 
 /// Computes the intrinsic content width and height for a flex/grid child item.
 pub(crate) fn compute_child_intrinsic_size(
-    child: &LayoutBox,
+    child: &mut LayoutBox,
     cb_w: f32,
     cb_h: f32,
     container_fs: f32,
 ) -> (f32, f32) {
-    let child_style = child.style.as_deref();
+    let child_style_arc = child.style.clone();
+    let child_style = child_style_arc.as_deref();
     let fs = child_style.map(|s| s.font_size).unwrap_or(container_fs);
     let root_fs = child_style
         .map(|s| s.root_font_size)
@@ -270,7 +348,7 @@ pub(crate) fn compute_child_intrinsic_size(
                     px.max(0.0)
                 };
                 if is_table {
-                    let measured = crate::flex_flow::sizing::measure_flex_child_intrinsic_height(
+                    let measured = crate::flex_flow::sizing::measure_flex_child_intrinsic_height_mut(
                         child, content_w, fs, root_fs, cb_h,
                     );
                     base_px.max(measured)
@@ -283,8 +361,10 @@ pub(crate) fn compute_child_intrinsic_size(
                     fh.max(0.0)
                 } else if child.dimensions.content.size.height > 0.0 {
                     child.dimensions.content.size.height
+                } else if let Some(fast_h) = try_fast_block_intrinsic_height(child, content_w, root_fs) {
+                    fast_h
                 } else if !child.children.is_empty() && child.children.len() <= 10 {
-                    let measured = crate::flex_flow::sizing::measure_flex_child_intrinsic_height(
+                    let measured = crate::flex_flow::sizing::measure_flex_child_intrinsic_height_mut(
                         child, content_w, fs, root_fs, cb_h,
                     );
                     if measured > 0.0 {

@@ -480,19 +480,15 @@ impl<'a> selectors::Element for MangoElement<'a> {
         let mut added = false;
         let tag = elem.tag_name.as_str();
         if tag.bytes().all(|b| !b.is_ascii_uppercase()) {
-            filter.insert_hash(elem.tag_name.0.precomputed_hash());
+            filter.insert_hash(elem.tag_name.precomputed_hash());
             added = true;
         }
-        if let Some(id) = elem.id() {
-            filter.insert_hash(precomputed_hash::PrecomputedHash::precomputed_hash(
-                &string_cache::DefaultAtom::from(id),
-            ));
+        if let Some(id_hash) = elem.id_hash {
+            filter.insert_hash(id_hash);
             added = true;
         }
-        for class in elem.classes() {
-            filter.insert_hash(precomputed_hash::PrecomputedHash::precomputed_hash(
-                &string_cache::DefaultAtom::from(class),
-            ));
+        for &class_hash in &elem.class_hashes {
+            filter.insert_hash(class_hash);
             added = true;
         }
         added

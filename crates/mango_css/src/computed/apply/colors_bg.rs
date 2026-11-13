@@ -1,7 +1,5 @@
 //! Color, background, border color, shadow, mask, and filter properties.
 
-use std::collections::HashMap;
-
 use mango_core::Color;
 
 use crate::computed::custom_props::is_current_color;
@@ -276,10 +274,10 @@ fn resolve_dynamic_color_str(s: &str, current_color: Color, font_size: f32) -> O
 /// Pre-applies early color so `currentColor` resolves accurately for subsequent properties.
 pub(crate) fn pre_apply_color(
     style: &mut ComputedStyle,
-    resolved_cascaded: &HashMap<String, Value>,
+    resolved_cascaded: &impl crate::cascade::CascadePropertyMap,
     parent_style: Option<&ComputedStyle>,
 ) {
-    if let Some(val) = resolved_cascaded.get("color") {
+    if let Some(val) = resolved_cascaded.get_property("color") {
         if super::css_wide::apply_css_wide_keyword(style, "color", val, parent_style) {
             return;
         }
@@ -301,9 +299,9 @@ pub(crate) fn pre_apply_color(
 /// Pre-applies background base defaults & background-image deterministically.
 pub(crate) fn pre_apply_background_defaults(
     style: &mut ComputedStyle,
-    resolved_cascaded: &HashMap<String, Value>,
+    resolved_cascaded: &impl crate::cascade::CascadePropertyMap,
 ) {
-    if let Some(val) = resolved_cascaded.get("background-repeat") {
+    if let Some(val) = resolved_cascaded.get_property("background-repeat") {
         match val {
             Value::BackgroundRepeat(r) => style.background_repeat = *r,
             Value::Keyword(k) => match k.to_ascii_lowercase().as_str() {
@@ -316,7 +314,7 @@ pub(crate) fn pre_apply_background_defaults(
             _ => {}
         }
     }
-    if let Some(val) = resolved_cascaded.get("background-attachment") {
+    if let Some(val) = resolved_cascaded.get_property("background-attachment") {
         match val {
             Value::BackgroundAttachment(a) => style.background_attachment = *a,
             Value::Keyword(k) => {
@@ -327,7 +325,7 @@ pub(crate) fn pre_apply_background_defaults(
             _ => {}
         }
     }
-    if let Some(val) = resolved_cascaded.get("background-clip") {
+    if let Some(val) = resolved_cascaded.get_property("background-clip") {
         match val {
             Value::BackgroundClip(c) => style.background_clip = *c,
             Value::Keyword(k) => {
@@ -339,18 +337,18 @@ pub(crate) fn pre_apply_background_defaults(
         }
     }
     if let Some(pos) = resolved_cascaded
-        .get("background-position")
+        .get_property("background-position")
         .and_then(parse_position_val)
     {
         style.background_position = pos;
     }
     if let Some(s) = resolved_cascaded
-        .get("background-size")
+        .get_property("background-size")
         .and_then(parse_background_size)
     {
         style.background_size = s;
     }
-    if let Some(val) = resolved_cascaded.get("background-image") {
+    if let Some(val) = resolved_cascaded.get_property("background-image") {
         apply_background_image(style, val);
     }
 }

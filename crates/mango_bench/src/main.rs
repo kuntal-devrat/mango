@@ -27,8 +27,8 @@ static BYTES: AtomicU64 = AtomicU64::new(0);
 
 /// Allocation-size buckets, grouped so the dominant object type is obvious from
 /// the histogram (e.g. a 1.6 KiB bucket is a `ComputedStyle`, 16 B a small Vec).
-const BUCKETS: [usize; 12] = [16, 32, 64, 96, 128, 256, 512, 1024, 2048, 4096, 16384, usize::MAX];
-static HIST: [AtomicU64; 12] = [const { AtomicU64::new(0) }; 12];
+const BUCKETS: [usize; 20] = [1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, usize::MAX];
+static HIST: [AtomicU64; 20] = [const { AtomicU64::new(0) }; 20];
 static HIST_ON: AtomicU64 = AtomicU64::new(0);
 
 fn bucket_index(size: usize) -> Option<usize> {
@@ -328,6 +328,14 @@ fn main() {
         browser.load_html(html.clone(), url.clone());
     };
     samples.push(bench("load", iters, &mut run_load));
+
+    if args.iter().any(|a| a == "--hist") {
+        HIST_ON.store(1, Ordering::Relaxed);
+        reset_histogram();
+        browser.relayout();
+        HIST_ON.store(0, Ordering::Relaxed);
+        print_histogram("one relayout");
+    }
 
     samples.push(bench("relayout", iters, || browser.relayout()));
 

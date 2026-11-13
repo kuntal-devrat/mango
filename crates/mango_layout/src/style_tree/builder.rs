@@ -279,7 +279,7 @@ pub fn build_styled_node<'a>(
                     })
                 });
 
-            let mut part_indexes: Vec<&RuleIndex> = Vec::new();
+            let mut part_indexes: smallvec::SmallVec<[&RuleIndex; 2]> = smallvec::SmallVec::new();
             if shadow_ctx.is_some() {
                 let mut curr_node = Some(node_id);
                 while let Some(curr) = curr_node {
@@ -342,16 +342,56 @@ pub fn build_styled_node<'a>(
             }
 
             // Track counter resets and increments on this element
-            let mut created_counters: Vec<String> = Vec::new();
+            let mut created_counters: smallvec::SmallVec<[&str; 2]> = smallvec::SmallVec::new();
             for action in style.counter_reset() {
                 counter_ctx.reset(&action.name, action.value);
-                created_counters.push(action.name.clone());
+                created_counters.push(&action.name);
             }
             for action in style.counter_increment() {
                 counter_ctx.increment(&action.name, action.value);
             }
 
-            let mut styled_children = Vec::new();
+            // Layout effective children according to Shadow DOM V1 tree projection
+            let active_ctx = if let Some(sr_id) = el.shadow_root {
+                let slot_assignments = compute_slot_assignments(doc, node_id, sr_id);
+                let sr_rule_index = shadow_indexes.get(&sr_id).unwrap_or(author_index);
+                Some(ShadowContext {
+                    shadow_root: sr_id,
+                    host_id: node_id,
+                    rule_index: sr_rule_index,
+                    slot_assignments,
+                })
+            } else {
+                None
+            };
+
+            let effective_parent = if let Some(ref act_ctx) = active_ctx {
+                act_ctx.shadow_root
+            } else {
+                node_id
+            };
+
+            let current_ctx = active_ctx.as_ref().or(shadow_ctx);
+
+            let first_child_id = doc.get(effective_parent).and_then(|n| n.first_child);
+            let child_cap = if let Some(c1) = first_child_id {
+                if let Some(c2) = doc.get(c1).and_then(|n| n.next_sibling) {
+                    if let Some(c3) = doc.get(c2).and_then(|n| n.next_sibling) {
+                        if doc.get(c3).and_then(|n| n.next_sibling).is_some() {
+                            4
+                        } else {
+                            3
+                        }
+                    } else {
+                        2
+                    }
+                } else {
+                    1
+                }
+            } else {
+                0
+            };
+            let mut styled_children = Vec::with_capacity(child_cap);
 
             // Synthesize ::before pseudo-element if declared with content
             if effective_index.has_pseudo_rules("before")
@@ -387,100 +427,75 @@ pub fn build_styled_node<'a>(
                 }
             }
 
-            // Layout effective children according to Shadow DOM V1 tree projection
-            let active_ctx = if let Some(sr_id) = el.shadow_root {
-                let slot_assignments = compute_slot_assignments(doc, node_id, sr_id);
-                let sr_rule_index = shadow_indexes.get(&sr_id).unwrap_or(author_index);
-                Some(ShadowContext {
-                    shadow_root: sr_id,
-                    host_id: node_id,
-                    rule_index: sr_rule_index,
-                    slot_assignments,
-                })
-            } else {
-                None
-            };
-
-            let raw_children: Vec<NodeId> = if let Some(ref act_ctx) = active_ctx {
-                doc.children(act_ctx.shadow_root).map(|c| c.id).collect()
-            } else {
-                doc.children(node_id).map(|c| c.id).collect()
-            };
-
-            let current_ctx = active_ctx.as_ref().or(shadow_ctx);
-
-            // Style resolution is inherently order-dependent (counters, style
-            // sharing, `visited` cycle detection) and each node costs a few
-            // microseconds, so walking the subtree on the calling thread is far
-            // cheaper than fanning small sibling sets out to the rayon pool: that
-            // required a fresh `StyleSharingCache`, `CounterContext` clone and
-            // visited set per item, which made style resolution roughly an order
-            // of magnitude slower than the sequential walk.
-            {
-                for child_id in raw_children {
-                    let is_slot = doc.get(child_id).is_some_and(|n| {
-                        if let NodeData::Element(e) = &n.data {
-                            e.tag_name.eq_ignore_ascii_case("slot")
-                        } else {
-                            false
-                        }
-                    });
-
-                    if is_slot {
-                        if let Some(ctx) = current_ctx
-                            && let Some(assigned) = ctx.slot_assignments.get(&child_id)
-                            && !assigned.is_empty()
-                        {
-                            for &assigned_id in assigned {
-                                if let Some(styled_child) = build_styled_node(
-                                    doc,
-                                    assigned_id,
-                                    author_index,
-                                    shadow_indexes,
-                                    shadow_ctx,
-                                    Some(&style),
-                                    counter_ctx,
-                                    sharing_cache,
-                                    visited,
-                                    depth + 1,
-                                ) {
-                                    styled_children.push(styled_child);
-                                }
-                            }
-                        } else {
-                            // Slot fallback content
-                            for fallback in doc.children(child_id) {
-                                if let Some(styled_child) = build_styled_node(
-                                    doc,
-                                    fallback.id,
-                                    author_index,
-                                    shadow_indexes,
-                                    current_ctx,
-                                    Some(&style),
-                                    counter_ctx,
-                                    sharing_cache,
-                                    visited,
-                                    depth + 1,
-                                ) {
-                                    styled_children.push(styled_child);
-                                }
-                            }
-                        }
-                    } else if let Some(styled_child) = build_styled_node(
-                        doc,
-                        child_id,
-                        author_index,
-                        shadow_indexes,
-                        current_ctx,
-                        Some(&style),
-                        counter_ctx,
-                        sharing_cache,
-                        visited,
-                        depth + 1,
-                    ) {
-                        styled_children.push(styled_child);
+            let mut curr_child = doc.get(effective_parent).and_then(|n| n.first_child);
+            while let Some(child_id) = curr_child {
+                let next_sibling = doc.get(child_id).and_then(|n| n.next_sibling);
+                let is_slot = doc.get(child_id).is_some_and(|n| {
+                    if let NodeData::Element(e) = &n.data {
+                        e.tag_name.eq_ignore_ascii_case("slot")
+                    } else {
+                        false
                     }
+                });
+
+                if is_slot {
+                    if let Some(ctx) = current_ctx
+                        && let Some(assigned) = ctx.slot_assignments.get(&child_id)
+                        && !assigned.is_empty()
+                    {
+                        for &assigned_id in assigned {
+                            if let Some(styled_child) = build_styled_node(
+                                doc,
+                                assigned_id,
+                                author_index,
+                                shadow_indexes,
+                                shadow_ctx,
+                                Some(&style),
+                                counter_ctx,
+                                sharing_cache,
+                                visited,
+                                depth + 1,
+                            ) {
+                                styled_children.push(styled_child);
+                            }
+                        }
+                    } else {
+                        // Slot fallback content
+                        let mut fallback_child = doc.get(child_id).and_then(|n| n.first_child);
+                        while let Some(fallback_id) = fallback_child {
+                            let next_fallback = doc.get(fallback_id).and_then(|n| n.next_sibling);
+                            if let Some(styled_child) = build_styled_node(
+                                doc,
+                                fallback_id,
+                                author_index,
+                                shadow_indexes,
+                                current_ctx,
+                                Some(&style),
+                                counter_ctx,
+                                sharing_cache,
+                                visited,
+                                depth + 1,
+                            ) {
+                                styled_children.push(styled_child);
+                            }
+                            fallback_child = next_fallback;
+                        }
+                    }
+                } else if let Some(styled_child) = build_styled_node(
+                    doc,
+                    child_id,
+                    author_index,
+                    shadow_indexes,
+                    current_ctx,
+                    Some(&style),
+                    counter_ctx,
+                    sharing_cache,
+                    visited,
+                    depth + 1,
+                ) {
+                    styled_children.push(styled_child);
                 }
+                curr_child = next_sibling;
             }
 
             // Synthesize ::after pseudo-element if declared with content
@@ -522,7 +537,9 @@ pub fn build_styled_node<'a>(
             if let NodeData::Element(el) = &node.data {
                 styled_node.tag_name = Some(el.tag_name.clone());
                 styled_node.canvas_key = doc.canvas_key(node_id);
-                styled_node.attributes = CompactAttributes::from_slice(&el.attributes);
+                if !el.attributes.is_empty() {
+                    styled_node.attributes = CompactAttributes::from_slice(&el.attributes);
+                }
 
                 decorate_element_pseudos(
                     node_id,
@@ -580,7 +597,7 @@ pub fn build_styled_node<'a>(
             }
             styled_node.children = styled_children;
             for name in created_counters {
-                counter_ctx.pop(&name);
+                counter_ctx.pop(name);
             }
             Some(styled_node)
         }

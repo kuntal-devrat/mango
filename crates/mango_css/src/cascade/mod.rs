@@ -21,17 +21,18 @@ pub use media::{
 };
 pub use page_index::PageStyleIndex;
 pub use resolver::{
-    find_container_size_for_node, resolve_cascade, resolve_cascade_with_index,
-    resolve_cascade_with_shadow_and_part_index_details,
+    find_container_size_for_node, resolve_cascade, resolve_cascade_declarations,
+    resolve_cascade_with_index, resolve_cascade_with_shadow_and_part_index_details,
     resolve_cascade_with_shadow_and_part_indexes_and_parent_details,
     resolve_cascade_with_shadow_and_part_indexes_details, resolve_cascade_with_shadow_index,
     resolve_cascade_with_shadow_index_details, resolve_pseudo_element_cascade,
-    resolve_pseudo_element_cascade_with_index, resolve_pseudo_element_cascade_with_shadow_index,
-    user_agent_rule_index,
+    resolve_pseudo_element_cascade_declarations, resolve_pseudo_element_cascade_with_index,
+    resolve_pseudo_element_cascade_with_shadow_index, user_agent_rule_index,
 };
 pub use rule_index::{RuleIndex, extract_subject_keys_from_is_where};
 pub use types::{
-    IndexedContainerRule, IndexedRule, KeySelector, MatchedDeclaration, Origin, PseudoRuleBucket,
-    RegisteredKeyframes, RegisteredProperty, compare_layer_paths,
+    CascadePropertyMap, CascadedDeclarations, IndexedContainerRule, IndexedRule, KeySelector,
+    MatchedDeclaration, Origin, PseudoRuleBucket, RegisteredKeyframes, RegisteredProperty,
+    compare_layer_paths,
 };
 pub use user_agent::user_agent_stylesheet;

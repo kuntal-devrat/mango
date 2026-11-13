@@ -106,6 +106,7 @@ smol_str = "0.2"
 tendril = "0.5"
 lightningcss = { version = "1.0.0-alpha.72", default-features = false }
 im = { version = "15", default-features = false }
+precomputed-hash = "0.1"
 
 
 

@@ -228,21 +228,21 @@ impl<K: std::hash::Hash + Eq + Clone> BoundedImageStore<K> {
     }
 }
 
-// 256MB budget for decoded images
+// 48MB budget for decoded images
 static DECODED_IMAGE_CACHE: std::sync::OnceLock<Mutex<BoundedImageStore<String>>> =
     std::sync::OnceLock::new();
 static DECODE_IN_FLIGHT: std::sync::OnceLock<Mutex<HashSet<String>>> = std::sync::OnceLock::new();
 
-// 128MB budget for scaled image variants
+// 16MB budget for scaled image variants (64MB total combined image cache)
 static SCALED_IMAGE_CACHE: std::sync::OnceLock<Mutex<BoundedImageStore<(String, u32, u32)>>> =
     std::sync::OnceLock::new();
 
 fn global_image_cache() -> &'static Mutex<BoundedImageStore<String>> {
-    DECODED_IMAGE_CACHE.get_or_init(|| Mutex::new(BoundedImageStore::new(256 * 1024 * 1024)))
+    DECODED_IMAGE_CACHE.get_or_init(|| Mutex::new(BoundedImageStore::new(48 * 1024 * 1024)))
 }
 
 fn global_scaled_cache() -> &'static Mutex<BoundedImageStore<(String, u32, u32)>> {
-    SCALED_IMAGE_CACHE.get_or_init(|| Mutex::new(BoundedImageStore::new(128 * 1024 * 1024)))
+    SCALED_IMAGE_CACHE.get_or_init(|| Mutex::new(BoundedImageStore::new(16 * 1024 * 1024)))
 }
 
 static RENDER_IMAGE_POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();

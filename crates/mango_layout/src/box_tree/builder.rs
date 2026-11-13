@@ -217,27 +217,10 @@ pub fn build_box_tree_with_maps(
     }
 
     // Recursively build children, hoisting Display::Contents children directly into parent
-    let raw_children: Vec<LayoutBox> = if styled_node.children.len() >= 16 {
-        use rayon::prelude::*;
-        styled_node
-            .children
-            .par_iter()
-            .map(|child| {
-                let mut chunk = Vec::new();
-                collect_child_boxes_with_maps(child, &mut chunk, maps);
-                chunk
-            })
-            .collect::<Vec<_>>()
-            .into_iter()
-            .flatten()
-            .collect()
-    } else {
-        let mut raw = Vec::new();
-        for child in &styled_node.children {
-            collect_child_boxes_with_maps(child, &mut raw, maps);
-        }
-        raw
-    };
+    let mut raw_children = Vec::with_capacity(styled_node.children.len());
+    for child in &styled_node.children {
+        collect_child_boxes_with_maps(child, &mut raw_children, maps);
+    }
 
     let is_flex = styled_node.style.display == Display::Flex
         || styled_node.style.display == Display::InlineFlex;
@@ -295,10 +278,14 @@ pub fn build_box_tree_with_maps(
                     child.box_type = BoxType::BlockNode;
                 }
                 if let Some(s) = &mut child.style {
-                    let mut cloned = (**s).clone();
-                    cloned.float = mango_css::values::Float::None;
-                    cloned.clear = mango_css::values::Clear::None;
-                    child.style = Some(std::sync::Arc::new(cloned));
+                    if s.float != mango_css::values::Float::None
+                        || s.clear != mango_css::values::Clear::None
+                    {
+                        let mut cloned = (**s).clone();
+                        cloned.float = mango_css::values::Float::None;
+                        cloned.clear = mango_css::values::Clear::None;
+                        child.style = Some(std::sync::Arc::new(cloned));
+                    }
                 }
                 items.push(child);
             }

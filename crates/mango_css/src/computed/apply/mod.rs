@@ -6,10 +6,8 @@ pub mod grid_flex;
 pub mod layout;
 pub mod typography;
 
-use std::collections::HashMap;
-
 use crate::computed::style::ComputedStyle;
-use crate::values::{BorderStyle, Display, Float, Position, Value};
+use crate::values::{BorderStyle, Display, Float, Position};
 
 pub(crate) use animations::apply_animation_property;
 pub(crate) use box_model::apply_box_model_property;
@@ -21,11 +19,11 @@ pub(crate) use typography::apply_typography_property;
 /// Applies parsed, variable-resolved declarations to a ComputedStyle.
 pub fn apply_cascaded_properties(
     style: &mut ComputedStyle,
-    resolved_cascaded: &HashMap<String, Value>,
+    resolved_cascaded: &impl crate::cascade::CascadePropertyMap,
     parent_style: Option<&ComputedStyle>,
 ) {
     // ── 1. Apply 'all' property if specified ──
-    if let Some(all_val) = resolved_cascaded.get("all") {
+    if let Some(all_val) = resolved_cascaded.get_property("all") {
         apply_css_wide_keyword(style, "all", all_val, parent_style);
     }
 
@@ -39,37 +37,37 @@ pub fn apply_cascaded_properties(
     colors_bg::pre_apply_background_defaults(style, resolved_cascaded);
 
     // ── 2d. Pre-apply writing-mode & direction so logical properties resolve accurately ──
-    if let Some(wm_val) = resolved_cascaded.get("writing-mode") {
+    if let Some(wm_val) = resolved_cascaded.get_property("writing-mode") {
         layout::apply_layout_property(style, "writing-mode", wm_val);
     }
-    if let Some(dir_val) = resolved_cascaded.get("direction") {
+    if let Some(dir_val) = resolved_cascaded.get_property("direction") {
         typography::apply_typography_property(style, "direction", dir_val);
     }
 
     // ── 3. Apply all remaining cascaded properties ──
-    for (prop, val) in resolved_cascaded {
+    resolved_cascaded.for_each_property(&mut |prop, val| {
         if prop == "all" {
-            continue;
+            return;
         }
         if apply_css_wide_keyword(style, prop, val, parent_style) {
-            continue;
+            return;
         }
         if apply_box_model_property(style, prop, val) {
-            continue;
+            return;
         }
         if apply_colors_bg_property(style, prop, val, parent_style) {
-            continue;
+            return;
         }
         if apply_typography_property(style, prop, val) {
-            continue;
+            return;
         }
         if apply_layout_property(style, prop, val) {
-            continue;
+            return;
         }
         if apply_animation_property(style, prop, val) {
-            continue;
+            return;
         }
-    }
+    });
 
     // CSS 2.1 § 9.7: If position is absolute/fixed, or float is not none, display is blockified.
     style.original_display = style.display;

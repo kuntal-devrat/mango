@@ -22,17 +22,17 @@ fn get_case_insensitive<'a, V>(map: &'a HashMap<String, V>, key: &str) -> Option
     }
 }
 
-pub(crate) fn apply_style_rule(
+pub(crate) fn apply_style_rule<'a>(
     style_rule: &StyleRule,
-    expanded_declarations: &[crate::properties::Declaration],
+    expanded_declarations: &'a [crate::properties::Declaration],
     node_id: NodeId,
     doc: &Document,
     origin: Origin,
-    layer_path: &std::sync::Arc<[u32]>,
+    layer_path: &'a [u32],
     scope_chain: &[ScopeDef],
     rule_source_order: usize,
     bloom_filter: Option<&selectors::bloom::BloomFilter>,
-    out: &mut Vec<MatchedDeclaration>,
+    out: &mut smallvec::SmallVec<[MatchedDeclaration<'a>; 32]>,
 ) {
     let winning_root = if !scope_chain.is_empty() {
         if let Some(root_node) = match_scope_chain(scope_chain, node_id, doc, style_rule, None) {
@@ -130,11 +130,11 @@ pub(crate) fn apply_style_rule(
             }
             decl_idx += 1;
             out.push(MatchedDeclaration {
-                declaration: decl.clone(),
+                declaration: std::borrow::Cow::Borrowed(decl),
                 specificity,
                 origin,
                 source_order: rule_source_order * 1000 + decl_idx,
-                layer_path: std::sync::Arc::clone(layer_path),
+                layer_path: std::borrow::Cow::Borrowed(layer_path),
                 rule_id: rule_source_order,
                 scope_proximity,
             });
@@ -188,24 +188,24 @@ fn with_seen_rules<R>(f: impl FnOnce(&mut HashSet<usize>) -> R) -> R {
 }
 
 pub(crate) fn collect_matches_for_node<'a>(
-    index: &RuleIndex<'a>,
+    index: &'a RuleIndex<'a>,
     node_id: NodeId,
     doc: &Document,
     elem: &ElementData,
     source_order: &mut usize,
-    out: &mut Vec<MatchedDeclaration>,
+    out: &mut smallvec::SmallVec<[MatchedDeclaration<'a>; 32]>,
 ) {
     collect_matches_for_node_with_filter(index, node_id, doc, elem, source_order, None, out);
 }
 
 pub(crate) fn collect_matches_for_node_with_filter<'a>(
-    index: &RuleIndex<'a>,
+    index: &'a RuleIndex<'a>,
     node_id: NodeId,
     doc: &Document,
     elem: &ElementData,
     _source_order: &mut usize,
     explicit_filter: Option<&selectors::bloom::BloomFilter>,
-    out: &mut Vec<MatchedDeclaration>,
+    out: &mut smallvec::SmallVec<[MatchedDeclaration<'a>; 32]>,
 ) {
     with_seen_rules(|seen_rules| {
         let mut local_bloom;
@@ -388,11 +388,11 @@ pub(crate) fn collect_matches_for_node_with_filter<'a>(
 }
 
 pub(crate) fn collect_part_matches_for_node<'a>(
-    index: &RuleIndex<'a>,
+    index: &'a RuleIndex<'a>,
     node_id: NodeId,
     doc: &Document,
     source_order: &mut usize,
-    out: &mut Vec<MatchedDeclaration>,
+    out: &mut smallvec::SmallVec<[MatchedDeclaration<'a>; 32]>,
 ) {
     with_seen_rules(|seen_rules| {
         for cand in &index.universal_rules {
@@ -427,12 +427,12 @@ pub(crate) fn collect_part_matches_for_node<'a>(
 }
 
 pub(crate) fn collect_pseudo_matches_for_node<'a>(
-    index: &RuleIndex<'a>,
+    index: &'a RuleIndex<'a>,
     node_id: NodeId,
     doc: &Document,
     pseudo: &str,
     _source_order: &mut usize,
-    out: &mut Vec<MatchedDeclaration>,
+    out: &mut smallvec::SmallVec<[MatchedDeclaration<'a>; 32]>,
 ) {
     let pseudo_lower;
     let pseudo_name: &str = if pseudo.bytes().any(|b| b.is_ascii_uppercase()) {
@@ -453,7 +453,7 @@ pub(crate) fn collect_pseudo_matches_for_node<'a>(
     };
 
     with_seen_rules(|seen_rules| {
-        let mut check_cand = |cand: &IndexedRule<'a>, out: &mut Vec<MatchedDeclaration>| {
+        let mut check_cand = |cand: &'a IndexedRule<'a>, out: &mut smallvec::SmallVec<[MatchedDeclaration<'a>; 32]>| {
             if !seen_rules.insert(cand.source_order) {
                 return;
             }
@@ -517,11 +517,11 @@ pub(crate) fn collect_pseudo_matches_for_node<'a>(
                 for decl in cand.expanded_declarations.iter() {
                     decl_idx += 1;
                     out.push(MatchedDeclaration {
-                        declaration: decl.clone(),
+                        declaration: std::borrow::Cow::Borrowed(decl),
                         specificity,
                         origin: cand.origin,
                         source_order: cand.source_order * 1000 + decl_idx,
-                        layer_path: std::sync::Arc::clone(&cand.layer_path),
+                        layer_path: std::borrow::Cow::Borrowed(&cand.layer_path[..]),
                         rule_id: cand.source_order,
                         scope_proximity,
                     });
@@ -620,11 +620,11 @@ pub(crate) fn collect_pseudo_matches_for_node<'a>(
                         for decl in cand.expanded_declarations.iter() {
                             decl_idx += 1;
                             out.push(MatchedDeclaration {
-                                declaration: decl.clone(),
+                                declaration: std::borrow::Cow::Borrowed(decl),
                                 specificity,
                                 origin: cand.origin,
                                 source_order: cand.source_order * 1000 + decl_idx,
-                                layer_path: std::sync::Arc::clone(&cand.layer_path),
+                                layer_path: std::borrow::Cow::Borrowed(&cand.layer_path[..]),
                                 rule_id: cand.source_order,
                                 scope_proximity: None,
                             });

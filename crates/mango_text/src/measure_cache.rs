@@ -21,21 +21,23 @@ struct MeasureMemoryTrace {
     started: Option<std::time::Instant>,
 }
 
+static TRACE_INITIALIZED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TRACE_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn is_trace_enabled() -> bool {
+    if !TRACE_INITIALIZED.load(std::sync::atomic::Ordering::Relaxed) {
+        let enabled = std::env::var_os("MANGO_FONT_TRACE").is_some_and(|value| value == "1")
+            || std::env::var_os("MANGO_LAYOUT_TRACE").is_some_and(|value| value == "1");
+        TRACE_ENABLED.store(enabled, std::sync::atomic::Ordering::Relaxed);
+        TRACE_INITIALIZED.store(true, std::sync::atomic::Ordering::Relaxed);
+        enabled
+    } else {
+        TRACE_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 impl MeasureMemoryTrace {
     fn new(text: &str) -> Self {
-        static ENABLED: OnceLock<bool> = OnceLock::new();
-        let enabled = *ENABLED.get_or_init(|| {
-            std::env::var_os("MANGO_FONT_TRACE").is_some_and(|value| value == "1")
-                || std::env::var_os("MANGO_LAYOUT_TRACE").is_some_and(|value| value == "1")
-        });
-        if !enabled {
-            return Self {
-                enabled: false,
-                text: None,
-                rss_start_kib: 0,
-                started: None,
-            };
-        }
         Self {
             enabled: true,
             text: Some(text.chars().take(32).collect()),
@@ -114,6 +116,34 @@ impl Equivalent<TextMeasureKey> for TextMeasureKeyRef<'_> {
 
 static TEXT_MEASURE_CACHE: OnceLock<Cache<TextMeasureKey, (f32, f32)>> = OnceLock::new();
 
+const L1_SIZE: usize = 256;
+const L1_MASK: usize = L1_SIZE - 1;
+
+#[derive(Clone)]
+struct L1Entry {
+    epoch: u64,
+    family: FontFamily,
+    weight: FontWeight,
+    font_size_bits: u32,
+    spacing_bits: u32,
+    text: SmolStr,
+    dims: (f32, f32),
+}
+
+thread_local! {
+    static L1_CACHE: std::cell::RefCell<[Option<L1Entry>; L1_SIZE]> =
+        const { std::cell::RefCell::new([const { None }; L1_SIZE]) };
+}
+
+#[inline(always)]
+fn fast_text_hash(text: &str, font_size_bits: u32) -> usize {
+    let mut h = (font_size_bits as usize).wrapping_mul(0x517cc1b727220a95);
+    for &b in text.as_bytes() {
+        h = (h ^ (b as usize)).wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
 fn cache() -> &'static Cache<TextMeasureKey, (f32, f32)> {
     TEXT_MEASURE_CACHE.get_or_init(|| Cache::new(32_768))
 }
@@ -123,6 +153,13 @@ pub fn clear_text_measure_cache() {
     if let Some(c) = TEXT_MEASURE_CACHE.get() {
         c.clear();
     }
+    L1_CACHE.with(|c| {
+        if let Ok(mut c) = c.try_borrow_mut() {
+            for slot in c.iter_mut() {
+                *slot = None;
+            }
+        }
+    });
 }
 
 /// Measures text width and height with LRU caching to eliminate repeated shaping.
@@ -134,13 +171,39 @@ pub fn measure_text_with_spacing_cached(
     family: FontFamily,
     letter_spacing: f32,
 ) -> (f32, f32) {
-    let _memory_trace = MeasureMemoryTrace::new(text);
+    let _memory_trace = if is_trace_enabled() {
+        Some(MeasureMemoryTrace::new(text))
+    } else {
+        None
+    };
     if font_size <= 0.0 || text.is_empty() {
         return (0.0, 0.0);
     }
     let epoch = web_font_epoch();
     let font_size_bits = font_size.to_bits();
     let spacing_bits = letter_spacing.to_bits();
+
+    let l1_idx = fast_text_hash(text, font_size_bits) & L1_MASK;
+    let l1_hit = L1_CACHE.with(|cache| {
+        if let Ok(c) = cache.try_borrow() {
+            if let Some(entry) = &c[l1_idx] {
+                if entry.epoch == epoch
+                    && entry.family == family
+                    && entry.weight == weight
+                    && entry.font_size_bits == font_size_bits
+                    && entry.spacing_bits == spacing_bits
+                    && entry.text.as_str() == text
+                {
+                    return Some(entry.dims);
+                }
+            }
+        }
+        None
+    });
+    if let Some(cached) = l1_hit {
+        return cached;
+    }
+
     let lookup_key = TextMeasureKeyRef {
         epoch,
         family,
@@ -150,6 +213,19 @@ pub fn measure_text_with_spacing_cached(
         text,
     };
     if let Some(cached) = cache().get(&lookup_key) {
+        L1_CACHE.with(|cache| {
+            if let Ok(mut c) = cache.try_borrow_mut() {
+                c[l1_idx] = Some(L1Entry {
+                    epoch,
+                    family,
+                    weight,
+                    font_size_bits,
+                    spacing_bits,
+                    text: SmolStr::new(text),
+                    dims: cached,
+                });
+            }
+        });
         return cached;
     }
 
@@ -207,6 +283,19 @@ pub fn measure_text_with_spacing_cached(
 
         if all_measured && total_w > 0.0 {
             let dims = (total_w, max_h);
+            L1_CACHE.with(|cache| {
+                if let Ok(mut c) = cache.try_borrow_mut() {
+                    c[l1_idx] = Some(L1Entry {
+                        epoch,
+                        family,
+                        weight,
+                        font_size_bits,
+                        spacing_bits,
+                        text: SmolStr::new(text),
+                        dims,
+                    });
+                }
+            });
             cache().insert(
                 TextMeasureKey {
                     epoch,
@@ -273,6 +362,19 @@ pub fn measure_text_with_spacing_cached(
         .unwrap_or(px_size * 1.2);
 
     let dims = (total_width, height);
+    L1_CACHE.with(|cache| {
+        if let Ok(mut c) = cache.try_borrow_mut() {
+            c[l1_idx] = Some(L1Entry {
+                epoch,
+                family,
+                weight,
+                font_size_bits,
+                spacing_bits,
+                text: SmolStr::new(text),
+                dims,
+            });
+        }
+    });
     cache().insert(
         TextMeasureKey {
             epoch,

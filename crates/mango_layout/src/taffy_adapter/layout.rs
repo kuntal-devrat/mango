@@ -3,6 +3,7 @@ use mango_paint::{FontFamily, FontWeight};
 use mango_css::values::{
     AlignItems, AlignSelf, Display, FlexDirection, FlexWrap, Length, Position,
 };
+use smallvec::SmallVec;
 use taffy::prelude::AvailableSpace;
 use taffy::tree::TaffyTree;
 
@@ -420,11 +421,12 @@ pub fn execute_taffy_layout(
         cb_h
     };
 
-    let mut in_flow_indices = Vec::new();
-    let mut child_nodes = Vec::new();
+    let mut in_flow_indices: SmallVec<[usize; 8]> = SmallVec::new();
+    let mut child_nodes: SmallVec<[taffy::NodeId; 8]> = SmallVec::new();
 
-    for (idx, child) in container.children.iter().enumerate() {
-        let child_style = child.style.as_deref();
+    for (idx, child) in container.children.iter_mut().enumerate() {
+        let child_style_arc = child.style.clone();
+        let child_style = child_style_arc.as_deref();
         let display = child_style.map(|s| s.display).unwrap_or(Display::Inline);
         let pos = child_style.map(|s| s.position).unwrap_or(Position::Static);
 
@@ -460,7 +462,7 @@ pub fn execute_taffy_layout(
                 mango_css::values::FlexDirection::Row
                     | mango_css::values::FlexDirection::RowReverse
             );
-        let s_opt = child.style.as_deref();
+        let s_opt = child_style;
         let overflow_hidden = !is_grid
             && s_opt.is_some_and(|s| {
                 s.overflow_x != mango_css::values::Overflow::Visible
@@ -602,20 +604,20 @@ pub fn execute_taffy_layout(
                 }
 
                 let maybe_overridden;
-                let child_to_measure = if !is_row
-                    && let Some(cs) = &child.style
+                let child_to_measure: &LayoutBox = if !is_row
+                    && let Some(cs) = &child_style_arc
                     && cs.height == Length::Auto
                     && let Length::Px(px) = cs.flex_basis()
                     && px > 0.0
                 {
                     let mut s = (**cs).clone();
                     s.height = Length::Px(px);
-                    let mut b = child.clone();
+                    let mut b = (*child).clone();
                     b.style = Some(std::sync::Arc::new(s));
                     maybe_overridden = Some(b);
                     maybe_overridden.as_ref().unwrap()
                 } else {
-                    child
+                    &*child
                 };
                 let measured_tbl_h = crate::flex_flow::sizing::measure_flex_child_intrinsic_height(
                     child_to_measure,
@@ -691,8 +693,9 @@ pub fn execute_taffy_layout(
         child_nodes.push(child_node);
     }
 
-    let taffy_children = if is_grid && has_non_zero_order {
-        let mut ordered_pairs: Vec<(i32, taffy::NodeId)> = in_flow_indices
+    let ordered_storage;
+    let taffy_children: &[taffy::NodeId] = if is_grid && has_non_zero_order {
+        let mut ordered_pairs: SmallVec<[(i32, taffy::NodeId); 8]> = in_flow_indices
             .iter()
             .zip(child_nodes.iter())
             .map(|(&idx, &node)| {
@@ -705,15 +708,16 @@ pub fn execute_taffy_layout(
             })
             .collect();
         ordered_pairs.sort_by_key(|(order, _)| *order);
-        ordered_pairs
+        ordered_storage = ordered_pairs
             .into_iter()
             .map(|(_, node)| node)
-            .collect::<Vec<_>>()
+            .collect::<SmallVec<[taffy::NodeId; 8]>>();
+        &ordered_storage
     } else {
-        child_nodes.clone()
+        child_nodes.as_slice()
     };
 
-    if tree.set_children(root_node, &taffy_children).is_err() {
+    if tree.set_children(root_node, taffy_children).is_err() {
         return false;
     }
 

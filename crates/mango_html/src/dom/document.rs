@@ -283,6 +283,7 @@ impl Document {
                     .push(node_id);
             }
 
+            elem.refresh_selector_hashes();
             self.mark_dirty(node_id);
         }
     }
@@ -313,6 +314,7 @@ impl Document {
                 }
             }
 
+            elem.refresh_selector_hashes();
             self.mark_dirty(node_id);
         }
     }
@@ -339,6 +341,7 @@ impl Document {
                 } else {
                     elem.attributes.push((Atom::from("class"), new_class));
                 }
+                elem.refresh_selector_hashes();
                 self.mark_dirty(node_id);
             }
         }
@@ -362,6 +365,7 @@ impl Document {
             {
                 elem.attributes[pos].1 = new_class;
             }
+            elem.refresh_selector_hashes();
             self.mark_dirty(node_id);
         }
     }
@@ -747,6 +751,22 @@ impl Document {
         } else {
             None
         };
+        let mut elem_data = ElementData {
+            tag_name: stored_tag,
+            attributes: lowered_attrs,
+            namespace: namespace.filter(|s| !s.is_empty()).map(Atom::from),
+            shadow_root: None,
+            shadow_root_mode: None,
+            shadow_root_clonable: false,
+            shadow_root_delegates_focus: false,
+            template_contents,
+            is_hovered: false,
+            is_active: false,
+            id_hash: None,
+            class_hashes: smallvec::SmallVec::new(),
+        };
+        elem_data.refresh_selector_hashes();
+
         let node_id = self.arena.alloc_with(|id| Node {
             id,
             parent: None,
@@ -754,18 +774,7 @@ impl Document {
             last_child: None,
             prev_sibling: None,
             next_sibling: None,
-            data: NodeData::Element(ElementData {
-                tag_name: stored_tag,
-                attributes: lowered_attrs,
-                namespace: namespace.filter(|s| !s.is_empty()).map(Atom::from),
-                shadow_root: None,
-                shadow_root_mode: None,
-                shadow_root_clonable: false,
-                shadow_root_delegates_focus: false,
-                template_contents,
-                is_hovered: false,
-                is_active: false,
-            }),
+            data: NodeData::Element(elem_data),
             dirty_flags: NodeDirtyFlags::CLEAN,
         });
 

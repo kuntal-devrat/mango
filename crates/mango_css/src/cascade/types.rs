@@ -1,11 +1,13 @@
 //! Core cascade types: origins, matched declarations, and indexed rule representations.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::parser::StyleRule;
 use crate::properties::Declaration;
 use crate::specificity::Specificity;
+use crate::values::Value;
 
 /// Style origin for cascade ordering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -42,17 +44,17 @@ pub fn compare_layer_paths(a: &[u32], b: &[u32]) -> std::cmp::Ordering {
 
 /// A property declaration that matched a target DOM node during cascade evaluation.
 #[derive(Debug, Clone)]
-pub struct MatchedDeclaration {
-    pub declaration: Declaration,
+pub struct MatchedDeclaration<'a> {
+    pub declaration: Cow<'a, Declaration>,
     pub specificity: Specificity,
     pub origin: Origin,
     pub source_order: usize,
-    pub layer_path: Arc<[u32]>,
+    pub layer_path: Cow<'a, [u32]>,
     pub rule_id: usize,
     pub scope_proximity: Option<u32>,
 }
 
-impl MatchedDeclaration {
+impl<'a> MatchedDeclaration<'a> {
     #[inline]
     pub fn precedence(&self) -> u8 {
         match (self.origin, self.declaration.important) {
@@ -137,6 +139,99 @@ impl MatchedDeclaration {
             0
         };
         (precedence, layer_rank, self.specificity, self.source_order)
+    }
+}
+
+/// Abstract property map enabling zero-allocation cascaded style application.
+pub trait CascadePropertyMap {
+    fn get_property(&self, name: &str) -> Option<&Value>;
+    fn for_each_property(&self, f: &mut dyn FnMut(&str, &Value));
+}
+
+/// Compact, zero-heap-allocation container for cascaded property declarations on a node.
+#[derive(Debug, Clone)]
+pub struct CascadedDeclarations<'a> {
+    pub entries: smallvec::SmallVec<[(smol_str::SmolStr, Cow<'a, Value>); 24]>,
+    pub important: smallvec::SmallVec<[smol_str::SmolStr; 4]>,
+}
+
+impl<'a> CascadedDeclarations<'a> {
+    #[inline]
+    pub fn new() -> Self {
+        Self {
+            entries: smallvec::SmallVec::new(),
+            important: smallvec::SmallVec::new(),
+        }
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[inline]
+    pub fn get(&self, name: &str) -> Option<&Value> {
+        self.entries
+            .iter()
+            .find(|(k, _)| k.as_str().eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_ref())
+    }
+
+    #[inline]
+    pub fn is_important(&self, name: &str) -> bool {
+        self.important
+            .iter()
+            .any(|k| k.as_str().eq_ignore_ascii_case(name))
+    }
+
+    #[inline]
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Value)> {
+        self.entries.iter().map(|(k, v)| (k.as_str(), v.as_ref()))
+    }
+
+    pub fn to_map_and_set(&self) -> (HashMap<String, Value>, std::collections::HashSet<String>) {
+        let mut map = HashMap::with_capacity(self.entries.len());
+        for (k, v) in &self.entries {
+            map.insert(k.to_string(), v.as_ref().clone());
+        }
+        let mut set = std::collections::HashSet::with_capacity(self.important.len());
+        for k in &self.important {
+            set.insert(k.to_string());
+        }
+        (map, set)
+    }
+}
+
+impl<'a> CascadePropertyMap for CascadedDeclarations<'a> {
+    #[inline]
+    fn get_property(&self, name: &str) -> Option<&Value> {
+        self.get(name)
+    }
+
+    #[inline]
+    fn for_each_property(&self, f: &mut dyn FnMut(&str, &Value)) {
+        for (k, v) in &self.entries {
+            f(k.as_str(), v.as_ref());
+        }
+    }
+}
+
+impl CascadePropertyMap for HashMap<String, Value> {
+    #[inline]
+    fn get_property(&self, name: &str) -> Option<&Value> {
+        self.get(name)
+    }
+
+    #[inline]
+    fn for_each_property(&self, f: &mut dyn FnMut(&str, &Value)) {
+        for (k, v) in self {
+            f(k.as_str(), v);
+        }
     }
 }
 

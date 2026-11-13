@@ -31,30 +31,30 @@ pub(crate) fn parse_presentational_dimension(raw: &str) -> Option<Value> {
     None
 }
 
-fn push_hint(
-    matched_decls: &mut Vec<MatchedDeclaration>,
+fn push_hint<'a>(
+    matched_decls: &mut smallvec::SmallVec<[MatchedDeclaration<'a>; 32]>,
     source_order: &mut usize,
     name: impl Into<smol_str::SmolStr>,
     val: Value,
 ) {
     *source_order += 1;
     matched_decls.push(MatchedDeclaration {
-        declaration: Declaration::new(name.into(), val, false),
+        declaration: std::borrow::Cow::Owned(Declaration::new(name.into(), val, false)),
         specificity: Specificity(0, 0, 0),
         origin: Origin::PresentationalHint,
         source_order: *source_order,
-        layer_path: std::sync::Arc::from([]),
+        layer_path: std::borrow::Cow::Borrowed(&[]),
         rule_id: *source_order,
         scope_proximity: None,
     });
 }
 
-pub(crate) fn collect_presentational_hints(
+pub(crate) fn collect_presentational_hints<'a>(
     node_id: NodeId,
     doc: &Document,
     elem: &ElementData,
     source_order: &mut usize,
-    matched_decls: &mut Vec<MatchedDeclaration>,
+    matched_decls: &mut smallvec::SmallVec<[MatchedDeclaration<'a>; 32]>,
 ) {
     let tag = elem.tag_name.to_ascii_lowercase();
 

@@ -2434,6 +2434,7 @@ dependencies = [
 name = "mango_core"
 version = "0.1.36"
 dependencies = [
+ "precomputed-hash",
  "serde",
  "serde_json",
  "string_cache",
@@ -2513,6 +2514,7 @@ dependencies = [
  "html5ever",
  "log",
  "mango_core",
+ "smallvec",
 ]
 
 [[package]]

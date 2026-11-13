@@ -7,6 +7,7 @@ description = "Core types, string interning, and arena allocators for the Mango 
 [dependencies]
 string_cache.workspace = true
 serde.workspace = true
+precomputed-hash.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
