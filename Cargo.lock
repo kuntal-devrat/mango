@@ -2345,6 +2345,7 @@ dependencies = [
  "mango_ipc",
  "mango_js",
  "mango_layout",
+ "mango_navigation",
  "mango_net",
  "mango_paint",
  "mango_platform",
@@ -2506,6 +2507,23 @@ dependencies = [
  "taffy",
  "unicode-bidi",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "mango_navigation"
+version = "0.1.36"
+dependencies = [
+ "log",
+ "mango_core",
+ "mango_css",
+ "mango_html",
+ "mango_layout",
+ "mango_net",
+ "mango_paint",
+ "mango_render",
+ "percent-encoding",
+ "rayon",
+ "serde_json",
 ]
 
 [[package]]
