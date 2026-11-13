@@ -426,7 +426,7 @@ fn test_svg_xml_escaping_special_characters() {
 
     let mut text_node = StyledNode::new(None, ComputedStyle::default());
     text_node.tag_name = Some("text".into());
-    text_node.text = Some("A < B & C > D".to_string());
+    text_node.text = Some("A < B & C > D".into());
     svg_node.children.push(text_node);
 
     let xml = serialize_svg_styled_node(&svg_node);

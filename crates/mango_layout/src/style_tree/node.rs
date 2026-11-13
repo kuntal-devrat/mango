@@ -13,7 +13,7 @@ pub struct StyledNode {
     /// Document-scoped key for a `<canvas>` backing store, if this node is a canvas.
     pub canvas_key: Option<u64>,
     pub style: Arc<ComputedStyle>,
-    pub text: Option<String>,
+    pub text: Option<Atom>,
     /// The element's tag name (e.g. "div", "img"), or None for text/document nodes.
     pub tag_name: Option<Atom>,
     /// Element attributes (e.g. "src", "width", "height").
@@ -37,13 +37,13 @@ impl StyledNode {
     pub fn with_text(
         node_id: Option<NodeId>,
         style: impl Into<Arc<ComputedStyle>>,
-        text: String,
+        text: impl Into<Atom>,
     ) -> Self {
         Self {
             node_id,
             canvas_key: None,
             style: style.into(),
-            text: Some(text),
+            text: Some(text.into()),
             tag_name: None,
             attributes: CompactAttributes::new(),
             children: Vec::new(),

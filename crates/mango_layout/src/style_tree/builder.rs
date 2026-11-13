@@ -612,8 +612,8 @@ pub fn build_styled_node<'a>(
                     | mango_css::values::WhiteSpace::PreWrap
                     | mango_css::values::WhiteSpace::BreakSpaces
             );
-            let text_to_use = if preserves_all_ws {
-                raw_text.clone()
+            let text_to_use: std::borrow::Cow<'_, str> = if preserves_all_ws {
+                std::borrow::Cow::Borrowed(raw_text)
             } else if parent_ws == mango_css::values::WhiteSpace::PreLine {
                 let mut res = String::new();
                 for (idx, line) in raw_text.split('\n').enumerate() {
@@ -622,7 +622,7 @@ pub fn build_styled_node<'a>(
                     }
                     res.push_str(&collapse_whitespace(line));
                 }
-                res
+                std::borrow::Cow::Owned(res)
             } else {
                 collapse_whitespace(raw_text)
             };
@@ -773,7 +773,7 @@ pub fn build_styled_node<'a>(
                 derive_text_computed_style(parent_style_ref)
             });
 
-            Some(StyledNode::with_text(Some(node_id), style, text_to_use))
+            Some(StyledNode::with_text(Some(node_id), style, Atom::from(text_to_use.as_ref())))
         }
 
         NodeData::DocumentType { .. } | NodeData::Comment(_) | NodeData::DocumentFragment => None,

@@ -5,6 +5,42 @@ use std::sync::Arc;
 
 use mango_core::Atom;
 
+#[derive(Clone)]
+struct SingleAttrEntry {
+    atom: Atom,
+    val: String,
+    arc: Arc<[(Atom, String)]>,
+}
+
+thread_local! {
+    static SINGLE_ATTR_CACHE: std::cell::RefCell<[Option<SingleAttrEntry>; 256]> =
+        const { std::cell::RefCell::new([const { None }; 256]) };
+}
+
+fn get_or_intern_single_attr(atom: &Atom, val: &str) -> Arc<[(Atom, String)]> {
+    let mut h = atom.precomputed_hash() as u64;
+    for &b in val.as_bytes() {
+        h = (h ^ (b as u64)).wrapping_mul(0x100000001b3);
+    }
+    let idx = ((h ^ (h >> 16)) as usize) % 256;
+
+    SINGLE_ATTR_CACHE.with(|cache| {
+        let mut borrowed = cache.borrow_mut();
+        if let Some(entry) = &borrowed[idx] {
+            if entry.atom == *atom && entry.val == val {
+                return Arc::clone(&entry.arc);
+            }
+        }
+        let arc: Arc<[(Atom, String)]> = vec![(atom.clone(), val.to_string())].into();
+        borrowed[idx] = Some(SingleAttrEntry {
+            atom: atom.clone(),
+            val: val.to_string(),
+            arc: Arc::clone(&arc),
+        });
+        arc
+    })
+}
+
 /// Compact shared attribute storage for `StyledNode` and `LayoutBox`.
 ///
 /// Reduces memory by 16 bytes per box (8 bytes vs 24 bytes for a full `Vec`),
@@ -77,9 +113,12 @@ impl CompactAttributes {
     }
 
     /// Constructs from a vector, storing `None` if empty to avoid heap allocations.
-    pub fn from_vec(vec: Vec<(Atom, String)>) -> Self {
+    pub fn from_vec(mut vec: Vec<(Atom, String)>) -> Self {
         if vec.is_empty() {
             Self(None)
+        } else if vec.len() == 1 {
+            let (k, v) = vec.pop().unwrap();
+            Self(Some(get_or_intern_single_attr(&k, &v)))
         } else {
             Self(Some(vec.into()))
         }
@@ -89,6 +128,8 @@ impl CompactAttributes {
     pub fn from_slice(slice: &[(Atom, String)]) -> Self {
         if slice.is_empty() {
             Self(None)
+        } else if slice.len() == 1 {
+            Self(Some(get_or_intern_single_attr(&slice[0].0, &slice[0].1)))
         } else {
             Self(Some(slice.into()))
         }

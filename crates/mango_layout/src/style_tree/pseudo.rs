@@ -165,7 +165,29 @@ pub fn create_pseudo_styled_node(
 }
 
 /// Collapses runs of whitespace characters into a single space, per CSS white-space: normal.
-pub fn collapse_whitespace(s: &str) -> String {
+pub fn collapse_whitespace(s: &str) -> std::borrow::Cow<'_, str> {
+    let bytes = s.as_bytes();
+    let mut needs_collapse = false;
+    let mut prev_space = false;
+    for &b in bytes {
+        if b == b' ' {
+            if prev_space {
+                needs_collapse = true;
+                break;
+            }
+            prev_space = true;
+        } else if b == b'\t' || b == b'\n' || b == b'\r' || b == 0x0C {
+            needs_collapse = true;
+            break;
+        } else {
+            prev_space = false;
+        }
+    }
+
+    if !needs_collapse {
+        return std::borrow::Cow::Borrowed(s);
+    }
+
     let mut result = String::with_capacity(s.len());
     let mut in_whitespace = false;
     for ch in s.chars() {
@@ -179,5 +201,5 @@ pub fn collapse_whitespace(s: &str) -> String {
             in_whitespace = false;
         }
     }
-    result
+    std::borrow::Cow::Owned(result)
 }

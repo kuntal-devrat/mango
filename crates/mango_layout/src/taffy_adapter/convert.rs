@@ -523,9 +523,17 @@ pub fn to_taffy_style(style: &ComputedStyle, cb_w: f32, cb_h: f32) -> Style<Chea
     let align_self = to_taffy_align_self(style.align_self());
     let align_content = to_taffy_align_content(style.align_content());
 
-    let grid_template_columns =
-        to_taffy_grid_template(style.grid_template_columns(), fs, root_fs, cb_w);
-    let grid_template_rows = to_taffy_grid_template(style.grid_template_rows(), fs, root_fs, cb_h);
+    let is_grid = display == Display::Grid;
+    let (grid_template_columns, grid_template_rows, grid_auto_columns, grid_auto_rows) = if is_grid {
+        (
+            to_taffy_grid_template(style.grid_template_columns(), fs, root_fs, cb_w),
+            to_taffy_grid_template(style.grid_template_rows(), fs, root_fs, cb_h),
+            vec![auto()],
+            vec![auto()],
+        )
+    } else {
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+    };
     let grid_auto_flow = to_taffy_grid_auto_flow(style.grid_auto_flow());
 
     let grid_column = Line {
@@ -577,8 +585,8 @@ pub fn to_taffy_style(style: &ComputedStyle, cb_w: f32, cb_h: f32) -> Style<Chea
         align_content,
         grid_template_columns,
         grid_template_rows,
-        grid_auto_columns: vec![auto()],
-        grid_auto_rows: vec![auto()],
+        grid_auto_columns,
+        grid_auto_rows,
         grid_auto_flow,
         grid_column,
         grid_row,

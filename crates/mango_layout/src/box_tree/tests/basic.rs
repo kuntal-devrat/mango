@@ -270,7 +270,7 @@ fn test_object_graceful_fallback_and_embed() {
 
     let mut child_p = StyledNode::new(None, ComputedStyle::default());
     child_p.tag_name = Some("p".into());
-    child_p.text = Some("Flash plugin not supported".to_string());
+    child_p.text = Some("Flash plugin not supported".into());
     object_node.children.push(child_p);
 
     let object_box = build_box_tree(&object_node);

@@ -179,7 +179,7 @@ pub fn build_box_tree_with_maps(
     }
 
     let box_type = if let Some(text) = &styled_node.text {
-        BoxType::TextNode(text.as_str().into())
+        BoxType::TextNode(text.clone())
     } else {
         match styled_node.style.display {
             Display::Block
@@ -248,31 +248,12 @@ pub fn build_box_tree_with_maps(
     if is_flex || is_grid {
         // In CSS Flexbox and Grid, children become items directly without anonymous block wrapping.
         // Contiguous runs of text must be wrapped in a single anonymous flex/grid item (CSS Flexbox §4).
-        let mut items = Vec::with_capacity(raw_children.len());
-        let mut current_anon_text: Option<LayoutBox> = None;
+        let has_stray_text = raw_children
+            .iter()
+            .any(|c| matches!(c.box_type, BoxType::TextNode(_)));
 
-        for mut child in raw_children {
-            let is_stray_text = matches!(child.box_type, BoxType::TextNode(_));
-            if is_stray_text {
-                child.is_independent_formatting_context = false;
-                let anon = current_anon_text.get_or_insert_with(|| {
-                    let anon_style = create_anonymous_box_style(&styled_node.style, Display::Block);
-                    let mut b = LayoutBox::new_anonymous_block(Some(anon_style.into()));
-                    b.is_independent_formatting_context = true;
-                    b
-                });
-                anon.children.push(child);
-            } else {
-                if let Some(anon) = current_anon_text.take() {
-                    let is_all_ws = anon.children.iter().all(|c| {
-                        c.text()
-                            .map(|t| t.chars().all(|ch| ch.is_ascii_whitespace()))
-                            .unwrap_or(true)
-                    });
-                    if !is_all_ws {
-                        items.push(anon);
-                    }
-                }
+        if !has_stray_text {
+            for child in &mut raw_children {
                 child.is_independent_formatting_context = true;
                 if matches!(child.box_type, BoxType::InlineNode | BoxType::InlineBlock) {
                     child.box_type = BoxType::BlockNode;
@@ -287,20 +268,63 @@ pub fn build_box_tree_with_maps(
                         child.style = Some(std::sync::Arc::new(cloned));
                     }
                 }
-                items.push(child);
             }
-        }
-        if let Some(anon) = current_anon_text.take() {
-            let is_all_ws = anon.children.iter().all(|c| {
-                c.text()
-                    .map(|t| t.chars().all(|ch| ch.is_ascii_whitespace()))
-                    .unwrap_or(true)
-            });
-            if !is_all_ws {
-                items.push(anon);
+            root_box.children = raw_children;
+        } else {
+            let mut items = Vec::with_capacity(raw_children.len());
+            let mut current_anon_text: Option<LayoutBox> = None;
+
+            for mut child in raw_children {
+                let is_stray_text = matches!(child.box_type, BoxType::TextNode(_));
+                if is_stray_text {
+                    child.is_independent_formatting_context = false;
+                    let anon = current_anon_text.get_or_insert_with(|| {
+                        let anon_style = create_anonymous_box_style(&styled_node.style, Display::Block);
+                        let mut b = LayoutBox::new_anonymous_block(Some(anon_style.into()));
+                        b.is_independent_formatting_context = true;
+                        b
+                    });
+                    anon.children.push(child);
+                } else {
+                    if let Some(anon) = current_anon_text.take() {
+                        let is_all_ws = anon.children.iter().all(|c| {
+                            c.text()
+                                .map(|t| t.chars().all(|ch| ch.is_ascii_whitespace()))
+                                .unwrap_or(true)
+                        });
+                        if !is_all_ws {
+                            items.push(anon);
+                        }
+                    }
+                    child.is_independent_formatting_context = true;
+                    if matches!(child.box_type, BoxType::InlineNode | BoxType::InlineBlock) {
+                        child.box_type = BoxType::BlockNode;
+                    }
+                    if let Some(s) = &mut child.style {
+                        if s.float != mango_css::values::Float::None
+                            || s.clear != mango_css::values::Clear::None
+                        {
+                            let mut cloned = (**s).clone();
+                            cloned.float = mango_css::values::Float::None;
+                            cloned.clear = mango_css::values::Clear::None;
+                            child.style = Some(std::sync::Arc::new(cloned));
+                        }
+                    }
+                    items.push(child);
+                }
             }
+            if let Some(anon) = current_anon_text.take() {
+                let is_all_ws = anon.children.iter().all(|c| {
+                    c.text()
+                        .map(|t| t.chars().all(|ch| ch.is_ascii_whitespace()))
+                        .unwrap_or(true)
+                });
+                if !is_all_ws {
+                    items.push(anon);
+                }
+            }
+            root_box.children = items;
         }
-        root_box.children = items;
     } else if is_table_context {
         // Filter out whitespace-only text nodes between table rows, cells, and colgroups
         let filtered: Vec<LayoutBox> = raw_children
