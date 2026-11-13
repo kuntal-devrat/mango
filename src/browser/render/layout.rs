@@ -349,7 +349,24 @@ impl BrowserChrome {
         env.viewport_width = viewport.width;
         env.viewport_height = viewport.height;
 
+        let has_root_or_body_dirty = {
+            let doc = self.document_view();
+            doc.dirty_nodes().iter().any(|&nid| {
+                if nid == doc.root() {
+                    return true;
+                }
+                if let Some(dom_node) = doc.get(nid) {
+                    if let mango_html::dom::NodeData::Element(elem) = &dom_node.data {
+                        return elem.tag_name.eq_ignore_ascii_case("html")
+                            || elem.tag_name.eq_ignore_ascii_case("body");
+                    }
+                }
+                false
+            })
+        };
+
         let can_incremental_restyle = !style_index_rebuilt
+            && !has_root_or_body_dirty
             && self.styled_tree_cache.is_some()
             && self.styled_tree_dom_version != doc_version
             && self.styled_tree_structure_version == doc_structure_version

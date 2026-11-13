@@ -96,6 +96,7 @@ pub struct JsRuntime {
     pub(crate) pending_open: web_apis::SharedPendingOpenWindow,
     pub(crate) pending_scroll: web_apis::SharedPendingScroll,
     pub(crate) raf_pending: web_apis::SharedRafPending,
+    pub(crate) observers_active: web_apis::SharedObserversActive,
     /// Shared localStorage backing store — the browser may persist this to disk.
     pub local_storage: SharedLocalStorage,
     /// Shared sessionStorage backing store — tab-scoped, in-memory.
@@ -275,6 +276,7 @@ impl JsRuntime {
         let pending_open: web_apis::SharedPendingOpenWindow = Rc::new(RefCell::new(None));
         let pending_scroll: web_apis::SharedPendingScroll = Rc::new(RefCell::new(None));
         let raf_pending: web_apis::SharedRafPending = Rc::new(std::cell::Cell::new(false));
+        let observers_active = web_apis::SharedObserversActive::new(false);
         let layout_bounds = dom_bindings::LayoutBounds::new();
         let layout_margins = dom_bindings::LayoutMargins::new();
         let cached_stylesheets = dom_bindings::CachedStylesheets::new();
@@ -324,6 +326,7 @@ impl JsRuntime {
             state.put(pending_open.clone());
             state.put(pending_scroll.clone());
             state.put(raf_pending.clone());
+            state.put(observers_active.clone());
             state.put(crate::ops::web::OpLocalStorage(local_storage.clone()));
             state.put(crate::ops::web::OpSessionStorage(session_storage.clone()));
             state.put(layout_bounds.clone());
@@ -425,6 +428,7 @@ if (typeof globalThis.window !== 'undefined') {{
             pending_open,
             pending_scroll,
             raf_pending,
+            observers_active,
             local_storage,
             session_storage,
             layout_bounds,

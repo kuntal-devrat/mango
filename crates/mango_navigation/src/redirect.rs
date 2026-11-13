@@ -39,32 +39,38 @@ pub fn unwrap_tracking_redirect(url_str: &str) -> Option<String> {
 pub fn check_meta_refresh(doc: &Document, base_url: Option<&Url>) -> Option<(u64, String)> {
     fn search_meta(doc: &Document, node_id: NodeId) -> Option<(u64, String)> {
         let node = doc.get(node_id)?;
-        if let NodeData::Element(elem) = &node.data
-            && elem.tag_name.eq_ignore_ascii_case("meta")
-            && elem
-                .get_attribute("http-equiv")
-                .is_some_and(|v| v.trim().eq_ignore_ascii_case("refresh"))
-            && let Some(content) = elem.get_attribute("content")
-        {
-            let trimmed = content.trim();
-            let (delay_str, url_part) = trimmed
-                .split_once(';')
-                .map(|(d, u)| (d.trim(), Some(u.trim())))
-                .unwrap_or((trimmed, None));
-            let delay = delay_str.parse::<u64>().unwrap_or(0);
-            let mut target_url = String::new();
-            if let Some(u) = url_part {
-                let raw = match u.to_ascii_lowercase().find("url=") {
-                    Some(idx) => &u[idx + 4..],
-                    None => u,
-                }
-                .trim()
-                .trim_matches(|c| matches!(c, '\'' | '"' | ' '));
-                if !raw.is_empty() {
-                    target_url = raw.to_string();
-                }
+        if let NodeData::Element(elem) = &node.data {
+            // When JavaScript is enabled, elements inside <noscript>
+            // must never be evaluated or followed (HTML5 §4.12.2).
+            if elem.tag_name.eq_ignore_ascii_case("noscript") {
+                return None;
             }
-            return Some((delay, target_url));
+            if elem.tag_name.eq_ignore_ascii_case("meta")
+                && elem
+                    .get_attribute("http-equiv")
+                    .is_some_and(|v| v.trim().eq_ignore_ascii_case("refresh"))
+                && let Some(content) = elem.get_attribute("content")
+            {
+                let trimmed = content.trim();
+                let (delay_str, url_part) = trimmed
+                    .split_once(';')
+                    .map(|(d, u)| (d.trim(), Some(u.trim())))
+                    .unwrap_or((trimmed, None));
+                let delay = delay_str.parse::<u64>().unwrap_or(0);
+                let mut target_url = String::new();
+                if let Some(u) = url_part {
+                    let raw = match u.to_ascii_lowercase().find("url=") {
+                        Some(idx) => &u[idx + 4..],
+                        None => u,
+                    }
+                    .trim()
+                    .trim_matches(|c| matches!(c, '\'' | '"' | ' '));
+                    if !raw.is_empty() {
+                        target_url = raw.to_string();
+                    }
+                }
+                return Some((delay, target_url));
+            }
         }
         for child in doc.children(node_id) {
             if let Some(found) = search_meta(doc, child.id) {

@@ -238,6 +238,14 @@
     if (globalThis.window) globalThis.window.IntersectionObserverEntry = IntersectionObserverEntry;
 
     var _activeIntersectionObservers = [];
+    var _activeResizeObservers = [];
+    function _updateObserversActiveState() {
+        if (typeof globalThis._mangoSetObserversActive === 'function') {
+            globalThis._mangoSetObserversActive(
+                _activeResizeObservers.length > 0 || _activeIntersectionObservers.length > 0
+            );
+        }
+    }
 
     function IntersectionObserver(cb, options) {
         if (typeof cb !== 'function') throw new TypeError("Failed to construct 'IntersectionObserver': The callback provided as parameter 1 is not a function.");
@@ -279,6 +287,7 @@
         this._records = [];
         this._scheduled = false;
         _activeIntersectionObservers.push(this);
+        _updateObserversActiveState();
     }
     IntersectionObserver.prototype.observe = function(target) {
         if (!target || (typeof target !== 'object' && typeof target !== 'function')) {
@@ -301,6 +310,7 @@
         this._records = [];
         var self = this;
         _activeIntersectionObservers = _activeIntersectionObservers.filter(function(o) { return o !== self; });
+        _updateObserversActiveState();
     };
     IntersectionObserver.prototype.takeRecords = function() {
         var recs = this._records.slice();
@@ -470,7 +480,6 @@
     globalThis.ResizeObserverEntry = ResizeObserverEntry;
     if (globalThis.window) globalThis.window.ResizeObserverEntry = ResizeObserverEntry;
 
-    var _activeResizeObservers = [];
     var _resizeObserverLoopCount = 0;
     var _resizeObserverResetScheduled = false;
 
@@ -481,6 +490,7 @@
         this._records = [];
         this._scheduled = false;
         _activeResizeObservers.push(this);
+        _updateObserversActiveState();
     }
     ResizeObserver.prototype.observe = function(target, options) {
         if (!target || (typeof target !== 'object' && typeof target !== 'function')) {
@@ -504,6 +514,7 @@
         this._records = [];
         var self = this;
         _activeResizeObservers = _activeResizeObservers.filter(function(o) { return o !== self; });
+        _updateObserversActiveState();
     };
     ResizeObserver.prototype.takeRecords = function() {
         var recs = this._records.slice();

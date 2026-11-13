@@ -851,13 +851,17 @@ fn test_check_meta_refresh() {
         Some((0, "https://getemoji.com/".to_string()))
     );
 
-    let html_rel = "<html><body><noscript><meta http-equiv=\"refresh\" content=\"0; url=/local/path\"></noscript></body></html>";
+    let html_rel = "<html><body><meta http-equiv=\"refresh\" content=\"0; url=/local/path\"></body></html>";
     let doc_rel = parse_html(html_rel);
     let base = Url::parse("https://example.com/dir/index.html").ok();
     assert_eq!(
         check_meta_refresh(&doc_rel, base.as_ref()),
         Some((0, "https://example.com/local/path".to_string()))
     );
+
+    let html_noscript = "<html><body><noscript><meta http-equiv=\"refresh\" content=\"0; url=/local/path\"></noscript></body></html>";
+    let doc_noscript = parse_html(html_noscript);
+    assert_eq!(check_meta_refresh(&doc_noscript, base.as_ref()), None);
 
     let html_none =
         "<html><head><meta name='description' content='Mango'></head><body></body></html>";

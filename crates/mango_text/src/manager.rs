@@ -370,6 +370,13 @@ impl FontManager {
             return primary;
         }
 
+        if super::emoji::is_private_use(ch) {
+            if let Ok(mut missing) = self.missing_glyphs.write() {
+                missing.insert(ch);
+            }
+            return primary;
+        }
+
         if let Ok(loaded) = self.fallback_fonts.read() {
             for fb in loaded.iter() {
                 if fb.lookup_glyph_index(ch) != 0 {

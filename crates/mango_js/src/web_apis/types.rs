@@ -40,6 +40,23 @@ pub type SharedPendingScroll = Rc<RefCell<Option<PendingScroll>>>;
 /// Shared requestAnimationFrame pending flag.
 pub type SharedRafPending = Rc<std::cell::Cell<bool>>;
 
+/// Shared active observers flag (ResizeObserver / IntersectionObserver).
+#[derive(Clone, Default)]
+pub struct SharedObserversActive(pub Rc<std::cell::Cell<bool>>);
+
+impl std::ops::Deref for SharedObserversActive {
+    type Target = std::cell::Cell<bool>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl SharedObserversActive {
+    pub fn new(active: bool) -> Self {
+        Self(Rc::new(std::cell::Cell::new(active)))
+    }
+}
+
 /// Thread-safe localStorage store. Keyed by string; values are UTF-8 strings.
 /// `Arc<Mutex<_>>` so the browser can persist it to disk after each page unload.
 pub type SharedLocalStorage = Arc<Mutex<HashMap<String, String>>>;

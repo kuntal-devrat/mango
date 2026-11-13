@@ -102,8 +102,10 @@ impl BrowserChrome {
             return true;
         }
 
-        // 2. Incremental deferred/async script execution (1 script per tick to prevent UI thread lockup)
-        if !self.async_layout.is_active()
+        // 2. Budgeted deferred/async script execution (processes available scripts within a 16ms turn to coalesce relayouts without freezing the UI thread)
+        let script_batch_start = std::time::Instant::now();
+        let max_script_batch_duration = std::time::Duration::from_millis(16);
+        while !self.async_layout.is_active()
             && let Some(scheduled) = self.pending_scripts.pop_front()
         {
             let priority = if scheduled.script.is_defer() {
@@ -126,7 +128,7 @@ impl BrowserChrome {
                 } else {
                     self.pending_scripts.push_front(scheduled);
                 }
-                return false;
+                break;
             }
             self.resource_scheduler.transition(
                 scheduled.resource_id,
@@ -145,6 +147,10 @@ impl BrowserChrome {
                     let _ = rt.dispatch_dom_content_loaded();
                     let _ = rt.dispatch_load();
                 }
+                break;
+            }
+            if script_batch_start.elapsed() >= max_script_batch_duration {
+                break;
             }
         }
 

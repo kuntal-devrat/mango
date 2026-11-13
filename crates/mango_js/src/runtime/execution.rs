@@ -478,12 +478,14 @@ impl JsRuntime {
         self.run_jobs();
 
         // 2. Notify observers (ResizeObserver / IntersectionObserver) of pending changes.
-        let _ = self.execute_script_with_name_and_timeout(
-            "<observers>",
-            "if (typeof _mangoNotifyObservers === 'function') _mangoNotifyObservers();",
-            std::time::Duration::from_millis(1000),
-        );
-        self.run_jobs();
+        if self.observers_active.get() {
+            let _ = self.execute_script_with_name_and_timeout(
+                "<observers>",
+                "if (typeof _mangoNotifyObservers === 'function') _mangoNotifyObservers();",
+                std::time::Duration::from_millis(1000),
+            );
+            self.run_jobs();
+        }
 
         const MAX_CALLBACKS_PER_TICK: usize = 5;
         const CALLBACK_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(2500);
@@ -549,12 +551,14 @@ impl JsRuntime {
         self.run_jobs();
 
         // Deliver any ResizeObserver / IntersectionObserver changes triggered by RAF.
-        let _ = self.execute_script_with_name_and_timeout(
-            "<observers>",
-            "if (typeof _mangoNotifyObservers === 'function') _mangoNotifyObservers();",
-            std::time::Duration::from_millis(1000),
-        );
-        self.run_jobs();
+        if self.observers_active.get() {
+            let _ = self.execute_script_with_name_and_timeout(
+                "<observers>",
+                "if (typeof _mangoNotifyObservers === 'function') _mangoNotifyObservers();",
+                std::time::Duration::from_millis(1000),
+            );
+            self.run_jobs();
+        }
 
         let dirty = *self.dom_dirty.borrow();
         if dirty {

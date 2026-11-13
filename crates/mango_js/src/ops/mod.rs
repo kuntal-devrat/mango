@@ -13,6 +13,7 @@ extension!(
         web::op_mango_schedule_timer,
         web::op_mango_cancel_timer,
         web::op_mango_notify_raf_queued,
+        web::op_mango_set_observers_active,
         web::op_mango_alert,
         web::op_mango_navigate,
         web::op_mango_open_window,
@@ -420,6 +421,7 @@ pub const PRELUDE_JS: &str = r##"
     globalThis._mangoScheduleTimer = (id, delay, repeats) => ops.op_mango_schedule_timer(Number(id), Number(delay), !!repeats, false);
     globalThis._mangoCancelTimer = (id) => ops.op_mango_cancel_timer(Number(id));
     globalThis._mangoNotifyRafQueued = () => ops.op_mango_notify_raf_queued();
+    globalThis._mangoSetObserversActive = (a) => ops.op_mango_set_observers_active(!!a);
     globalThis._mangoRandomBytes = (len) => ops.op_mango_random_bytes(Number(len));
     globalThis._mangoStartFetch = (id, url, method, headers, body, origin, mode, creds) => ops.op_mango_start_fetch(Number(id), String(url), String(method), String(headers), String(body), String(origin), String(mode), !!creds);
     globalThis._mangoFetch = (url, method, headers, body, origin, mode, creds) => ops.op_mango_fetch(String(url), String(method), String(headers), body != null ? String(body) : null, String(origin), String(mode), !!creds);

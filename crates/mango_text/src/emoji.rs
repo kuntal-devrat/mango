@@ -39,6 +39,19 @@ pub fn is_zero_width_or_format(ch: char) -> bool {
     )
 }
 
+/// Returns true if a character belongs to the Unicode Private Use Area (PUA).
+///
+/// Private Use Area code points are reserved for custom application/web fonts
+/// (e.g. icon fonts like FontAwesome, Material Icons) and must never trigger
+/// unbounded OS-wide system font database fallback scans.
+#[inline]
+pub fn is_private_use(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}'
+    )
+}
+
 /// A 32-bit ARGB rasterized color emoji bitmap.
 #[derive(Debug, Clone)]
 pub struct ColorEmojiBitmap {

@@ -127,6 +127,26 @@ impl StyleInvalidator {
             return Some(0);
         }
 
+        // If the document root, <html>, or <body> mutated (e.g. Modernizr or theme toggles
+        // modifying classes on <html> or <body>), descendant selectors like `.js #nojs` or
+        // `.dark .container` can affect nodes anywhere in the DOM. Incremental subtree walks
+        // that only visit dirty nodes and their direct dirty-flagged children cannot resolve
+        // global descendant switches, so we must fall back to a full restyle.
+        if self.dirty_nodes.iter().any(|&nid| {
+            if nid == doc.root() {
+                return true;
+            }
+            if let Some(dom_node) = doc.get(nid) {
+                if let NodeData::Element(elem) = &dom_node.data {
+                    return elem.tag_name.eq_ignore_ascii_case("html")
+                        || elem.tag_name.eq_ignore_ascii_case("body");
+                }
+            }
+            false
+        }) {
+            return None;
+        }
+
         let mut visited_dirty = HashSet::with_capacity(self.dirty_nodes.len());
         let mut structural_change = false;
 

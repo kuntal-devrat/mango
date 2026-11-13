@@ -46,6 +46,13 @@ pub fn op_mango_notify_raf_queued(state: &mut OpState) {
     }
 }
 
+#[op2(fast)]
+pub fn op_mango_set_observers_active(state: &mut OpState, active: bool) {
+    if let Some(flag) = state.try_borrow::<crate::web_apis::SharedObserversActive>() {
+        flag.set(active);
+    }
+}
+
 // ── Alert & Navigation ───────────────────────────────────────────────────────
 
 #[op2(fast)]

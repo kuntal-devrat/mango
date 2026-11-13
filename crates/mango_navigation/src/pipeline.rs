@@ -702,24 +702,30 @@ pub fn collect_stylesheet_links(
     while let Some(node_id) = stack.pop() {
         if let Some(node) = doc.get(node_id)
             && let NodeData::Element(elem) = &node.data
-            && elem.tag_name.eq_ignore_ascii_case("link")
         {
-            let is_stylesheet = elem
-                .get_attribute("rel")
-                .map(|r| {
-                    r.split_whitespace()
-                        .any(|t| t.eq_ignore_ascii_case("stylesheet"))
-                })
-                .unwrap_or(false);
-            if is_stylesheet && let Some(href) = elem.get_attribute("href") {
-                let trimmed = href.trim();
-                if !trimmed.is_empty() {
-                    let resolved = base_url
-                        .resolve(trimmed)
-                        .map(|u| u.to_string())
-                        .unwrap_or_else(|_| trimmed.to_string());
-                    if !links.contains(&resolved) {
-                        links.push(resolved);
+            // When JavaScript is enabled, stylesheets inside <noscript>
+            // must never be collected or loaded.
+            if elem.tag_name.eq_ignore_ascii_case("noscript") {
+                continue;
+            }
+            if elem.tag_name.eq_ignore_ascii_case("link") {
+                let is_stylesheet = elem
+                    .get_attribute("rel")
+                    .map(|r| {
+                        r.split_whitespace()
+                            .any(|t| t.eq_ignore_ascii_case("stylesheet"))
+                    })
+                    .unwrap_or(false);
+                if is_stylesheet && let Some(href) = elem.get_attribute("href") {
+                    let trimmed = href.trim();
+                    if !trimmed.is_empty() {
+                        let resolved = base_url
+                            .resolve(trimmed)
+                            .map(|u| u.to_string())
+                            .unwrap_or_else(|_| trimmed.to_string());
+                        if !links.contains(&resolved) {
+                            links.push(resolved);
+                        }
                     }
                 }
             }
