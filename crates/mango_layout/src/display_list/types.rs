@@ -253,7 +253,7 @@ pub(crate) fn format_media_time(seconds: f32) -> String {
     format!("{}:{:02}", mins, secs)
 }
 
-pub(crate) fn lookup_image_cached(url: &str) -> Option<mango_render::image_decode::DecodedImage> {
+pub(crate) fn lookup_image_cached(url: &str) -> Option<mango_image::DecodedImage> {
     let trimmed = url
         .trim()
         .strip_prefix("url(")
@@ -264,15 +264,15 @@ pub(crate) fn lookup_image_cached(url: &str) -> Option<mango_render::image_decod
     if trimmed.is_empty() {
         return None;
     }
-    if let Some(img) = mango_render::image_decode::decode_data_uri(trimmed) {
+    if let Some(img) = mango_image::decode_data_uri(trimmed) {
         return Some(img);
     }
-    if let Some(img) = mango_render::image_decode::get_cached_image(trimmed) {
+    if let Some(img) = mango_image::get_cached_image(trimmed) {
         return Some(img);
     }
     if trimmed.starts_with("//") {
         let https_url = format!("https:{trimmed}");
-        if let Some(img) = mango_render::image_decode::get_cached_image(&https_url) {
+        if let Some(img) = mango_image::get_cached_image(&https_url) {
             return Some(img);
         }
     }

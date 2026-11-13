@@ -4,7 +4,7 @@ use mango_core::Color;
 use tiny_skia::{Mask, Pixmap, Transform};
 
 use super::ast::{SvgPaint, SvgRenderState, SvgTextAnchor, SvgTspan};
-use crate::font::{FontFamily, FontWeight, font_manager};
+use mango_text::{FontFamily, FontWeight, font_manager};
 
 /// Renders an SVG text node and its nested tspans onto the target pixmap.
 #[allow(clippy::too_many_arguments)]
@@ -253,7 +253,7 @@ fn blend_glyph(
 }
 
 pub(crate) fn parse_font_family(s: &str) -> FontFamily {
-    crate::font::resolve_family(s)
+    mango_text::resolve_family(s)
 }
 
 pub(crate) fn parse_font_weight(s: &str) -> FontWeight {

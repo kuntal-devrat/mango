@@ -1,27 +1,4 @@
-//! Pure-Rust SVG parser and vector rasterizer using `tiny-skia`.
+//! SVG parsing and rendering engine.
+//! Now lives in `mango_image`; re-exported here for backward compatibility.
 
-pub mod ast;
-pub mod cache;
-pub mod clip;
-pub mod gradient;
-pub mod path;
-pub mod render;
-pub mod resvg_adapter;
-pub mod text;
-pub mod xml;
-pub mod xml_attrs;
-pub mod xml_leaf;
-
-#[cfg(test)]
-mod tests;
-
-pub use ast::{
-    AspectRatioAlign, MeetOrSlice, PreserveAspectRatio, SvgClipPath, SvgDocument, SvgGradient,
-    SvgNode, SvgRenderState, SvgStop, SvgSymbol, SvgTextAnchor, SvgTspan,
-};
-pub use cache::{
-    clear_global_svg_symbols, get_global_svg_symbol, get_svg_aspect_ratio,
-    get_svg_intrinsic_dimensions, prune_svg_caches, prune_svg_render_cache,
-    register_global_svg_symbol, render_svg,
-};
-pub use path::parse_svg_path;
+pub use mango_image::svg::*;

@@ -81,20 +81,20 @@ pub fn build_replaced_element_with_maps(
     };
 
     // Helper to try decoding data URI or getting from cache (including with https: prefix)
-    let lookup_image = |url: &str| -> Option<mango_render::image_decode::DecodedImage> {
+    let lookup_image = |url: &str| -> Option<mango_image::DecodedImage> {
         let trimmed = url.trim();
         if trimmed.is_empty() {
             return None;
         }
-        if let Some(img) = mango_render::image_decode::decode_data_uri(trimmed) {
+        if let Some(img) = mango_image::decode_data_uri(trimmed) {
             return Some(img);
         }
-        if let Some(img) = mango_render::image_decode::get_cached_image(trimmed) {
+        if let Some(img) = mango_image::get_cached_image(trimmed) {
             return Some(img);
         }
         if trimmed.starts_with("//") {
             let https_url = format!("https:{trimmed}");
-            if let Some(img) = mango_render::image_decode::get_cached_image(&https_url) {
+            if let Some(img) = mango_image::get_cached_image(&https_url) {
                 return Some(img);
             }
         }
@@ -151,16 +151,16 @@ pub fn build_replaced_element_with_maps(
                 .or_else(|| rest.strip_prefix(";utf8,"))
                 .unwrap_or(rest);
             if let Some(b64) = data.strip_prefix(";base64,") {
-                mango_render::image_decode::base64_decode(b64)
+                mango_image::base64_decode(b64)
                     .and_then(|bytes| String::from_utf8(bytes).ok())
             } else {
-                Some(mango_render::percent_decode(data))
+                Some(mango_image::percent_decode(data))
             }
         } else {
             None
         };
         if let Some(s) = svg_str.as_deref() {
-            let (iw, ih) = mango_render::get_svg_intrinsic_dimensions(s);
+            let (iw, ih) = mango_image::get_svg_intrinsic_dimensions(s);
             if iw.is_none() && ih.is_none() {
                 no_aspect_ratio = true;
             }
@@ -227,7 +227,7 @@ pub fn build_replaced_element_with_maps(
         };
 
         let scaled = if !src.is_empty() {
-            mango_render::image_decode::get_or_resize_cached(src, &img, w as u32, h as u32)
+            mango_image::get_or_resize_cached(src, &img, w as u32, h as u32)
         } else {
             img.resize(w as u32, h as u32)
         };
@@ -241,7 +241,7 @@ pub fn build_replaced_element_with_maps(
             (None, Some(eh)) => (((eh * aspect_ratio).max(1.0)), eh.max(1.0)),
             (None, None) => (64.0, 64.0),
         };
-        let placeholder = mango_render::image_decode::create_placeholder(w as u32, h as u32);
+        let placeholder = mango_image::create_placeholder(w as u32, h as u32);
         (w, h, placeholder.pixels)
     };
 
@@ -302,10 +302,10 @@ pub fn build_embed_element(styled_node: &StyledNode) -> LayoutBox {
 
     let src = get_attr("src").unwrap_or("").trim();
     let decoded = if !src.is_empty() {
-        if let Some(img) = mango_render::image_decode::decode_data_uri(src) {
+        if let Some(img) = mango_image::decode_data_uri(src) {
             Some(img)
         } else {
-            mango_render::image_decode::get_cached_image(src)
+            mango_image::get_cached_image(src)
         }
     } else {
         None
@@ -314,7 +314,7 @@ pub fn build_embed_element(styled_node: &StyledNode) -> LayoutBox {
     let pixels = if let Some(img) = decoded {
         img.resize(w as u32, h as u32).pixels
     } else {
-        mango_render::image_decode::create_placeholder(w as u32, h as u32).pixels
+        mango_image::create_placeholder(w as u32, h as u32).pixels
     };
 
     let box_type = BoxType::ReplacedElement {
@@ -348,10 +348,10 @@ pub fn try_build_object_element_with_maps(
         return None;
     }
 
-    let decoded = if let Some(img) = mango_render::image_decode::decode_data_uri(data) {
+    let decoded = if let Some(img) = mango_image::decode_data_uri(data) {
         Some(img)
     } else {
-        mango_render::image_decode::get_cached_image(data)
+        mango_image::get_cached_image(data)
     };
 
     let img = decoded?;
@@ -473,7 +473,7 @@ pub fn build_svg_replaced_element(styled_node: &StyledNode) -> LayoutBox {
     let mut svg_xml_opt: Option<String> = None;
     if intrinsic_w_opt.is_none() || intrinsic_h_opt.is_none() || aspect_ratio.is_none() {
         let xml = serialize_svg_styled_node(styled_node);
-        let (iw, ih) = mango_render::get_svg_intrinsic_dimensions(&xml);
+        let (iw, ih) = mango_image::get_svg_intrinsic_dimensions(&xml);
         if intrinsic_w_opt.is_none() {
             intrinsic_w_opt = iw;
         }
@@ -481,7 +481,7 @@ pub fn build_svg_replaced_element(styled_node: &StyledNode) -> LayoutBox {
             intrinsic_h_opt = ih;
         }
         if aspect_ratio.is_none() {
-            aspect_ratio = mango_render::get_svg_aspect_ratio(&xml);
+            aspect_ratio = mango_image::get_svg_aspect_ratio(&xml);
         }
         svg_xml_opt = Some(xml);
     }
@@ -531,12 +531,12 @@ pub fn build_svg_replaced_element(styled_node: &StyledNode) -> LayoutBox {
 
     let svg_xml = svg_xml_opt.unwrap_or_else(|| serialize_svg_styled_node(styled_node));
     let current_color = styled_node.style.color;
-    let decoded = mango_render::render_svg(&svg_xml, w as u32, h as u32, current_color);
+    let decoded = mango_image::render_svg(&svg_xml, w as u32, h as u32, current_color);
 
     let pixels = if let Some(img) = decoded {
         img.pixels
     } else {
-        mango_render::image_decode::create_placeholder(w as u32, h as u32).pixels
+        mango_image::create_placeholder(w as u32, h as u32).pixels
     };
 
     let intrinsic_width = intrinsic_w_opt.unwrap_or(w);

@@ -1,0 +1,17 @@
+[package]
+name = "mango_image"
+version.workspace = true
+edition.workspace = true
+description = "Image decoding, memory caching, animated frames, and SVG rendering for Mango"
+
+[dependencies]
+mango_core.workspace = true
+mango_text.workspace = true
+image.workspace = true
+tiny-skia.workspace = true
+resvg.workspace = true
+usvg.workspace = true
+rayon.workspace = true
+percent-encoding.workspace = true
+quick_cache.workspace = true
+log.workspace = true

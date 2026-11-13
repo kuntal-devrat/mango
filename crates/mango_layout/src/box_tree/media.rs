@@ -273,12 +273,12 @@ pub fn build_video_element_with_maps(
 
     if let Some(ref poster_url) = poster {
         if poster_url.starts_with("data:image/") {
-            if let Some(decoded) = mango_render::decode_data_uri(poster_url) {
+            if let Some(decoded) = mango_image::decode_data_uri(poster_url) {
                 poster_width = decoded.width;
                 poster_height = decoded.height;
                 poster_pixels = Some(decoded.pixels);
             }
-        } else if let Some(cached) = mango_render::get_cached_image(poster_url) {
+        } else if let Some(cached) = mango_image::get_cached_image(poster_url) {
             poster_width = cached.width;
             poster_height = cached.height;
             poster_pixels = Some(cached.pixels);
@@ -519,7 +519,7 @@ pub fn build_canvas_element(styled_node: &StyledNode) -> LayoutBox {
     // If canvas is already instantiated in CANVAS_REGISTRY, retrieve its actual buffer & dimensions
     let mut pixels = None;
     if let Some(key) = canvas_key
-        && let Some((cw, ch, c_pixels)) = mango_render::get_canvas_pixels(key)
+        && let Some((cw, ch, c_pixels)) = mango_canvas::get_canvas_pixels(key)
     {
         width = cw;
         height = ch;

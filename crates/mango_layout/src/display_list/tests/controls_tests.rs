@@ -551,7 +551,7 @@ fn test_background_clip_text_emits_gradient_text() {
 #[test]
 fn test_border_image_display_command() {
     use mango_css::values::{BorderImage, BorderImageRepeat, Length};
-    use mango_render::image_decode::{DecodedImage, cache_image};
+    use mango_image::{DecodedImage, cache_image};
 
     let dummy_img = DecodedImage {
         width: 30,

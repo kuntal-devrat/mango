@@ -111,17 +111,17 @@ pub(crate) fn paint_media(
             if trimmed.is_empty() {
                 return None;
             }
-            if let Some(img) = mango_render::image_decode::decode_data_uri(trimmed) {
+            if let Some(img) = mango_image::decode_data_uri(trimmed) {
                 return Some(
-                    mango_render::image_decode::get_or_resize_cached(
+                    mango_image::get_or_resize_cached(
                         trimmed, &img, target_w, target_h,
                     )
                     .pixels,
                 );
             }
-            if let Some(img) = mango_render::image_decode::get_cached_image(trimmed) {
+            if let Some(img) = mango_image::get_cached_image(trimmed) {
                 return Some(
-                    mango_render::image_decode::get_or_resize_cached(
+                    mango_image::get_or_resize_cached(
                         trimmed, &img, target_w, target_h,
                     )
                     .pixels,
@@ -129,9 +129,9 @@ pub(crate) fn paint_media(
             }
             if trimmed.starts_with("//") {
                 let https_url = format!("https:{trimmed}");
-                if let Some(img) = mango_render::image_decode::get_cached_image(&https_url) {
+                if let Some(img) = mango_image::get_cached_image(&https_url) {
                     return Some(
-                        mango_render::image_decode::get_or_resize_cached(
+                        mango_image::get_or_resize_cached(
                             &https_url, &img, target_w, target_h,
                         )
                         .pixels,
@@ -163,14 +163,14 @@ pub(crate) fn paint_media(
             } else {
                 (src_w, src_h)
             };
-            let img = mango_render::image_decode::DecodedImage {
+            let img = mango_image::DecodedImage {
                 width: actual_src_w,
                 height: actual_src_h,
                 pixels: std::sync::Arc::clone(pixels),
             };
             let cache_key = box_node.get_attribute("src").unwrap_or("");
             if !cache_key.is_empty() {
-                mango_render::image_decode::get_or_resize_cached(
+                mango_image::get_or_resize_cached(
                     cache_key, &img, target_w, target_h,
                 )
                 .pixels
@@ -338,7 +338,7 @@ pub(crate) fn paint_media(
         };
         if draw_w > 0.0 && draw_h > 0.0 {
             let active_pixels = if let Some(key) = canvas_key {
-                mango_render::get_canvas_pixels(*key)
+                mango_canvas::get_canvas_pixels(*key)
                     .map(|(_, _, px)| px)
                     .or_else(|| pixels.clone())
             } else {

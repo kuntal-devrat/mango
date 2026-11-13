@@ -9,7 +9,7 @@ use mango_core::Color;
 use tiny_skia::{Color as SkiaColor, Pixmap, Transform};
 use usvg::{Options, Tree};
 
-use crate::font::font_manager;
+use mango_text::font_manager;
 use crate::image_decode::DecodedImage;
 
 static RESVG_FONTDB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();

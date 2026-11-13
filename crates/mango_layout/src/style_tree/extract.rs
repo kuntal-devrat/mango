@@ -244,7 +244,7 @@ pub fn scan_and_register_global_svg_symbols(doc: &Document) {
             {
                 let svg_xml = serialize_svg_dom_node(doc, nid);
                 if !svg_xml.is_empty() {
-                    let _ = mango_render::get_svg_intrinsic_dimensions(&svg_xml);
+                    let _ = mango_image::get_svg_intrinsic_dimensions(&svg_xml);
                 }
             }
             for child in doc.children(nid) {

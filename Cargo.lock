@@ -2516,6 +2516,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "mango_image"
+version = "0.1.36"
+dependencies = [
+ "image",
+ "log",
+ "mango_core",
+ "mango_text",
+ "percent-encoding",
+ "quick_cache",
+ "rayon",
+ "resvg",
+ "tiny-skia 0.12.0",
+ "usvg",
+]
+
+[[package]]
 name = "mango_ipc"
 version = "0.1.36"
 dependencies = [
@@ -2549,11 +2565,12 @@ version = "0.1.36"
 dependencies = [
  "bumpalo",
  "log",
+ "mango_canvas",
  "mango_core",
  "mango_css",
  "mango_html",
+ "mango_image",
  "mango_paint",
- "mango_render",
  "mango_text",
  "rayon",
  "selectors",
@@ -2626,20 +2643,19 @@ name = "mango_render"
 version = "0.1.36"
 dependencies = [
  "euclid",
- "fontdue",
  "gleam",
  "image",
  "log",
  "mango_canvas",
  "mango_core",
  "mango_css",
+ "mango_image",
  "mango_paint",
  "mango_text",
  "percent-encoding",
  "quick_cache",
  "rayon",
  "resvg",
- "rustybuzz",
  "smallvec",
  "smol_str",
  "swgl",
@@ -2647,7 +2663,6 @@ dependencies = [
  "usvg",
  "webrender",
  "webrender_api",
- "wuff",
 ]
 
 [[package]]

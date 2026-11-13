@@ -535,12 +535,12 @@ fn test_position_sticky_clamping_with_scroll() {
 #[test]
 fn test_background_image_display_command() {
     let fake_url = "https://example.com/bg.png";
-    let fake_img = mango_render::image_decode::DecodedImage {
+    let fake_img = mango_image::DecodedImage {
         width: 10,
         height: 10,
         pixels: vec![0xFF00FF00; 100].into(),
     };
-    mango_render::cache_image(fake_url, fake_img);
+    mango_image::cache_image(fake_url, fake_img);
 
     let mut style = ComputedStyle::default();
     style.background_image = Some(fake_url.to_string());
