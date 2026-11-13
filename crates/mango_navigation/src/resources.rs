@@ -604,22 +604,38 @@ fn extract_value_images(val: &mango_css::values::Value, sources: &mut Vec<String
 }
 
 pub fn collect_box_background_images(b: &mango_layout::box_tree::LayoutBox, out: &mut Vec<String>) {
-    if let Some(ref s) = b.style {
-        if let Some(ref bg) = s.background_image {
-            out.push(bg.clone());
-        }
-        for layer in &s.background_layers {
-            if let Some(ref bg) = layer.image {
-                out.push(bg.clone());
+    let mut seen = std::collections::HashSet::new();
+    fn walk(
+        b: &mango_layout::box_tree::LayoutBox,
+        out: &mut Vec<String>,
+        seen: &mut std::collections::HashSet<String>,
+    ) {
+        if let Some(ref s) = b.style {
+            if let Some(ref bg) = s.background_image {
+                if seen.insert(bg.clone()) {
+                    out.push(bg.clone());
+                }
+            }
+            for layer in &s.background_layers {
+                if let Some(ref bg) = layer.image {
+                    if seen.insert(bg.clone()) {
+                        out.push(bg.clone());
+                    }
+                }
+            }
+            if let Some(mask) = s.mask_image() {
+                if !seen.contains(mask) {
+                    let m = mask.to_string();
+                    seen.insert(m.clone());
+                    out.push(m);
+                }
             }
         }
-        if let Some(mask) = s.mask_image() {
-            out.push(mask.to_string());
+        for c in &b.children {
+            walk(c, out, seen);
         }
     }
-    for c in &b.children {
-        collect_box_background_images(c, out);
-    }
+    walk(b, out, &mut seen);
 }
 
 pub fn extract_title(doc: &Document) -> Option<String> {
