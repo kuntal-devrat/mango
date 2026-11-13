@@ -2345,6 +2345,7 @@ dependencies = [
  "mango_js",
  "mango_layout",
  "mango_net",
+ "mango_paint",
  "mango_platform",
  "mango_render",
  "mimalloc",

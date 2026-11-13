@@ -6,8 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use mango_core::{Color, Rect};
-use mango_render::display_list::{BorderWidths, DisplayCommand};
-use mango_render::font::{FontFamily, FontWeight};
+use mango_paint::{BorderWidths, DisplayCommand, FontFamily, FontWeight};
 
 /// Rows visible at once in the `<input type="file">` picker listing.
 pub const PICKER_FILE_ROWS: usize = 10;

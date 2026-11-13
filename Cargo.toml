@@ -116,6 +116,7 @@ mango_core.workspace = true
 mango_html.workspace = true
 mango_css.workspace = true
 mango_layout.workspace = true
+mango_paint.workspace = true
 mango_render.workspace = true
 mango_platform.workspace = true
 mango_net.workspace = true
