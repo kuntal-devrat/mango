@@ -148,7 +148,6 @@ arboard.workspace = true
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-percent-encoding.workspace = true
 unicode-segmentation.workspace = true
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
