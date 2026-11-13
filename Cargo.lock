@@ -2338,6 +2338,7 @@ dependencies = [
  "mango_cdp",
  "mango_core",
  "mango_css",
+ "mango_devtools",
  "mango_engine",
  "mango_events",
  "mango_html",
@@ -2410,6 +2411,19 @@ dependencies = [
  "smallvec",
  "smol_str",
  "string_cache",
+]
+
+[[package]]
+name = "mango_devtools"
+version = "0.1.36"
+dependencies = [
+ "mango_core",
+ "mango_html",
+ "mango_js",
+ "mango_layout",
+ "mango_paint",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -13,7 +13,7 @@ pub use mango_cdp as cdp;
 pub mod chrome_ui;
 pub mod config;
 pub mod context_menu;
-pub mod devtools;
+pub use mango_devtools as devtools;
 pub mod extensions;
 pub mod form_handler;
 pub mod navigation;

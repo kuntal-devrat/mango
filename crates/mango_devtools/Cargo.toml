@@ -1,0 +1,16 @@
+[package]
+name = "mango_devtools"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "DevTools panel, DOM inspector, console, and debugging primitives for Mango browser"
+
+[dependencies]
+mango_core.workspace = true
+mango_html.workspace = true
+mango_layout.workspace = true
+mango_paint.workspace = true
+mango_js.workspace = true
+serde.workspace = true
+serde_json.workspace = true
