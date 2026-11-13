@@ -5,59 +5,19 @@ use mango_layout::box_tree::LayoutBox;
 
 /// Parses a simple JSON-RPC 2.0 request: id, method, and string key-value params.
 pub(crate) fn parse_json_rpc(input: &str) -> Option<(u64, String, HashMap<String, String>)> {
-    let trimmed = input.trim();
-    if !trimmed.starts_with('{') || !trimmed.ends_with('}') {
-        return None;
-    }
-
-    // Extract id: "id": 123 or "id":"123"
-    let id = if let Some(pos) = trimmed.find("\"id\"") {
-        let after = &trimmed[pos + 4..];
-        if let Some(colon) = after.find(':') {
-            let val_str = after[colon + 1..].trim();
-            val_str
-                .chars()
-                .take_while(|c| c.is_ascii_digit())
-                .collect::<String>()
-                .parse::<u64>()
-                .unwrap_or(0)
-        } else {
-            0
-        }
-    } else {
-        0
-    };
-
-    // Extract method: "method": "DOM.getDocument"
-    let pos = trimmed.find("\"method\"")?;
-    let after = &trimmed[pos + 8..];
-    let colon = after.find(':')?;
-    let val_str = after[colon + 1..].trim();
-    let first_quote = val_str.find('"')?;
-    let rest = &val_str[first_quote + 1..];
-    let second_quote = rest.find('"')?;
-    let method = rest[..second_quote].to_string();
-
+    let v: serde_json::Value = serde_json::from_str(input).ok()?;
+    let id = v.get("id").and_then(|id| id.as_u64()).unwrap_or(0);
+    let method = v.get("method").and_then(|m| m.as_str())?.to_string();
     let mut params = HashMap::new();
-    if let Some(pos) = trimmed.find("\"params\"") {
-        let after = &trimmed[pos + 8..];
-        if let Some(start_brace) = after.find('{') {
-            let inner = &after[start_brace + 1..];
-            if let Some(end_brace) = inner.rfind('}') {
-                let params_body = &inner[..end_brace];
-                for part in params_body.split(',') {
-                    if let Some((k, v)) = part.split_once(':') {
-                        let key = k.trim().trim_matches('"');
-                        let val = v.trim().trim_matches('"');
-                        if !key.is_empty() {
-                            params.insert(key.to_string(), val.to_string());
-                        }
-                    }
-                }
-            }
+    if let Some(p_obj) = v.get("params").and_then(|p| p.as_object()) {
+        for (k, val) in p_obj {
+            let val_str = match val {
+                serde_json::Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            params.insert(k.clone(), val_str);
         }
     }
-
     Some((id, method, params))
 }
 
