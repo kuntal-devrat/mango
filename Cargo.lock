@@ -2343,6 +2343,7 @@ dependencies = [
  "mango_devtools",
  "mango_engine",
  "mango_events",
+ "mango_extensions",
  "mango_html",
  "mango_ipc",
  "mango_js",
@@ -2480,6 +2481,15 @@ name = "mango_events"
 version = "0.1.36"
 dependencies = [
  "mango_core",
+]
+
+[[package]]
+name = "mango_extensions"
+version = "0.1.36"
+dependencies = [
+ "log",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

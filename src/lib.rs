@@ -16,7 +16,7 @@ pub use mango_chrome::menu as context_menu;
 pub use mango_chrome::ui as chrome_ui;
 pub mod config;
 pub use mango_devtools as devtools;
-pub mod extensions;
+pub use mango_extensions as extensions;
 pub use mango_navigation as navigation;
 pub use mango_navigation as navigation_actor;
 pub use mango_compositor as renderer_actor;
