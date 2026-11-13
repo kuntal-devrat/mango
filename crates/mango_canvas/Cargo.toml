@@ -1,0 +1,11 @@
+[package]
+name = "mango_canvas"
+version.workspace = true
+edition.workspace = true
+description = "HTML5 Canvas 2D backing store and vector rasterization engine for Mango"
+
+[dependencies]
+mango_core.workspace = true
+mango_text.workspace = true
+tiny-skia.workspace = true
+image.workspace = true

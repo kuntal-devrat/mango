@@ -7,6 +7,8 @@ members = [
     "crates/mango_css",
     "crates/mango_layout",
     "crates/mango_paint",
+    "crates/mango_text",
+    "crates/mango_canvas",
     "crates/mango_render",
     "crates/mango_js",
     "crates/mango_platform",
@@ -19,6 +21,7 @@ members = [
     "crates/mango_compositor",
     "crates/mango_chrome",
     "crates/mango_extensions",
+    "crates/mango_webdriver",
     "crates/mango_bench",
 ]
 
@@ -37,6 +40,8 @@ mango_html = { path = "crates/mango_html" }
 mango_css = { path = "crates/mango_css" }
 mango_layout = { path = "crates/mango_layout" }
 mango_paint = { path = "crates/mango_paint" }
+mango_text = { path = "crates/mango_text" }
+mango_canvas = { path = "crates/mango_canvas" }
 mango_render = { path = "crates/mango_render" }
 mango_js = { path = "crates/mango_js" }
 mango_platform = { path = "crates/mango_platform" }
@@ -49,6 +54,7 @@ mango_navigation = { path = "crates/mango_navigation" }
 mango_compositor = { path = "crates/mango_compositor" }
 mango_chrome = { path = "crates/mango_chrome" }
 mango_extensions = { path = "crates/mango_extensions" }
+mango_webdriver = { path = "crates/mango_webdriver" }
 
 # External dependencies (pinned versions)
 winit = "0.30"
@@ -140,6 +146,9 @@ mango_navigation.workspace = true
 mango_compositor.workspace = true
 mango_chrome.workspace = true
 mango_extensions.workspace = true
+mango_text.workspace = true
+mango_canvas.workspace = true
+mango_webdriver.workspace = true
 image.workspace = true
 log.workspace = true
 env_logger.workspace = true

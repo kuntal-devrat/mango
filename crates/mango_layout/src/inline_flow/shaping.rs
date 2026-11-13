@@ -7,7 +7,7 @@ type LineHeightKey = (FontFamily, FontWeight, u32);
 
 thread_local! {
     static NORMAL_LINE_HEIGHT_CACHE: RefCell<(u64, HashMap<LineHeightKey, f32>)> =
-        RefCell::new((mango_render::font::web_font_epoch(), HashMap::new()));
+        RefCell::new((mango_text::web_font_epoch(), HashMap::new()));
 }
 
 pub fn is_combining_mark(ch: char) -> bool {
@@ -143,7 +143,7 @@ pub(crate) fn font_weight_for(style: &ComputedStyle) -> FontWeight {
 
 /// Resolves the render font family for a computed style.
 pub(crate) fn font_family_for(style: &ComputedStyle) -> FontFamily {
-    mango_render::font::resolve_family(&style.font_family)
+    mango_text::resolve_family(&style.font_family)
 }
 
 /// The used line height of a run: the declared `line-height`, or the font's own
@@ -157,7 +157,7 @@ pub(crate) fn used_line_height(
     if let Some(explicit) = style.line_height {
         return explicit.max(0.0);
     }
-    let epoch = mango_render::font::web_font_epoch();
+    let epoch = mango_text::web_font_epoch();
     let key = (family, weight, style.font_size.to_bits());
     if let Some(cached) = NORMAL_LINE_HEIGHT_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
@@ -170,7 +170,7 @@ pub(crate) fn used_line_height(
         return cached;
     }
     let (ascent, descent, gap) =
-        mango_render::font::font_manager().font_metrics(family, weight, style.font_size);
+        mango_text::font_manager().font_metrics(family, weight, style.font_size);
     let line_height = (ascent + descent + gap).max(1.0);
     NORMAL_LINE_HEIGHT_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();

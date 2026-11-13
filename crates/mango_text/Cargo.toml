@@ -1,0 +1,20 @@
+[package]
+name = "mango_text"
+version.workspace = true
+edition.workspace = true
+description = "Font loading, HarfBuzz text shaping, unicode segmentation, and glyph rasterization for Mango browser"
+
+[dependencies]
+mango_core.workspace = true
+mango_css.workspace = true
+mango_paint.workspace = true
+fontdue.workspace = true
+rustybuzz.workspace = true
+quick_cache.workspace = true
+unicode-segmentation.workspace = true
+wuff.workspace = true
+smol_str.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+image.workspace = true

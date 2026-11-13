@@ -160,18 +160,18 @@ impl Canvas2D {
         x1: f32,
         y1: f32,
         r1: f32,
-    ) -> crate::painter::effects::RadialGradient {
-        crate::painter::effects::RadialGradient::new(x0, y0, r0, x1, y1, r1)
+    ) -> crate::gradient::RadialGradient {
+        crate::gradient::RadialGradient::new(x0, y0, r0, x1, y1, r1)
     }
 
-    pub fn set_fill_radial_gradient(&mut self, grad: crate::painter::effects::RadialGradient) {
+    pub fn set_fill_radial_gradient(&mut self, grad: crate::gradient::RadialGradient) {
         if let Some(stop) = grad.stops.first() {
             self.state.fill_color = stop.color;
         }
         self.state.fill_style = super::state::CanvasPaintStyle::RadialGradient(grad);
     }
 
-    pub fn set_stroke_radial_gradient(&mut self, grad: crate::painter::effects::RadialGradient) {
+    pub fn set_stroke_radial_gradient(&mut self, grad: crate::gradient::RadialGradient) {
         if let Some(stop) = grad.stops.first() {
             self.state.stroke_color = stop.color;
         }

@@ -290,7 +290,7 @@ pub(crate) fn compute_child_intrinsic_size(
                     if measured > 0.0 {
                         measured
                     } else {
-                        let (asc, desc, gap) = mango_render::font::font_manager().font_metrics(
+                        let (asc, desc, gap) = mango_text::font_manager().font_metrics(
                             FontFamily::SansSerif,
                             FontWeight::Regular,
                             fs,
@@ -302,7 +302,7 @@ pub(crate) fn compute_child_intrinsic_size(
                     || matches!(child.box_type, BoxType::AnonymousBlock)
                     || !child.children.is_empty()
                 {
-                    let (asc, desc, gap) = mango_render::font::font_manager().font_metrics(
+                    let (asc, desc, gap) = mango_text::font_manager().font_metrics(
                         FontFamily::SansSerif,
                         FontWeight::Regular,
                         fs,
@@ -322,7 +322,7 @@ pub(crate) fn compute_child_intrinsic_size(
         || matches!(child.box_type, BoxType::AnonymousBlock)
         || !child.children.is_empty()
     {
-        let (asc, desc, gap) = mango_render::font::font_manager().font_metrics(
+        let (asc, desc, gap) = mango_text::font_manager().font_metrics(
             FontFamily::SansSerif,
             FontWeight::Regular,
             fs,

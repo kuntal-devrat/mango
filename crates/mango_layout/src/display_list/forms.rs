@@ -188,7 +188,7 @@ pub(crate) fn render_form_control(
                         } else {
                             FontWeight::Regular
                         };
-                        let family = mango_render::font::resolve_family(&s.font_family);
+                        let family = mango_text::resolve_family(&s.font_family);
                         let text_w = crate::inline_flow::measure_text_width_with_style(
                             label, font_size, weight, family,
                         );
@@ -344,7 +344,7 @@ pub(crate) fn render_form_control(
                         raw.to_string()
                     };
                     let font_size = (s.font_size * 0.9).max(10.0);
-                    let family = mango_render::font::resolve_family(&s.font_family);
+                    let family = mango_text::resolve_family(&s.font_family);
                     list.push(DisplayCommand::draw_text(
                         &label,
                         swatch.right() + 6.0,
@@ -370,7 +370,7 @@ pub(crate) fn render_form_control(
                         .unwrap_or_default();
 
                     let font_size = s.font_size;
-                    let family = mango_render::font::resolve_family(&s.font_family);
+                    let family = mango_text::resolve_family(&s.font_family);
                     let btn_w = (content.width() * 0.4).clamp(84.0, 132.0).max(4.0);
                     let btn_h = (content.height() - 6.0).max(16.0);
                     let btn = Rect::new(
@@ -445,7 +445,7 @@ pub(crate) fn render_form_control(
                     let font_size = s.font_size;
                     let y = border_box.y() + ((border_box.height() - font_size) / 2.0).max(0.0);
                     let x = content.x().max(border_box.x() + 8.0);
-                    let family = mango_render::font::resolve_family(&s.font_family);
+                    let family = mango_text::resolve_family(&s.font_family);
 
                     if let Some(v) = val
                         && !v.is_empty()
@@ -557,7 +557,7 @@ pub(crate) fn render_form_control(
         }
         "select" => {
             let font_size = s.font_size;
-            let family = mango_render::font::resolve_family(&s.font_family);
+            let family = mango_text::resolve_family(&s.font_family);
             let is_multiple = box_node.get_attribute("_mango_is_multiple") == Some("true");
             let size_attr = box_node
                 .get_attribute("size")
@@ -736,7 +736,7 @@ pub(crate) fn render_form_control(
             let font_size = s.font_size;
             let x = content.x() + 4.0;
             let y = content.y() + 4.0;
-            let family = mango_render::font::resolve_family(&s.font_family);
+            let family = mango_text::resolve_family(&s.font_family);
 
             let has_child_text = box_node.children.iter().any(|c| match &c.box_type {
                 BoxType::TextNode(t) => !t.trim().is_empty(),

@@ -56,7 +56,7 @@ pub fn resolve_item_base_and_limits(
                 } else {
                     FontWeight::Regular
                 };
-                let family = mango_render::font::resolve_family(&child_style.font_family);
+                let family = mango_text::resolve_family(&child_style.font_family);
                 let spacing = child_style.letter_spacing().to_px(
                     child_style.font_size,
                     child_style.root_font_size,

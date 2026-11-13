@@ -462,7 +462,7 @@ pub fn cell_intrinsic_metrics(
     let family = cell
         .style
         .as_ref()
-        .map(|s| mango_render::font::resolve_family(&s.font_family))
+        .map(|s| mango_text::resolve_family(&s.font_family))
         .unwrap_or(FontFamily::SansSerif);
 
     let (content_min, content_max) =

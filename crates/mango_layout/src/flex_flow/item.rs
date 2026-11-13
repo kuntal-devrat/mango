@@ -27,17 +27,17 @@ pub fn layout_flex_item(
         let (c_weight, c_family, c_spacing) = if let Some(s) = &child.style {
             let bold = crate::inline_flow::is_bold_weight(s.font_weight, s.font_size);
             let weight = if bold {
-                mango_render::FontWeight::Bold
+                mango_paint::FontWeight::Bold
             } else {
-                mango_render::FontWeight::Regular
+                mango_paint::FontWeight::Regular
             };
-            let family = mango_render::font::resolve_family(&s.font_family);
+            let family = mango_text::resolve_family(&s.font_family);
             let spacing = s.letter_spacing().to_px(s.font_size, s.root_font_size, 0.0);
             (weight, family, spacing)
         } else {
             (
-                mango_render::FontWeight::Regular,
-                mango_render::FontFamily::SansSerif,
+                mango_paint::FontWeight::Regular,
+                mango_paint::FontFamily::SansSerif,
                 0.0,
             )
         };
@@ -91,7 +91,7 @@ fn text_node_baseline(box_: &LayoutBox, default_fs: f32) -> f32 {
     let s = box_.style.as_deref().unwrap_or(&default_style);
     let family = crate::inline_flow::shaping::font_family_for(s);
     let weight = crate::inline_flow::shaping::font_weight_for(s);
-    let (ascent, descent, _) = mango_render::font::font_manager().font_metrics(family, weight, fs);
+    let (ascent, descent, _) = mango_text::font_manager().font_metrics(family, weight, fs);
     let natural_h = ascent + descent;
     let lh = crate::inline_flow::shaping::used_line_height(s, family, weight);
     let half_leading = (lh - natural_h) / 2.0;

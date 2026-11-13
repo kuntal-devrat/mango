@@ -36,15 +36,15 @@ pub fn prune_web_fonts() {
 /// Manages loaded font faces and provides text measurement and glyph rasterization.
 pub struct FontManager {
     pub(crate) sans_regular: Arc<Font>,
-    pub(crate) sans_regular_data: Arc<[u8]>,
+    pub sans_regular_data: Arc<[u8]>,
     pub(crate) sans_bold: Arc<Font>,
-    pub(crate) sans_bold_data: Arc<[u8]>,
+    pub sans_bold_data: Arc<[u8]>,
     pub(crate) serif_regular: Arc<Font>,
-    pub(crate) serif_regular_data: Arc<[u8]>,
+    pub serif_regular_data: Arc<[u8]>,
     pub(crate) serif_bold: Arc<Font>,
-    pub(crate) serif_bold_data: Arc<[u8]>,
+    pub serif_bold_data: Arc<[u8]>,
     pub(crate) mono: Arc<Font>,
-    pub(crate) mono_data: Arc<[u8]>,
+    pub mono_data: Arc<[u8]>,
     pub(crate) fallback_fonts: RwLock<Vec<Arc<Font>>>,
     pub(crate) fallback_data: RwLock<Vec<Arc<[u8]>>>,
     pub(crate) unloaded_fallbacks: RwLock<Vec<&'static str>>,
@@ -478,7 +478,7 @@ impl FontManager {
                     let metadata = &data_str[..comma_idx];
                     let payload = &data_str[comma_idx + 1..];
                     if metadata.contains(";base64") {
-                        if let Some(dec) = crate::image_decode::base64_decode(payload) {
+                        if let Some(dec) = crate::base64::base64_decode(payload) {
                             Cow::Owned(dec)
                         } else {
                             return Err("Invalid base64 encoding in font data URI".to_string());

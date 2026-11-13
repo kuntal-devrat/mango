@@ -502,7 +502,7 @@ impl Drop for JsRuntime {
         // Canvas backing stores are process-global; release every store owned
         // by this document even if the browser did not navigate away first.
         if let Ok(doc) = self.document.try_borrow() {
-            mango_render::remove_canvases_for_document(doc.id());
+            mango_canvas::remove_canvases_for_document(doc.id());
         }
         self.worker_manager.terminate_all();
         // SAFETY: `v8_isolate()` returns a valid reference to the runtime's V8 isolate.

@@ -118,7 +118,7 @@ pub(crate) fn collect_ruby_atoms(
             font_weight_for(&b_style),
             font_family_for(&b_style),
         );
-        let (b_ascent, b_descent, _) = mango_render::font::font_manager().font_metrics(
+        let (b_ascent, b_descent, _) = mango_text::font_manager().font_metrics(
             font_family_for(&b_style),
             font_weight_for(&b_style),
             b_style.font_size,
@@ -131,7 +131,7 @@ pub(crate) fn collect_ruby_atoms(
             font_weight_for(&rt_style),
             font_family_for(&rt_style),
         );
-        let (rt_ascent, rt_descent, _) = mango_render::font::font_manager().font_metrics(
+        let (rt_ascent, rt_descent, _) = mango_text::font_manager().font_metrics(
             font_family_for(&rt_style),
             font_weight_for(&rt_style),
             rt_style.font_size,

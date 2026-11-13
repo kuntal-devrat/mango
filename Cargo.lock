@@ -2335,6 +2335,7 @@ dependencies = [
  "image",
  "libc",
  "log",
+ "mango_canvas",
  "mango_cdp",
  "mango_chrome",
  "mango_compositor",
@@ -2353,8 +2354,9 @@ dependencies = [
  "mango_paint",
  "mango_platform",
  "mango_render",
+ "mango_text",
+ "mango_webdriver",
  "mimalloc",
- "percent-encoding",
  "rayon",
  "serde",
  "serde_json",
@@ -2368,6 +2370,16 @@ version = "0.1.36"
 dependencies = [
  "mango-browser",
  "mimalloc",
+]
+
+[[package]]
+name = "mango_canvas"
+version = "0.1.36"
+dependencies = [
+ "image",
+ "mango_core",
+ "mango_text",
+ "tiny-skia 0.12.0",
 ]
 
 [[package]]
@@ -2519,11 +2531,11 @@ version = "0.1.36"
 dependencies = [
  "deno_core",
  "log",
+ "mango_canvas",
  "mango_core",
  "mango_css",
  "mango_html",
  "mango_net",
- "mango_render",
  "pollster",
  "selectors",
  "serde",
@@ -2542,6 +2554,7 @@ dependencies = [
  "mango_html",
  "mango_paint",
  "mango_render",
+ "mango_text",
  "rayon",
  "selectors",
  "self_cell",
@@ -2617,9 +2630,11 @@ dependencies = [
  "gleam",
  "image",
  "log",
+ "mango_canvas",
  "mango_core",
  "mango_css",
  "mango_paint",
+ "mango_text",
  "percent-encoding",
  "quick_cache",
  "rayon",
@@ -2633,6 +2648,32 @@ dependencies = [
  "webrender",
  "webrender_api",
  "wuff",
+]
+
+[[package]]
+name = "mango_text"
+version = "0.1.36"
+dependencies = [
+ "fontdue",
+ "image",
+ "log",
+ "mango_core",
+ "mango_css",
+ "mango_paint",
+ "quick_cache",
+ "rustybuzz",
+ "smol_str",
+ "unicode-segmentation",
+ "wuff",
+]
+
+[[package]]
+name = "mango_webdriver"
+version = "0.1.36"
+dependencies = [
+ "log",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

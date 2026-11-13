@@ -723,7 +723,7 @@ mod tests {
 
     #[test]
     fn test_rustybuzz_shaping_ahem() {
-        let run = shape_text_with_font_data(crate::font::loader::FONT_AHEM, 0, "p", 16.0, 0.0)
+        let run = shape_text_with_font_data(crate::loader::FONT_AHEM, 0, "p", 16.0, 0.0)
             .expect("Ahem font must shape with rustybuzz");
         assert_eq!(run.glyphs.len(), 1);
         assert!(
@@ -736,7 +736,7 @@ mod tests {
     #[test]
     fn test_rustybuzz_shaping_latin_text() {
         let run =
-            shape_text_with_font_data(crate::font::loader::FONT_SANS, 0, "Hello World", 20.0, 1.0)
+            shape_text_with_font_data(crate::loader::FONT_SANS, 0, "Hello World", 20.0, 1.0)
                 .expect("DejaVuSans font must shape with rustybuzz");
         assert_eq!(run.glyphs.len(), 11);
         assert!(run.width > 0.0);
@@ -744,12 +744,12 @@ mod tests {
 
     #[test]
     fn test_rustybuzz_shaping_empty_or_zero() {
-        let empty = shape_text_with_font_data(crate::font::loader::FONT_SANS, 0, "", 16.0, 0.0)
+        let empty = shape_text_with_font_data(crate::loader::FONT_SANS, 0, "", 16.0, 0.0)
             .expect("Empty text shaping should succeed");
         assert!(empty.glyphs.is_empty());
         assert_eq!(empty.width, 0.0);
 
-        let zero = shape_text_with_font_data(crate::font::loader::FONT_SANS, 0, "Hello", 0.0, 0.0)
+        let zero = shape_text_with_font_data(crate::loader::FONT_SANS, 0, "Hello", 0.0, 0.0)
             .expect("Zero size shaping should succeed");
         assert!(zero.glyphs.is_empty());
     }

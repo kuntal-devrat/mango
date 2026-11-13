@@ -27,7 +27,7 @@ pub(crate) fn paint_text(
             || !s.all_text_shadows().is_empty())
     {
         let is_bold = crate::inline_flow::is_bold_weight(s.font_weight, s.font_size);
-        let family = mango_render::font::resolve_family(&s.font_family);
+        let family = mango_text::resolve_family(&s.font_family);
         let style_font = match s.font_style {
             mango_css::values::FontStyle::Italic => FontStyle::Italic,
             mango_css::values::FontStyle::Oblique => FontStyle::Oblique,
@@ -64,7 +64,7 @@ pub(crate) fn paint_text(
                     len.to_px(s.font_size, 16.0, text_w).max(1.0)
                 }
             };
-            let fm = mango_render::font::font_manager();
+            let fm = mango_text::font_manager();
             let font_weight = if is_bold {
                 FontWeight::Bold
             } else {

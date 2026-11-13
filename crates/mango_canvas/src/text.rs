@@ -3,7 +3,7 @@
 use mango_core::Color;
 
 use super::context::Canvas2D;
-use crate::font::font_manager;
+use mango_text::font_manager;
 
 impl Canvas2D {
     // --- Text Rendering ---

@@ -83,7 +83,7 @@ fn test_normal_line_height_uses_font_metrics() {
 
     let mut float_ctx = FloatContext::new();
     let height = layout_inline_children(&mut container, &mut float_ctx);
-    let (ascent, descent, gap) = mango_render::font::font_manager().font_metrics(
+    let (ascent, descent, gap) = mango_text::font_manager().font_metrics(
         FontFamily::SansSerif,
         FontWeight::Regular,
         16.0,

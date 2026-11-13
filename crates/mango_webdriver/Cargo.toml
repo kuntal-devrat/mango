@@ -1,0 +1,10 @@
+[package]
+name = "mango_webdriver"
+version.workspace = true
+edition.workspace = true
+description = "W3C WebDriver HTTP server and protocol implementation for Mango browser"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true

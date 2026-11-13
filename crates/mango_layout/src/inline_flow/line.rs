@@ -114,7 +114,7 @@ pub(crate) fn finalize_line(
         let family = font_family_for(s);
         let weight = font_weight_for(s);
         let (ascent, descent, _) =
-            mango_render::font::font_manager().font_metrics(family, weight, s.font_size);
+            mango_text::font_manager().font_metrics(family, weight, s.font_size);
         let lh = used_line_height(s, family, weight);
         let natural_h = ascent + descent;
         let half_leading = (lh - natural_h) / 2.0;
@@ -128,7 +128,7 @@ pub(crate) fn finalize_line(
             InlineAtomKind::Text { .. } => {
                 let family = font_family_for(&atom.style);
                 let weight = font_weight_for(&atom.style);
-                let (ascent, descent, _) = mango_render::font::font_manager().font_metrics(
+                let (ascent, descent, _) = mango_text::font_manager().font_metrics(
                     family,
                     weight,
                     atom.style.font_size,
@@ -544,7 +544,7 @@ pub(crate) fn finalize_line(
                     } else {
                         let family = font_family_for(&atom.style);
                         let weight = font_weight_for(&atom.style);
-                        let (ascent, descent, _) = mango_render::font::font_manager().font_metrics(
+                        let (ascent, descent, _) = mango_text::font_manager().font_metrics(
                             family,
                             weight,
                             atom.style.font_size,

@@ -3,8 +3,8 @@
 use mango_core::Color;
 use tiny_skia::{LineCap, LineJoin, Transform};
 
-use crate::font::{FontFamily, FontStyle, FontWeight, font_manager};
-use crate::painter::effects::RadialGradient;
+use mango_text::{FontFamily, FontStyle, FontWeight, font_manager};
+use crate::gradient::RadialGradient;
 
 /// Paint style for canvas fill and stroke operations.
 #[derive(Debug, Clone, PartialEq)]

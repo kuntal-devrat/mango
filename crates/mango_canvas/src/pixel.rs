@@ -1,7 +1,7 @@
 //! Canvas 2D direct pixel manipulation, snapshot export, and framebuffer extraction.
 
 use super::context::Canvas2D;
-use crate::image_decode::base64_encode;
+use crate::base64::base64_encode;
 
 impl Canvas2D {
     // --- Pixel Manipulation ---

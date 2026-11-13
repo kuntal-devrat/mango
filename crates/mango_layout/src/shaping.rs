@@ -1,6 +1,6 @@
-//! Complex Script Shaping Engine re-exported from `mango_render::font::shaping`.
+//! Complex Script Shaping Engine re-exported from `mango_text::shaping`.
 
-pub use mango_render::font::shaping::*;
+pub use mango_text::shaping::*;
 
 #[cfg(test)]
 mod tests {

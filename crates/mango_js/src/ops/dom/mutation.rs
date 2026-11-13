@@ -246,7 +246,7 @@ pub fn op_mango_release_js_wrapper(state: &mut OpState, node_id: u32) {
         // Canvas backing stores are document-scoped. Remove them as soon as
         // the node is recycled; otherwise detached canvases retain their full
         // pixel buffers for the lifetime of the process.
-        mango_render::remove_canvas((doc_id << 32) | u64::from(id.raw()));
+        mango_canvas::remove_canvas((doc_id << 32) | u64::from(id.raw()));
     }
 }
 

@@ -554,12 +554,12 @@ fn test_offscreen_canvas_backing_store_is_reclaimed_on_gc() {
     .unwrap();
     let key = (doc_id << 32) | 0x8000_0000;
     assert!(
-        mango_render::get_canvas_pixels(key).is_some(),
+        mango_canvas::get_canvas_pixels(key).is_some(),
         "offscreen canvas should have a backing store while alive"
     );
     rt.gc();
     assert!(
-        mango_render::get_canvas_pixels(key).is_none(),
+        mango_canvas::get_canvas_pixels(key).is_none(),
         "offscreen canvas backing store must be reclaimed after the JS object is collected"
     );
 }

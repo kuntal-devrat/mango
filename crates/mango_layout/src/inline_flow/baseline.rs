@@ -24,7 +24,7 @@ pub fn find_inline_block_last_baseline_from_top(box_: &LayoutBox) -> Option<f32>
         let family = font_family_for(s);
         let weight = font_weight_for(s);
         let (ascent, descent, _) =
-            mango_render::font::font_manager().font_metrics(family, weight, fs);
+            mango_text::font_manager().font_metrics(family, weight, fs);
         let natural_h = ascent + descent;
         let lh = used_line_height(s, family, weight);
         let half_leading = (lh - natural_h) / 2.0;
@@ -41,7 +41,7 @@ pub fn find_inline_block_last_baseline_from_top(box_: &LayoutBox) -> Option<f32>
         let family = font_family_for(s);
         let weight = font_weight_for(s);
         let (ascent, descent, _) =
-            mango_render::font::font_manager().font_metrics(family, weight, fs);
+            mango_text::font_manager().font_metrics(family, weight, fs);
         let natural_h = ascent + descent;
         let content_h = box_.dimensions.content.height();
         let half_leading = if content_h > natural_h {

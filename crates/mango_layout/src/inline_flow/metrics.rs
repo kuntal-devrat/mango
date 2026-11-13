@@ -4,7 +4,7 @@ use super::atom::{InlineAtom, InlineAtomKind};
 
 /// Measures the width of a string in pixels using `fontdue` proportional advance widths with default styling.
 pub fn measure_text_width(text: &str, font_size: f32) -> f32 {
-    let fm = mango_render::font::font_manager();
+    let fm = mango_text::font_manager();
     let (width, _height) = fm.measure_text(
         text,
         font_size,
@@ -32,7 +32,7 @@ pub fn measure_text_width_with_style_and_spacing(
     family: FontFamily,
     letter_spacing: f32,
 ) -> f32 {
-    let fm = mango_render::font::font_manager();
+    let fm = mango_text::font_manager();
     let (width, _height) =
         fm.measure_text_with_spacing(text, font_size, weight, family, letter_spacing);
     width

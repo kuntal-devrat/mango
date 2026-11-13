@@ -95,7 +95,7 @@ pub fn calculate_inline_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32
                     (
                         s.font_size,
                         bold,
-                        mango_render::font::resolve_family(&s.font_family),
+                        mango_text::resolve_family(&s.font_family),
                         s.text_transform.apply(raw_text),
                         ls,
                         ws,

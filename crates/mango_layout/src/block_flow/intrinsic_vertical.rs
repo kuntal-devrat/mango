@@ -83,7 +83,7 @@ pub fn calculate_vertical_shrink_to_fit_width(box_node: &LayoutBox, max_width: f
                     let ls = s
                         .letter_spacing()
                         .to_px(s.font_size, s.root_font_size, 400.0);
-                    (s.font_size, bold, mango_render::font::resolve_family(&s.font_family), ls)
+                    (s.font_size, bold, mango_text::resolve_family(&s.font_family), ls)
                 } else {
                     (16.0, false, FontFamily::SansSerif, 0.0)
                 };

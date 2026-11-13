@@ -394,7 +394,7 @@ impl Canvas2D {
     fn blend_radial_gradient_mask(
         &mut self,
         mask: &tiny_skia::Pixmap,
-        grad: &crate::painter::effects::RadialGradient,
+        grad: &crate::gradient::RadialGradient,
     ) {
         if self.state.global_alpha <= 0.0 || grad.stops.is_empty() {
             return;

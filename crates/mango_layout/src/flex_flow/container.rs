@@ -203,8 +203,8 @@ pub fn layout_flex(
         crate::table_flow::measure_box_intrinsic_widths(
             container,
             font_size,
-            mango_render::FontWeight::Regular,
-            mango_render::FontFamily::SansSerif,
+            mango_paint::FontWeight::Regular,
+            mango_paint::FontFamily::SansSerif,
             &mut memo,
         )
     } else {

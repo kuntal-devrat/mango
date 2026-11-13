@@ -203,7 +203,7 @@ pub fn child_intrinsic_width(child: &LayoutBox, font_size: f32, is_min: bool) ->
                 } else {
                     FontWeight::Regular
                 };
-                let f = mango_render::font::resolve_family(&s.font_family);
+                let f = mango_text::resolve_family(&s.font_family);
                 let ls = s.letter_spacing().to_px(s.font_size, s.root_font_size, 0.0);
                 (w, f, ls)
             } else {

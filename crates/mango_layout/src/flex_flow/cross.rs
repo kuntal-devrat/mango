@@ -367,8 +367,8 @@ pub fn resolve_item_cross_size(
                 let (_, max_w) = crate::table_flow::measure_box_intrinsic_widths(
                     child,
                     c_fs,
-                    mango_render::FontWeight::Regular,
-                    mango_render::FontFamily::SansSerif,
+                    mango_paint::FontWeight::Regular,
+                    mango_paint::FontFamily::SansSerif,
                     &mut memo,
                 );
                 if max_w > 0.0 {
@@ -453,8 +453,8 @@ pub fn resolve_item_cross_size(
             let (child_min, _) = crate::table_flow::measure_box_content_intrinsic_widths(
                 child,
                 c_fs,
-                mango_render::FontWeight::Regular,
-                mango_render::FontFamily::SansSerif,
+                mango_paint::FontWeight::Regular,
+                mango_paint::FontFamily::SansSerif,
                 &mut memo,
             );
             let table_min = (child_min - pad_cross - border_cross - margin_cross.max(0.0)).max(0.0);
