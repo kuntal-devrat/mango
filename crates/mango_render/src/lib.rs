@@ -30,6 +30,7 @@ pub mod tile;
 pub mod canvas;
 pub mod pdf;
 pub mod svg;
+#[cfg(feature = "webrender")]
 pub mod webrender;
 
 pub use canvas::{
@@ -66,4 +67,5 @@ pub use svg::{
     get_svg_intrinsic_dimensions, prune_svg_caches, register_global_svg_symbol, render_svg,
 };
 pub use tile::{DEFAULT_TILE_SIZE, Tile, TileCoord, TileGrid};
+#[cfg(feature = "webrender")]
 pub use webrender::{WebRenderEngine, render_with_webrender};

@@ -30,7 +30,10 @@ impl BrowserChrome {
 
         // Translate & clip page commands via display list cache. Borrow the
         // cached list instead of cloning every command on each frame.
-        let mut display_list_cache = self.display_list_cache.lock().unwrap();
+        let mut display_list_cache = self
+            .display_list_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let page_dl: &DisplayList = if let Some(root) = &self.root_box {
             display_list_cache.get_or_build_ref(root, self.scroll_y)
         } else {

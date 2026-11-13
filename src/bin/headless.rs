@@ -500,7 +500,11 @@ fn main() {
 
     let t_paint = std::time::Instant::now();
     let mut buffer = vec![0u32; (paint_width * paint_height) as usize];
-    if let Some(wr_pixels) = mango_render::render_with_webrender(&dl, paint_width, paint_height) {
+    #[cfg(feature = "webrender")]
+    let wr_result = mango_render::render_with_webrender(&dl, paint_width, paint_height);
+    #[cfg(not(feature = "webrender"))]
+    let wr_result: Option<Vec<u32>> = None;
+    if let Some(wr_pixels) = wr_result {
         if wr_pixels.len() == buffer.len() {
             buffer.copy_from_slice(&wr_pixels);
         } else {

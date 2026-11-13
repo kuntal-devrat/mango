@@ -158,7 +158,10 @@ impl BrowserChrome {
         }
         self.root_box = None;
         self.page_display_list = DisplayList::new();
-        self.display_list_cache.lock().unwrap().clear();
+        self.display_list_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         self.layer_tree.clear_page_tiles();
         mango_render::trim_transient_caches_after_navigation();
         if let Some(mut old_rt) = self.js_runtime.take() {
@@ -270,7 +273,10 @@ impl BrowserChrome {
         }
         self.root_box = None;
         self.page_display_list = DisplayList::new();
-        self.display_list_cache.lock().unwrap().clear();
+        self.display_list_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         self.layer_tree.clear_page_tiles();
         mango_render::trim_transient_caches_after_navigation();
         if let Some(mut old_rt) = self.js_runtime.take() {

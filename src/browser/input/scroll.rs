@@ -55,7 +55,10 @@ impl BrowserChrome {
             let rem =
                 root.dispatch_nested_scroll(mouse_doc_x, mouse_doc_y, scroll_step_x, scroll_step_y);
             if (rem.0 - scroll_step_x).abs() > 0.001 || (rem.1 - scroll_step_y).abs() > 0.001 {
-                self.display_list_cache.lock().unwrap().clear();
+                self.display_list_cache
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clear();
             }
             rem
         } else {
@@ -88,7 +91,10 @@ impl BrowserChrome {
             let rem =
                 root.dispatch_nested_scroll(mouse_doc_x, mouse_doc_y, scroll_step_x, scroll_step_y);
             if (rem.0 - scroll_step_x).abs() > 0.001 || (rem.1 - scroll_step_y).abs() > 0.001 {
-                self.display_list_cache.lock().unwrap().clear();
+                self.display_list_cache
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clear();
             }
             rem
         } else {
@@ -125,7 +131,10 @@ impl BrowserChrome {
             let rem =
                 root.dispatch_nested_scroll(mouse_doc_x, mouse_doc_y, scroll_step_x, scroll_step_y);
             if (rem.0 - scroll_step_x).abs() > 0.001 || (rem.1 - scroll_step_y).abs() > 0.001 {
-                self.display_list_cache.lock().unwrap().clear();
+                self.display_list_cache
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clear();
             }
             rem
         } else {

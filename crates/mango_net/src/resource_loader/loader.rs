@@ -105,8 +105,12 @@ impl ResourceLoader {
         path: &str,
         resource_type: crate::http2::SubresourcePriority,
     ) -> (u32, crate::http2::StreamPriority) {
-        let session_arc = self.http2_pool.lock().unwrap().get_or_create(origin);
-        let mut session = session_arc.lock().unwrap();
+        let session_arc = self
+            .http2_pool
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_create(origin);
+        let mut session = session_arc.lock().unwrap_or_else(|e| e.into_inner());
         let priority = crate::http2::StreamPriority::for_resource_type(resource_type);
         let headers = [(":method", "GET"), (":path", path), (":scheme", "https")];
         let stream_id = session.send_request_with_priority(&headers, true, priority);

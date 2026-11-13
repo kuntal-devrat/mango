@@ -73,10 +73,10 @@ pub fn dispatch_multiplexed_batch(
         origin_groups.entry(origin).or_default().push(req);
     }
 
-    let mut pool_guard = pool.lock().unwrap();
+    let mut pool_guard = pool.lock().unwrap_or_else(|e| e.into_inner());
     for (origin, req_list) in origin_groups {
         let session_arc = pool_guard.get_or_create(&origin);
-        let mut session = session_arc.lock().unwrap();
+        let mut session = session_arc.lock().unwrap_or_else(|e| e.into_inner());
 
         for req in req_list {
             let stream_id = dispatch_request_on_session(&mut session, req);

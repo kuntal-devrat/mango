@@ -295,7 +295,10 @@ impl BrowserChrome {
         self.base_url = Some(final_url.clone());
         self.cached_stylesheets = cached_stylesheets;
         self.layer_tree.clear_page_tiles();
-        self.display_list_cache.lock().unwrap().clear();
+        self.display_list_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         self.page_display_list = DisplayList::new();
         self.root_box = None;
         mango_render::trim_transient_caches_after_navigation();

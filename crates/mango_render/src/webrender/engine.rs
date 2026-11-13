@@ -1,6 +1,5 @@
 //! WebRender engine execution and GL context management.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -14,13 +13,65 @@ use super::builder::TextRasterCache;
 use super::builder::build_webrender_display_list;
 use crate::display_list::DisplayList;
 
-/// Global mutex to serialize SWGL context calls across threads since SWGL uses a process-static `Context* ctx`.
-static SWGL_MUTEX: Mutex<()> = Mutex::new(());
+struct RenderJob {
+    display_list: *const DisplayList,
+    width: u32,
+    height: u32,
+    response: std::sync::mpsc::SyncSender<Option<Vec<u32>>>,
+}
 
-thread_local! {
-    /// SWGL contexts are thread-affine. Retain one engine per rendering thread
-    /// so each frame reuses its renderer, document, and resource cache.
-    static THREAD_ENGINE: RefCell<Option<WebRenderEngine>> = const { RefCell::new(None) };
+// SAFETY: The calling thread blocks on the response channel receiver,
+// guaranteeing that `display_list` is alive and valid for the entire render duration.
+unsafe impl Send for RenderJob {}
+
+static RENDER_CHANNEL: std::sync::OnceLock<std::sync::mpsc::SyncSender<RenderJob>> =
+    std::sync::OnceLock::new();
+
+fn get_render_channel() -> &'static std::sync::mpsc::SyncSender<RenderJob> {
+    RENDER_CHANNEL.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<RenderJob>(32);
+        std::thread::Builder::new()
+            .name("mango-webrender".into())
+            .spawn(move || {
+                let mut engine: Option<WebRenderEngine> = None;
+                while let Ok(job) = rx.recv() {
+                    let res = (|| {
+                        let dl = unsafe { &*job.display_list };
+                        let eng = match engine.as_mut() {
+                            Some(e) => e,
+                            None => {
+                                let new_eng = WebRenderEngine::new(job.width, job.height).ok()?;
+                                engine.insert(new_eng)
+                            }
+                        };
+                        eng.render(dl, job.width, job.height)
+                    })();
+                    let _ = job.response.send(res);
+                }
+            })
+            .expect("Failed to spawn WebRender dedicated worker thread");
+        tx
+    })
+}
+
+/// Renders a [`DisplayList`] to a raw `0xAARRGGBB` pixel buffer via the dedicated WebRender thread.
+pub fn render_with_webrender(
+    display_list: &DisplayList,
+    width: u32,
+    height: u32,
+) -> Option<Vec<u32>> {
+    if width == 0 || height == 0 {
+        return Some(Vec::new());
+    }
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let job = RenderJob {
+        display_list: display_list as *const _,
+        width,
+        height,
+        response: tx,
+    };
+    get_render_channel().send(job).ok()?;
+    rx.recv().ok().flatten()
 }
 
 #[derive(Clone)]
@@ -56,7 +107,7 @@ impl RenderNotifier for SyncNotifier {
     ) {
         self.publish_id.store(publish_id.0, Ordering::SeqCst);
         let (lock, cvar) = &*self.cvar_pair;
-        let _guard = lock.lock().unwrap();
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         cvar.notify_all();
     }
 }
@@ -133,20 +184,7 @@ impl WebRenderEngine {
         })
     }
 
-    /// Executes a rendering closure using a synchronized [`WebRenderEngine`] instance.
-    pub fn with_engine<F, R>(width: u32, height: u32, f: F) -> Option<R>
-    where
-        F: FnOnce(&mut WebRenderEngine) -> Option<R>,
-    {
-        let _guard = SWGL_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
-        THREAD_ENGINE.with(|slot| {
-            let mut slot = slot.try_borrow_mut().ok()?;
-            if slot.is_none() {
-                *slot = Some(WebRenderEngine::new(width, height).ok()?);
-            }
-            f(slot.as_mut()?)
-        })
-    }
+
 
     /// Renders a [`DisplayList`] to a raw `0xAARRGGBB` pixel buffer.
     pub fn render(
@@ -216,10 +254,11 @@ impl WebRenderEngine {
         // Wait until this specific frame publish notification arrives
         {
             let (lock, cvar) = &*self.cvar_pair;
-            let mut guard = lock.lock().unwrap();
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
             while self.publish_id.load(Ordering::SeqCst) <= prev_publish_id {
-                let (new_guard, timeout) =
-                    cvar.wait_timeout(guard, Duration::from_secs(5)).unwrap();
+                let (new_guard, timeout) = cvar
+                    .wait_timeout(guard, Duration::from_secs(5))
+                    .unwrap_or_else(|e| e.into_inner());
                 guard = new_guard;
                 if timeout.timed_out() {
                     break;
