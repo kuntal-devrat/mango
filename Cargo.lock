@@ -2336,6 +2336,7 @@ dependencies = [
  "libc",
  "log",
  "mango_cdp",
+ "mango_compositor",
  "mango_core",
  "mango_css",
  "mango_devtools",
@@ -2382,6 +2383,25 @@ dependencies = [
  "mango_render",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "mango_compositor"
+version = "0.1.36"
+dependencies = [
+ "log",
+ "mango_core",
+ "mango_css",
+ "mango_devtools",
+ "mango_html",
+ "mango_ipc",
+ "mango_js",
+ "mango_layout",
+ "mango_navigation",
+ "mango_net",
+ "mango_paint",
+ "mango_platform",
+ "mango_render",
 ]
 
 [[package]]

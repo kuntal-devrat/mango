@@ -15,7 +15,7 @@ use super::incremental::{
 };
 use super::script::run_single_script;
 use super::types::{RendererCommand, RendererResult, script_timeout};
-use crate::browser::types::ScriptToRun;
+use mango_navigation::ScriptToRun;
 
 /// The isolated Renderer process main loop running on its own dedicated OS thread.
 #[allow(unused_assignments)]
@@ -133,7 +133,7 @@ pub fn run_renderer_loop(
                 } else {
                     let mut s = Vec::new();
                     let doc_ref = rt.document_ref();
-                    crate::browser::navigation::pipeline::collect_scripts(
+                    mango_navigation::collect_scripts(
                         &doc_ref,
                         doc_ref.root(),
                         &mut s,

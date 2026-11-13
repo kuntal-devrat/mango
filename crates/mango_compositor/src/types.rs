@@ -13,9 +13,8 @@ use mango_ipc::{IpcEndpoint, IpcMessage};
 use mango_layout::box_tree::LayoutBox;
 use mango_net::{CookieJar, ResourceCache, Url};
 use mango_platform::input::{KeyEvent, KeyState, MouseButton};
-use mango_render::display_list::DisplayList;
-
-use crate::browser::types::ScriptToRun;
+use mango_paint::DisplayList;
+use mango_navigation::ScriptToRun;
 
 /// Payload for initializing and loading a document into the isolated renderer.
 pub struct LoadDocumentPayload {
@@ -83,7 +82,7 @@ pub enum RendererResult {
     OpenWindow { url: String, features: String },
     /// JS console log message.
     ConsoleMessage {
-        level: crate::devtools::ConsoleLevel,
+        level: mango_devtools::ConsoleLevel,
         text: String,
     },
     /// Navigation initiated by script (e.g. `window.location.href = ...`).

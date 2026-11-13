@@ -16,10 +16,10 @@ pub mod context_menu;
 pub use mango_devtools as devtools;
 pub mod extensions;
 pub mod form_handler;
-pub mod navigation;
-pub mod navigation_actor;
-pub mod renderer_actor;
-pub mod scroll;
+pub use mango_navigation as navigation;
+pub use mango_navigation as navigation_actor;
+pub use mango_compositor as renderer_actor;
+pub use mango_compositor::scroll as scroll;
 pub mod tab;
 pub mod webdriver;
 

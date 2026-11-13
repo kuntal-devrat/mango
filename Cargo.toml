@@ -16,6 +16,7 @@ members = [
     "crates/mango_cdp",
     "crates/mango_devtools",
     "crates/mango_navigation",
+    "crates/mango_compositor",
     "crates/mango_bench",
 ]
 
@@ -43,6 +44,7 @@ mango_ipc = { path = "crates/mango_ipc" }
 mango_cdp = { path = "crates/mango_cdp" }
 mango_devtools = { path = "crates/mango_devtools" }
 mango_navigation = { path = "crates/mango_navigation" }
+mango_compositor = { path = "crates/mango_compositor" }
 
 # External dependencies (pinned versions)
 winit = "0.30"
@@ -131,6 +133,7 @@ mango_ipc.workspace = true
 mango_cdp.workspace = true
 mango_devtools.workspace = true
 mango_navigation.workspace = true
+mango_compositor.workspace = true
 image.workspace = true
 log.workspace = true
 env_logger.workspace = true

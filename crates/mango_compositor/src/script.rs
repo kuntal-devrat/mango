@@ -2,7 +2,7 @@ use mango_js::JsRuntime;
 use mango_net::{ResourceCache, Url};
 
 use super::types::script_timeout;
-use crate::browser::types::ScriptToRun;
+use mango_navigation::ScriptToRun;
 
 /// Executes a single script within the isolated JavaScript runtime.
 pub fn run_single_script(

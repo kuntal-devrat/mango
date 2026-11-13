@@ -11,10 +11,29 @@ use mango_js::JsRuntime;
 use mango_layout::box_tree::LayoutBox;
 use mango_layout::style_tree::{PageStyleIndex, StyleInvalidator, StyledNode};
 use mango_net::Url;
-use mango_render::display_list::DisplayList;
+use mango_paint::DisplayList;
 
 use super::types::{RenderFramePayload, RendererResult};
-use crate::browser::render::layout::canvas_background_color;
+
+/// Fallback background color when the page root and body define none.
+pub const CONTENT_BG: Color = Color::WHITE;
+
+/// Determines the canvas background color from root/body elements with fallback.
+pub fn canvas_background_color(root: &LayoutBox) -> Color {
+    if let Some(style) = &root.style {
+        if style.background_color != Color::TRANSPARENT {
+            return style.background_color;
+        }
+        for child in &root.children {
+            if let Some(child_style) = &child.style
+                && child_style.background_color != Color::TRANSPARENT
+            {
+                return child_style.background_color;
+            }
+        }
+    }
+    CONTENT_BG
+}
 
 /// Collects `<script type="importmap">` definitions from document.
 pub fn collect_import_maps(doc: &Document, node_id: NodeId, out: &mut Vec<String>) {
@@ -69,7 +88,7 @@ pub fn drain_renderer_js_effects(
         });
     }
     for msg in rt.take_console_messages() {
-        use crate::devtools::ConsoleLevel as D;
+        use mango_devtools::ConsoleLevel as D;
         use mango_js::console::ConsoleLevel as J;
         let lvl = match msg.level {
             J::Log => D::Log,
@@ -263,7 +282,7 @@ pub fn emit_frame(
     let eval_title = rt.eval("document.title").ok().filter(|s| !s.is_empty());
     let doc_ref = rt.document_ref();
     let title =
-        eval_title.or_else(|| crate::browser::navigation::resources::extract_title(&doc_ref));
+        eval_title.or_else(|| mango_navigation::extract_title(&doc_ref));
     let (mut root, display_list, scrollable_height, canvas_bg) =
         incremental_state.compute_layout(&doc_ref, dirty_nodes, stylesheets, viewport_size);
     root.prune_raw_children();
