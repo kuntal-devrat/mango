@@ -27,7 +27,7 @@ pub struct TabWebContents {
     pub js_runtime: Option<mango_js::JsRuntime>,
     pub style_snapshot: std::collections::HashMap<u32, std::sync::Arc<mango_css::ComputedStyle>>,
     pub focused_control: Option<mango_html::dom::NodeId>,
-    pub page_display_list: mango_render::display_list::DisplayList,
+    pub page_display_list: mango_paint::DisplayList,
     pub display_list_cache: mango_layout::display_list::DisplayListCache,
     pub image_rx: Option<std::sync::mpsc::Receiver<crate::browser::images::ImageFetchResult>>,
     pub resource_scheduler: crate::browser::resource_scheduler::DocumentResourceScheduler,
