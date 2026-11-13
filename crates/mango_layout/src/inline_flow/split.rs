@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use unicode_segmentation::UnicodeSegmentation;
 
 use mango_css::computed::ComputedStyle;
 
@@ -30,10 +31,9 @@ pub(crate) fn split_overflow_text(
     let mut current = String::new();
     let mut cur_w = 0.0;
 
-    for ch in text.chars() {
-        let s = ch.to_string();
+    for g in text.graphemes(true) {
         let w = measure_text_width_with_style_and_spacing(
-            &s,
+            g,
             font_size,
             weight,
             family,
@@ -54,7 +54,7 @@ pub(crate) fn split_overflow_text(
             });
             cur_w = 0.0;
         }
-        current.push(ch);
+        current.push_str(g);
         cur_w += w;
     }
 

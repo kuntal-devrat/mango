@@ -233,10 +233,9 @@ fn collect_inline_atoms_internal(
                     return;
                 }
                 if style.word_break() == mango_css::values::WordBreak::BreakAll {
-                    for c in word.chars() {
-                        let c_str = c.to_string();
+                    for g in unicode_segmentation::UnicodeSegmentation::graphemes(word.as_str(), true) {
                         let w = measure_text_width_with_style_and_spacing(
-                            &c_str,
+                            g,
                             font_size,
                             weight,
                             family,
@@ -244,7 +243,7 @@ fn collect_inline_atoms_internal(
                         );
                         out.push(InlineAtom {
                             kind: InlineAtomKind::Text {
-                                text: c_str.into(),
+                                text: g.into(),
                                 is_space: false,
                             },
                             style: style.clone(),
