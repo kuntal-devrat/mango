@@ -108,31 +108,33 @@ fn has_positioned_descendant(b: &LayoutBox) -> bool {
     b.has_positioned_descendant()
 }
 
+use mango_paint::LayerPromotionReason;
+
 /// Determines whether a layout box should be promoted to its own compositor layer.
 pub fn promotion_reason_for_box(
     box_node: &LayoutBox,
-) -> Option<mango_render::layer::LayerPromotionReason> {
+) -> Option<LayerPromotionReason> {
     if let Some(tag) = box_node.tag_name.as_deref() {
         if tag.eq_ignore_ascii_case("video") {
-            return Some(mango_render::layer::LayerPromotionReason::VideoElement);
+            return Some(LayerPromotionReason::VideoElement);
         }
         if tag.eq_ignore_ascii_case("canvas") && box_node.get_attribute("data-webgl").is_some() {
-            return Some(mango_render::layer::LayerPromotionReason::CanvasWebGL);
+            return Some(LayerPromotionReason::CanvasWebGL);
         }
     }
     if let Some(s) = &box_node.style {
         if s.position == mango_css::values::Position::Fixed {
-            return Some(mango_render::layer::LayerPromotionReason::FixedPosition);
+            return Some(LayerPromotionReason::FixedPosition);
         }
         if s.will_change() {
             for prop in s.will_change_properties() {
-                if let Some(reason) = mango_render::layer::LayerTree::should_promote(prop) {
+                if let Some(reason) = LayerPromotionReason::from_will_change(prop) {
                     return Some(reason);
                 }
             }
         }
         if !s.transform().is_identity() && s.transform().is_3d() {
-            return Some(mango_render::layer::LayerPromotionReason::ThreeDTransform);
+            return Some(LayerPromotionReason::ThreeDTransform);
         }
     }
     None

@@ -1,0 +1,15 @@
+[package]
+name = "mango_chrome"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Browser UI chrome, widgets, bookmarks, history, downloads, omnibox, and pickers for Mango browser"
+
+[dependencies]
+mango_core.workspace = true
+mango_html.workspace = true
+mango_paint.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true

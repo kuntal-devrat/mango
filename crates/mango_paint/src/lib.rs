@@ -10,11 +10,13 @@
 
 pub mod font;
 pub mod geometry;
+pub mod layer;
 
 use mango_core::{Atom, Color, Rect};
 
 pub use font::{FontFamily, FontStyle, FontWeight, TextDecoration};
 pub use geometry::*;
+pub use layer::LayerPromotionReason;
 
 /// A single paint command in the display list.
 #[derive(Debug, Clone, PartialEq)]

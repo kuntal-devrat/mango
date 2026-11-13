@@ -3,8 +3,8 @@
 //! Classifies address bar user input into direct URL navigation, search queries,
 //! and fuzzy-ranked completions matching user history and bookmarks.
 
-use super::bookmarks::BookmarkStore;
-use super::history::HistoryStore;
+use crate::bookmarks::BookmarkStore;
+use crate::history::HistoryStore;
 
 /// Classification category of an omnibox suggestion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

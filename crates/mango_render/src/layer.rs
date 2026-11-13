@@ -31,17 +31,7 @@ pub enum LayerKind {
     Promoted(LayerPromotionReason),
 }
 
-/// Criteria or trigger that prompted promotion of an element to an isolated compositor layer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LayerPromotionReason {
-    WillChangeTransform,
-    WillChangeOpacity,
-    WillChangeScrollPosition,
-    ThreeDTransform,
-    CanvasWebGL,
-    VideoElement,
-    FixedPosition,
-}
+pub use mango_paint::LayerPromotionReason;
 
 /// A discrete renderable layer in the browser window.
 #[derive(Debug, Clone)]
@@ -307,15 +297,7 @@ impl LayerTree {
 
     /// Determines whether a CSS `will-change` value should trigger layer promotion.
     pub fn should_promote(will_change: &str) -> Option<LayerPromotionReason> {
-        for token in will_change.split(',') {
-            match token.trim().to_ascii_lowercase().as_str() {
-                "transform" => return Some(LayerPromotionReason::WillChangeTransform),
-                "opacity" => return Some(LayerPromotionReason::WillChangeOpacity),
-                "scroll-position" => return Some(LayerPromotionReason::WillChangeScrollPosition),
-                _ => {}
-            }
-        }
-        None
+        LayerPromotionReason::from_will_change(will_change)
     }
 
     /// Promotes an element to its own hardware-accelerated layer.

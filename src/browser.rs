@@ -22,14 +22,14 @@ use crate::tab::Tab;
 // Subsystems modularized under src/browser/
 pub mod alloc_trim;
 pub mod animation;
-pub mod bookmarks;
-pub mod downloads;
+pub use mango_chrome::bookmarks;
+pub use mango_chrome::downloads;
 pub mod forms;
-pub mod history;
+pub use mango_chrome::history;
 pub mod images;
 pub mod input;
 pub mod navigation;
-pub mod omnibox;
+pub use mango_chrome::omnibox;
 pub mod profile;
 pub mod render;
 pub mod resource_scheduler;
