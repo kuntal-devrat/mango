@@ -347,6 +347,12 @@ impl Color {
         Self { r, g, b, a: 255, wide: false, custom_id: 0 }
     }
 
+    /// Resolves a CSS Color Level 4 named color in O(1) time without allocations.
+    #[inline]
+    pub fn from_named(name: &str) -> Option<Self> {
+        super::named::named_color(name)
+    }
+
     /// Creates a color from RGBA channels.
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self { r, g, b, a, wide: false, custom_id: 0 }

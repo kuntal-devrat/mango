@@ -9,7 +9,7 @@ static WEBRENDER_TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]
 fn test_webrender_solid_rect() {
-    let _guard = WEBRENDER_TEST_MUTEX.lock().unwrap();
+    let _guard = WEBRENDER_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
     let mut dl = DisplayList::new();
     // Top half red: y in 0..50
     dl.push(DisplayCommand::FillRect {
@@ -37,7 +37,7 @@ fn test_webrender_solid_rect() {
 
 #[test]
 fn test_webrender_rounded_rect() {
-    let _guard = WEBRENDER_TEST_MUTEX.lock().unwrap();
+    let _guard = WEBRENDER_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
     let mut dl = DisplayList::new();
     dl.push(DisplayCommand::FillRoundedRect {
         rect: Rect::new(10.0, 10.0, 80.0, 80.0),
@@ -62,7 +62,7 @@ fn test_webrender_rounded_rect() {
 
 #[test]
 fn test_webrender_border() {
-    let _guard = WEBRENDER_TEST_MUTEX.lock().unwrap();
+    let _guard = WEBRENDER_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
     let mut dl = DisplayList::new();
     dl.push(DisplayCommand::DrawBorder {
         rect: Rect::new(10.0, 10.0, 80.0, 80.0),
@@ -88,7 +88,7 @@ fn test_webrender_border() {
 
 #[test]
 fn test_webrender_box_shadow() {
-    let _guard = WEBRENDER_TEST_MUTEX.lock().unwrap();
+    let _guard = WEBRENDER_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
     let mut dl = DisplayList::new();
     dl.push(DisplayCommand::DrawBoxShadow {
         rect: Rect::new(20.0, 20.0, 40.0, 40.0),
@@ -115,7 +115,7 @@ fn test_webrender_box_shadow() {
 
 #[test]
 fn test_webrender_image() {
-    let _guard = WEBRENDER_TEST_MUTEX.lock().unwrap();
+    let _guard = WEBRENDER_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
     let mut dl = DisplayList::new();
     // 2x2 image: Red, Green, Blue, White
     let img_pixels: Arc<[u32]> = Arc::new([0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF]);
@@ -138,7 +138,7 @@ fn test_webrender_image() {
 
 #[test]
 fn test_webrender_transform_translation() {
-    let _guard = WEBRENDER_TEST_MUTEX.lock().unwrap();
+    let _guard = WEBRENDER_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
     let mut dl = DisplayList::new();
     // Translate by (30, 30)
     dl.push(DisplayCommand::PushTransform {
@@ -162,7 +162,7 @@ fn test_webrender_transform_translation() {
 
 #[test]
 fn test_webrender_clip() {
-    let _guard = WEBRENDER_TEST_MUTEX.lock().unwrap();
+    let _guard = WEBRENDER_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
     let mut dl = DisplayList::new();
     // Clip to rect (20, 20, 20, 20)
     dl.push(DisplayCommand::PushClip {
@@ -188,7 +188,7 @@ fn test_webrender_clip() {
 
 #[test]
 fn test_webrender_line() {
-    let _guard = WEBRENDER_TEST_MUTEX.lock().unwrap();
+    let _guard = WEBRENDER_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
     let mut dl = DisplayList::new();
     dl.push(DisplayCommand::DrawLine {
         x1: 10.0,
@@ -211,7 +211,7 @@ fn test_webrender_line() {
 
 #[test]
 fn test_webrender_text() {
-    let _guard = WEBRENDER_TEST_MUTEX.lock().unwrap();
+    let _guard = WEBRENDER_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
     let mut dl = DisplayList::new();
     dl.push(DisplayCommand::draw_text(
         "Mango WebRender",
@@ -236,7 +236,7 @@ fn test_webrender_text() {
 
 #[test]
 fn test_webrender_gradient() {
-    let _guard = WEBRENDER_TEST_MUTEX.lock().unwrap();
+    let _guard = WEBRENDER_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
     let mut dl = DisplayList::new();
     let grad = mango_css::values::Gradient::Linear {
         angle_deg: 180.0,

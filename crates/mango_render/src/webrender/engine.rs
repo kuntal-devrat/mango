@@ -138,7 +138,7 @@ impl WebRenderEngine {
     where
         F: FnOnce(&mut WebRenderEngine) -> Option<R>,
     {
-        let _guard = SWGL_MUTEX.lock().unwrap();
+        let _guard = SWGL_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
         THREAD_ENGINE.with(|slot| {
             let mut slot = slot.try_borrow_mut().ok()?;
             if slot.is_none() {
@@ -160,6 +160,7 @@ impl WebRenderEngine {
         }
 
         if self.width != width || self.height != height {
+            self.image_cache.clear();
             self.api.delete_document(self.document_id);
             self.document_id = self
                 .api

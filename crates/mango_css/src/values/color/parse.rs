@@ -1137,6 +1137,11 @@ pub fn parse_color_lightning(s: &str) -> Option<Color> {
         return None;
     }
 
+    // Fast path: Zero-allocation lookup for CSS Color Level 4 named colors and transparent
+    if let Some(named) = Color::from_named(trimmed) {
+        return Some(named);
+    }
+
     let lower: std::borrow::Cow<'_, str> = if trimmed.bytes().any(|b| b.is_ascii_uppercase()) {
         std::borrow::Cow::Owned(trimmed.to_ascii_lowercase())
     } else {
