@@ -1,8 +1,7 @@
 use mango_core::{Color, Rect};
 use mango_html::dom::{Document, NodeData, NodeId};
 use mango_layout::box_tree::LayoutBox;
-use mango_render::display_list::DisplayCommand;
-use mango_render::font::{FontFamily, FontStyle, FontWeight, TextDecoration};
+use mango_paint::{BorderWidths, DisplayCommand, FontFamily, FontStyle, FontWeight, TextDecoration};
 
 use super::types::{DevTools, DevToolsTab};
 
@@ -325,7 +324,7 @@ impl DevTools {
         cmds.push(DisplayCommand::DrawBorder {
             rect: Rect::new(bb.x(), translated_y, bb.width(), bb.height()),
             color: Color::rgb(66, 133, 244),
-            widths: mango_render::BorderWidths::all(1.0),
+            widths: BorderWidths::all(1.0),
             radii: [0.0; 4],
         });
 

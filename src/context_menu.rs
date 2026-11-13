@@ -4,8 +4,7 @@
 //! and media elements with theme styling and item hit-testing.
 
 use mango_core::{Color, Rect};
-use mango_render::display_list::{BorderWidths, DisplayCommand};
-use mango_render::font::{FontFamily, FontWeight};
+use mango_paint::{BorderWidths, DisplayCommand, FontFamily, FontWeight};
 
 /// Actions triggered from the right-click context menu.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -4,8 +4,7 @@
 //! color palette constants, floating status pill, and UI element hover targets.
 
 use mango_core::{Color, Rect};
-use mango_render::display_list::DisplayCommand;
-use mango_render::font::{FontFamily, FontWeight};
+use mango_paint::{DisplayCommand, FontFamily, FontWeight};
 
 /// Width of the Zen Browser vertical sidebar in pixels when expanded.
 pub const SIDEBAR_WIDTH: f32 = 210.0;
