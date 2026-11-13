@@ -784,7 +784,7 @@ fn snap_as_line_width(val: f32) -> String {
     map.insert("flex-line-count".to_string(), flc_str);
     map.insert("order".to_string(), style.order().to_string());
 
-    format_flex_alignment_overflow_custom(&style, cb_w, &mut map);
+    format_flex_alignment_and_overflow(&style, cb_w, &mut map);
 
     for (k, v) in style.custom_properties.iter() {
         map.insert(k.clone(), v.to_css_string());

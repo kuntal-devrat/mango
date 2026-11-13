@@ -145,7 +145,7 @@ pub fn format_border_style(s: mango_css::values::BorderStyle) -> &'static str {
     }
 }
 
-pub fn format_flex_alignment_overflow_custom(
+pub fn format_flex_alignment_and_overflow(
     style: &mango_css::ComputedStyle,
     cb_w: Option<f32>,
     map: &mut std::collections::HashMap<String, String>,
@@ -239,23 +239,4 @@ pub fn format_flex_alignment_overflow_custom(
             format!("{ox_str} {oy_str}")
         },
     );
-
-    for (k, v) in style.custom_properties.iter() {
-        let val_str = match v {
-            mango_css::Value::String(s)
-            | mango_css::Value::Keyword(s)
-            | mango_css::Value::Url(s) => s.clone(),
-            mango_css::Value::Number(n) => format!("{}", n),
-            mango_css::Value::Percentage(p) => format!("{}%", p),
-            mango_css::Value::Color(c) => mango_css::values::color::format_color_css(c),
-            mango_css::Value::Length(l) => match l {
-                mango_css::values::Length::Px(px) => format!("{}px", px),
-                mango_css::values::Length::Percent(pct) => format!("{}%", pct),
-                mango_css::values::Length::Auto => "auto".to_string(),
-                _ => format!("{:?}", l),
-            },
-            _ => format!("{:?}", v),
-        };
-        map.insert(k.clone(), val_str);
-    }
 }

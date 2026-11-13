@@ -652,7 +652,7 @@ pub fn is_css_ascii_whitespace(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\r' | '\n' | '\x0C')
 }
 
-/// Helper function to parse a selector string using Servo's engine into `selectors::SelectorList`.
+/// Parses a selector string using Servo's engine into `selectors::SelectorList`.
 /// Relative selectors (starting with combinators `>` / `+` / `~`) automatically use `ParseRelative::ForScope`.
 pub fn parse_selector_list(
     input: &str,
@@ -670,7 +670,7 @@ pub fn parse_selector_list(
     parse_selector_list_relative(trimmed, relative)
 }
 
-/// Helper function to parse standard non-relative selectors (for Element.matches / closest).
+/// Parses standard non-relative selectors (for Element.matches / closest).
 pub fn parse_selector_list_non_relative(
     input: &str,
 ) -> Result<selectors::SelectorList<MangoSelectorImpl>, String> {
@@ -681,7 +681,7 @@ pub fn parse_selector_list_non_relative(
     parse_selector_list_relative(trimmed, selectors::parser::ParseRelative::No)
 }
 
-/// Helper function to parse a selector string with explicit relative-parsing behavior.
+/// Parses a selector string with explicit relative-parsing behavior.
 pub fn parse_selector_list_relative(
     input: &str,
     relative: selectors::parser::ParseRelative,

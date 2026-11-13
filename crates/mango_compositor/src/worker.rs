@@ -18,7 +18,6 @@ use super::types::{RendererCommand, RendererResult, script_timeout};
 use mango_navigation::ScriptToRun;
 
 /// The isolated Renderer process main loop running on its own dedicated OS thread.
-#[allow(unused_assignments)]
 pub fn run_renderer_loop(
     _process_id: u32,
     cmd_rx: Receiver<RendererCommand>,
@@ -27,7 +26,7 @@ pub fn run_renderer_loop(
     is_busy: Arc<AtomicBool>,
 ) {
     let (mut js_rt, mut current_stylesheets) = (None::<JsRuntime>, Vec::<Stylesheet>::new());
-    let (mut current_url, mut current_base_url) = (String::new(), None::<Url>);
+    let mut current_base_url = None::<Url>;
     let (mut frame_seq, mut current_generation) = (0u64, 0u64);
     let mut viewport_size = Size::new(800.0, 600.0);
     let mut pending_scripts = VecDeque::<ScriptToRun>::new();
@@ -99,7 +98,6 @@ pub fn run_renderer_loop(
                 }
                 is_busy.store(true, Ordering::Release);
                 current_generation = payload.generation;
-                current_url = payload.url.clone();
                 current_base_url = payload.base_url.clone();
                 viewport_size = Size::new(payload.viewport_width, payload.viewport_height);
                 current_stylesheets = payload.stylesheets;
@@ -188,7 +186,7 @@ pub fn run_renderer_loop(
                 pending_frame_needed = false;
 
                 let _ = ipc_ep.send(&IpcMessage::DidCommitProvisionalLoad {
-                    url: current_url.clone(),
+                    url: payload.url,
                     title: title.unwrap_or_default(),
                     http_status: 200,
                 });

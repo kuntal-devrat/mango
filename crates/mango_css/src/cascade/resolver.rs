@@ -700,7 +700,7 @@ pub fn resolve_pseudo_element_cascade(
     resolve_pseudo_element_cascade_with_index(node_id, doc, &author_index, pseudo)
 }
 
-/// Helper function to find container size for a node using a default or custom RuleIndex.
+/// Finds container size for a node using a default or custom RuleIndex.
 pub fn find_container_size_for_node(
     node_id: NodeId,
     doc: &Document,

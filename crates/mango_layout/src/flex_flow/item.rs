@@ -5,7 +5,7 @@ use crate::box_tree::LayoutBox;
 use crate::dimensions::Dimensions;
 use crate::float::FloatContext;
 
-/// Helper function to lay out a flex item according to its formatting context.
+/// Lays out a flex item according to its formatting context.
 pub fn layout_flex_item(
     child: &mut LayoutBox,
     item_cb: &Dimensions,

@@ -57,7 +57,6 @@ pub fn prepare_document_pipeline_cancellable(
     let trace = pipeline_trace_enabled();
     let pipeline_started = std::time::Instant::now();
     let input_html_bytes = doc_result.html.len();
-    let final_url = doc_result.url.clone();
 
     // Mango parses every navigation with the HTML parser, but XML/XHTML/SVG
     // documents commonly wrap inline scripts in CDATA sections. The HTML script
@@ -72,10 +71,18 @@ pub fn prepare_document_pipeline_cancellable(
         || doc_result.html.trim_start().starts_with("<?xml")
         || doc_result.html.trim_start().starts_with("<svg");
 
+    let FetchedDocument {
+        url: final_url,
+        html: raw_html,
+        status,
+        content_type,
+        encoding,
+    } = doc_result;
+
     let html = if is_xml {
-        normalize_xml_scripts(&doc_result.html)
+        normalize_xml_scripts(&raw_html)
     } else {
-        doc_result.html.clone()
+        raw_html
     };
 
     // Speculative Preload Scanner & Incremental Parser
@@ -87,8 +94,8 @@ pub fn prepare_document_pipeline_cancellable(
     let parse_started = std::time::Instant::now();
     let mut doc = inc_parser.finish();
     let parse_elapsed = parse_started.elapsed();
-    doc.character_set = doc_result.encoding.name().to_string();
-    doc.content_type = doc_result.content_type.clone();
+    doc.character_set = encoding.name().to_string();
+    doc.content_type = content_type.clone();
     if trace {
         eprintln!(
             "[NAV PIPELINE TRACE] stage=html_input bytes={} hint_scan={:?} parse={:?} nodes={} hints={} progressive=false",
@@ -105,9 +112,9 @@ pub fn prepare_document_pipeline_cancellable(
         doc,
         final_url,
         html,
-        doc_result.status,
-        doc_result.content_type,
-        doc_result.encoding,
+        status,
+        content_type,
+        encoding,
         early_hints,
         should_cancel,
         false,

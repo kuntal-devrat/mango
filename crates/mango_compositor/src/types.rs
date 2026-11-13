@@ -212,7 +212,7 @@ impl Drop for RendererActorHandle {
     }
 }
 
-/// Helper function to calculate proportional watchdog timeouts for script execution.
+/// Calculates proportional watchdog timeouts for script execution based on code length.
 /// Aligns with Chromium's 30-second unresponsive execution watchdog.
 pub fn script_timeout(code_len: usize) -> Duration {
     let extra_secs = (code_len / 1_000_000) as u64 * 5;
