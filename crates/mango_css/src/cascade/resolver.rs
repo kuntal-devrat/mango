@@ -494,7 +494,7 @@ fn resolve_matched_declarations_with_importance(
 
         for matched in matched_decls.iter().rev() {
             let prop = canonical_property_name(&matched.declaration.name, wm, dir);
-            if seen.iter().any(|&p| p == prop) {
+            if seen.contains(&prop) {
                 continue;
             }
             seen.push(prop);

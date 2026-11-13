@@ -161,7 +161,7 @@ pub(crate) fn resolve_inline_containing_blocks(
         let mut matching: Vec<&LayoutBox> = positioned_boxes
             .iter()
             .filter(|b| {
-                b.node_id.map_or(false, |id| {
+                b.node_id.is_some_and(|id| {
                     id == inline_id || descendant_ids.is_some_and(|set| set.contains(&id))
                 }) && b.tag_name.as_deref() != Some("br")
                     && (b.dimensions.content.width() > 0.0 || b.dimensions.content.height() > 0.0)
@@ -171,7 +171,7 @@ pub(crate) fn resolve_inline_containing_blocks(
             matching = positioned_boxes
                 .iter()
                 .filter(|b| {
-                    b.node_id.map_or(false, |id| {
+                    b.node_id.is_some_and(|id| {
                         id == inline_id || descendant_ids.is_some_and(|set| set.contains(&id))
                     })
                 })

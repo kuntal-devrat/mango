@@ -23,7 +23,7 @@ impl CompactAttributes {
     /// Returns `true` if this container contains zero attributes.
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.0.as_deref().map_or(true, |s| s.is_empty())
+        self.0.as_deref().is_none_or(|s| s.is_empty())
     }
 
     /// Returns the number of attributes.
@@ -50,7 +50,7 @@ impl CompactAttributes {
     /// Appends or replaces an attribute key-value pair using copy-on-write semantics.
     pub fn push(&mut self, (key, value): (Atom, String)) {
         let mut vec = self.0.as_ref().map(|a| a.to_vec()).unwrap_or_default();
-        if let Some(pos) = vec.iter().position(|(k, _)| k == &key) {
+        if let Some(pos) = vec.iter().position(|(k, _)| k == key) {
             vec[pos].1 = value;
         } else {
             vec.push((key, value));

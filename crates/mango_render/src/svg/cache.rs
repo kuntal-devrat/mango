@@ -310,7 +310,7 @@ pub fn render_svg(
     // Convert pixmap to DecodedImage
     let pixels: std::sync::Arc<[u32]> = pixmap
         .data()
-        .chunks_exact(4)
+        .as_chunks::<4>().0.iter()
         .map(|c| ((c[3] as u32) << 24) | ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | (c[2] as u32))
         .collect();
 

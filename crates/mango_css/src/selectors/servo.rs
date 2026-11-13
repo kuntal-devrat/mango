@@ -244,7 +244,7 @@ impl<'a> selectors::Element for MangoElement<'a> {
         };
         elem.namespace
             .as_ref()
-            .map_or(true, |ns| ns.as_ref() == "http://www.w3.org/1999/xhtml")
+            .is_none_or(|ns| ns.as_ref() == "http://www.w3.org/1999/xhtml")
     }
 
     fn has_local_name(&self, local_name: &<Self::Impl as SelectorImpl>::BorrowedLocalName) -> bool {
@@ -310,7 +310,7 @@ impl<'a> selectors::Element for MangoElement<'a> {
             && elem
                 .namespace
                 .as_ref()
-                .map_or(true, |ns| ns.as_ref() == "http://www.w3.org/1999/xhtml");
+                .is_none_or(|ns| ns.as_ref() == "http://www.w3.org/1999/xhtml");
 
         let direct_val = if is_html {
             elem.attributes

@@ -10,7 +10,7 @@ pub fn trim_allocator_memory() {
         // SAFETY: Dynamically query for mi_collect if mimalloc is active in the process.
         // This avoids linker errors in test harnesses where the global allocator is the system allocator.
         unsafe {
-            let sym = libc::dlsym(libc::RTLD_DEFAULT, b"mi_collect\0".as_ptr() as *const _);
+            let sym = libc::dlsym(libc::RTLD_DEFAULT, c"mi_collect".as_ptr());
             if !sym.is_null() {
                 let mi_collect: unsafe extern "C" fn(bool) = std::mem::transmute(sym);
                 mi_collect(true);

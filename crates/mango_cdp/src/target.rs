@@ -265,23 +265,20 @@ impl CdpTarget {
     pub fn query_selector(&self, _root_id: usize, selector: &str) -> Option<usize> {
         let sel = selector.trim();
         for nid in self.all_nodes() {
-            if let Some(node) = self.doc.get(nid) {
-                if let NodeData::Element(el) = &node.data {
+            if let Some(node) = self.doc.get(nid)
+                && let NodeData::Element(el) = &node.data {
                     if sel.starts_with('#') && el.get_attribute("id") == Some(&sel[1..]) {
                         return Some(nid.raw() as usize);
                     }
-                    if let Some(class_name) = sel.strip_prefix('.') {
-                        if let Some(classes) = el.get_attribute("class") {
-                            if classes.split_whitespace().any(|c| c == class_name) {
+                    if let Some(class_name) = sel.strip_prefix('.')
+                        && let Some(classes) = el.get_attribute("class")
+                            && classes.split_whitespace().any(|c| c == class_name) {
                                 return Some(nid.raw() as usize);
                             }
-                        }
-                    }
                     if el.tag_name.eq_ignore_ascii_case(sel) {
                         return Some(nid.raw() as usize);
                     }
                 }
-            }
         }
         None
     }
@@ -291,8 +288,8 @@ impl CdpTarget {
         let sel = selector.trim();
         let mut results = Vec::new();
         for nid in self.all_nodes() {
-            if let Some(node) = self.doc.get(nid) {
-                if let NodeData::Element(el) = &node.data {
+            if let Some(node) = self.doc.get(nid)
+                && let NodeData::Element(el) = &node.data {
                     let matched = if let Some(id_val) = sel.strip_prefix('#') {
                         el.get_attribute("id") == Some(id_val)
                     } else if let Some(class_name) = sel.strip_prefix('.') {
@@ -307,7 +304,6 @@ impl CdpTarget {
                         results.push(nid.raw() as usize);
                     }
                 }
-            }
         }
         results
     }
@@ -451,14 +447,12 @@ impl CdpTarget {
 
     fn extract_title(&self) -> Option<String> {
         for nid in self.all_nodes() {
-            if let Some(node) = self.doc.get(nid) {
-                if let NodeData::Element(el) = &node.data {
-                    if el.tag_name.eq_ignore_ascii_case("title") {
+            if let Some(node) = self.doc.get(nid)
+                && let NodeData::Element(el) = &node.data
+                    && el.tag_name.eq_ignore_ascii_case("title") {
                         let text = self.doc.text_content(nid);
                         return Some(text.trim().to_string());
                     }
-                }
-            }
         }
         None
     }
@@ -467,14 +461,13 @@ impl CdpTarget {
 /// Recursively traverses the DOM and extracts contents of `<script>` elements.
 fn extract_scripts(doc: &Document, node_id: NodeId, out: &mut Vec<String>) {
     if let Some(node) = doc.get(node_id) {
-        if let NodeData::Element(ref elem) = node.data {
-            if elem.tag_name.eq_ignore_ascii_case("script") {
+        if let NodeData::Element(ref elem) = node.data
+            && elem.tag_name.eq_ignore_ascii_case("script") {
                 let code = doc.text_content(node_id);
                 if !code.trim().is_empty() {
                     out.push(code);
                 }
             }
-        }
         for child in doc.children(node_id) {
             extract_scripts(doc, child.id, out);
         }

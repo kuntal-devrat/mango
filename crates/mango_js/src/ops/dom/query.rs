@@ -316,9 +316,9 @@ pub fn op_mango_scroll_to(state: &mut OpState, x: f32, y: f32, smooth: bool) {
 #[op2]
 #[string]
 pub fn op_mango_get_element_namespace(state: &mut OpState, node_id: u32) -> Option<String> {
-    let doc = match state.try_borrow::<SharedDocument>() {
-        Some(d) => d.clone(),
-        None => return None,
+    let doc = {
+        let d = state.try_borrow::<SharedDocument>()?;
+        d.clone()
     };
     let d = doc.borrow();
     let id = node_id_from_js(node_id);

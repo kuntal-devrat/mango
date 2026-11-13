@@ -224,20 +224,20 @@ pub fn place_grid_items(
         let child_style = child.style.clone().unwrap_or_default();
 
         let (col_explicit, col_auto_span) = resolve_placement(
-            &child_style.grid_column_start(),
-            &child_style.grid_column_end(),
+            child_style.grid_column_start(),
+            child_style.grid_column_end(),
             num_cols,
-            &style.grid_column_lines(),
-            &style.grid_template_areas(),
+            style.grid_column_lines(),
+            style.grid_template_areas(),
             true,
         );
 
         let (row_explicit, row_auto_span) = resolve_placement(
-            &child_style.grid_row_start(),
-            &child_style.grid_row_end(),
+            child_style.grid_row_start(),
+            child_style.grid_row_end(),
             explicit_row_count,
-            &style.grid_row_lines(),
-            &style.grid_template_areas(),
+            style.grid_row_lines(),
+            style.grid_template_areas(),
             false,
         );
 

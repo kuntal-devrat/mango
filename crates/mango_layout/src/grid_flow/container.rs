@@ -327,7 +327,7 @@ pub fn layout_grid_internal(
         .unwrap_or(0);
 
     let mut template_cols = expand_column_templates(
-        &style.grid_template_columns(),
+        style.grid_template_columns(),
         parent_subgrid_cols,
         content_width,
         container_height,
@@ -346,7 +346,7 @@ pub fn layout_grid_internal(
             .any(|t| matches!(t, GridTrackSize::Subgrid));
 
     let mut template_rows = expand_row_templates(
-        &style.grid_template_rows(),
+        style.grid_template_rows(),
         parent_subgrid_rows,
         content_width,
         container_height,

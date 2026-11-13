@@ -1373,8 +1373,8 @@ pub fn parse_color_val(s: &str) -> Option<ColorVal> {
                         return Some(ColorVal::new(ColorSpace::Oklch, l, c, h, parse_alpha(1.0)));
                     }
                 }
-                "color" => {
-                    if parts.len() >= 4 {
+                "color"
+                    if parts.len() >= 4 => {
                         let space = ColorSpace::parse(&parts[0])?;
                         let c1 = parse_scaled_channel(&parts[1], 1.0)?;
                         let c2 = parse_scaled_channel(&parts[2], 1.0)?;
@@ -1388,7 +1388,6 @@ pub fn parse_color_val(s: &str) -> Option<ColorVal> {
                         };
                         return Some(ColorVal::new(space, c1, c2, c3, a));
                     }
-                }
                 _ => {}
             }
         }

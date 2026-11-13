@@ -222,7 +222,7 @@ fn prepare_document_pipeline_internal(
         let mut all_sheets = Vec::with_capacity(cached_stylesheets.len() + inline_sheets.len());
         all_sheets.extend_from_slice(&cached_stylesheets);
         all_sheets.extend_from_slice(&inline_sheets);
-        load_web_fonts(&loader, Some(&final_url), &all_sheets);
+        load_web_fonts(loader, Some(&final_url), &all_sheets);
     }
 
     let mut raw_scripts = Vec::new();
@@ -372,13 +372,11 @@ pub fn collect_import_maps(doc: &Document, node_id: NodeId, out: &mut Vec<String
                 for (_k, target) in imports {
                     if let Some(target_url_str) = target.as_str()
                         && let Ok(resolved) = final_url.resolve(target_url_str)
-                    {
-                        if visited_urls.insert(resolved.as_str().to_string())
+                        && visited_urls.insert(resolved.as_str().to_string())
                             && loader.cache().get(&resolved.as_str()).is_none()
                         {
                             current_batch.push((final_url.clone(), target_url_str.to_string(), doc_nonce.clone()));
                         }
-                    }
                 }
             }
         }
@@ -396,13 +394,12 @@ pub fn collect_import_maps(doc: &Document, node_id: NodeId, out: &mut Vec<String
                         .unwrap_or_else(|| final_url.clone());
                     let script_nonce = s.nonce().map(|n| n.to_string()).or_else(|| doc_nonce.clone());
                     for import_path in imports {
-                        if let Ok(resolved) = module_base.resolve(&import_path) {
-                            if visited_urls.insert(resolved.as_str().to_string())
+                        if let Ok(resolved) = module_base.resolve(&import_path)
+                            && visited_urls.insert(resolved.as_str().to_string())
                                 && loader.cache().get(&resolved.as_str()).is_none()
                             {
                                 current_batch.push((module_base.clone(), import_path, script_nonce.clone()));
                             }
-                        }
                     }
                 }
             }
@@ -411,19 +408,16 @@ pub fn collect_import_maps(doc: &Document, node_id: NodeId, out: &mut Vec<String
             if let ScriptToRun::Inline {
                 code, is_module, ..
             } = s
-            {
-                if *is_module || code.contains("import") || code.contains("export") {
+                && (*is_module || code.contains("import") || code.contains("export")) {
                     for import_path in scan_es_module_imports(code) {
-                        if let Ok(resolved) = final_url.resolve(&import_path) {
-                            if visited_urls.insert(resolved.as_str().to_string())
+                        if let Ok(resolved) = final_url.resolve(&import_path)
+                            && visited_urls.insert(resolved.as_str().to_string())
                                 && loader.cache().get(&resolved.as_str()).is_none()
                             {
                                 current_batch.push((final_url.clone(), import_path, doc_nonce.clone()));
                             }
-                        }
                     }
                 }
-            }
         }
 
         for _depth in 0..4 {
@@ -458,13 +452,12 @@ pub fn collect_import_maps(doc: &Document, node_id: NodeId, out: &mut Vec<String
                         received += 1;
                         if let Ok(base_resolved) = base.resolve(&path) {
                             for sub_import in scan_es_module_imports(&script_code) {
-                                if let Ok(sub_resolved) = base_resolved.resolve(&sub_import) {
-                                    if visited_urls.insert(sub_resolved.as_str().to_string())
+                                if let Ok(sub_resolved) = base_resolved.resolve(&sub_import)
+                                    && visited_urls.insert(sub_resolved.as_str().to_string())
                                         && loader.cache().get(&sub_resolved.as_str()).is_none()
                                     {
                                         current_batch.push((base_resolved.clone(), sub_import, eff_nonce.clone()));
                                     }
-                                }
                             }
                         }
                     }
@@ -1028,8 +1021,8 @@ pub(crate) fn scan_es_module_imports(source: &str) -> Vec<String> {
                 while end < len && bytes[end] != quote && bytes[end] != b'\n' {
                     end += 1;
                 }
-                if end < len && bytes[end] == quote && end > start {
-                    if let Ok(path) = std::str::from_utf8(&bytes[start..end]) {
+                if end < len && bytes[end] == quote && end > start
+                    && let Ok(path) = std::str::from_utf8(&bytes[start..end]) {
                         let path = path.trim();
                         if !path.is_empty()
                             && !path.contains("${")
@@ -1038,7 +1031,6 @@ pub(crate) fn scan_es_module_imports(source: &str) -> Vec<String> {
                             imports.push(path.to_string());
                         }
                     }
-                }
                 i = end + 1;
                 continue;
             }
@@ -1054,8 +1046,8 @@ pub(crate) fn scan_es_module_imports(source: &str) -> Vec<String> {
                 while end < len && bytes[end] != quote && bytes[end] != b'\n' {
                     end += 1;
                 }
-                if end < len && bytes[end] == quote && end > start {
-                    if let Ok(path) = std::str::from_utf8(&bytes[start..end]) {
+                if end < len && bytes[end] == quote && end > start
+                    && let Ok(path) = std::str::from_utf8(&bytes[start..end]) {
                         let path = path.trim();
                         if !path.is_empty()
                             && !path.contains("${")
@@ -1064,7 +1056,6 @@ pub(crate) fn scan_es_module_imports(source: &str) -> Vec<String> {
                             imports.push(path.to_string());
                         }
                     }
-                }
                 i = end + 1;
                 continue;
             }

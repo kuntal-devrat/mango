@@ -44,15 +44,14 @@ pub fn percent_decode(s: &str) -> String {
     let input = s.as_bytes();
     let mut i = 0;
     while i < input.len() {
-        if input[i] == b'%' && i + 2 < input.len() {
-            if let Ok(b) =
+        if input[i] == b'%' && i + 2 < input.len()
+            && let Ok(b) =
                 u8::from_str_radix(std::str::from_utf8(&input[i + 1..=i + 2]).unwrap_or(""), 16)
             {
                 bytes.push(b);
                 i += 3;
                 continue;
             }
-        }
         bytes.push(input[i]);
         i += 1;
     }

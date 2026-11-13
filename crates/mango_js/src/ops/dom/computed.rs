@@ -71,8 +71,8 @@ pub fn op_mango_get_computed_style(
     let cs;
     let cs_borrow;
     let local_index;
-    let author_index: &mango_css::RuleIndex = if root_is_doc && cached_sheets.is_some() {
-        cs = cached_sheets.unwrap();
+    let author_index: &mango_css::RuleIndex = if root_is_doc && let Some(sheet_cache) = cached_sheets {
+        cs = sheet_cache;
         if cs.borrow().is_none() {
             let mut collected = Vec::new();
             collect_styles_recursive(&d, d.root(), &mut collected);
@@ -167,7 +167,7 @@ pub fn op_mango_get_computed_style(
         let s = mango_css::compute_style_with_index(
             anc,
             &d,
-            &author_index,
+            author_index,
             current_parent_style.as_ref(),
         );
         current_parent_style = Some(s);
@@ -183,7 +183,7 @@ pub fn op_mango_get_computed_style(
     let style = mango_css::compute_style_with_shadow_index(
         nid,
         &d,
-        &author_index,
+        author_index,
         shadow_index.as_ref(),
         parent_style.as_ref(),
     );
@@ -197,7 +197,7 @@ pub fn op_mango_get_computed_style(
 
     let mut curr_ancestor = d.get(nid).and_then(|n| n.parent);
     while let Some(anc_id) = curr_ancestor {
-        let anc_style = mango_css::compute_style_with_index(anc_id, &d, &author_index, None);
+        let anc_style = mango_css::compute_style_with_index(anc_id, &d, author_index, None);
         let is_cb = if is_abspos {
             anc_style.position != mango_css::values::Position::Static
                 || !anc_style.transform().is_identity()
@@ -235,7 +235,7 @@ pub fn op_mango_get_computed_style(
     if cb_w.is_none() {
         let mut curr = d.get(nid).and_then(|n| n.parent);
         while let Some(anc_id) = curr {
-            let anc_style = mango_css::compute_style_with_index(anc_id, &d, &author_index, None);
+            let anc_style = mango_css::compute_style_with_index(anc_id, &d, author_index, None);
             if let mango_css::values::Length::Px(px) = anc_style.width {
                 if px > 0.0 {
                     cb_w = Some(px);

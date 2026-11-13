@@ -179,7 +179,7 @@ fn with_seen_rules<R>(f: impl FnOnce(&mut HashSet<usize>) -> R) -> R {
     SEEN_RULES_POOL.with(|cell| {
         if let Ok(mut set) = cell.try_borrow_mut() {
             set.clear();
-            f(&mut *set)
+            f(&mut set)
         } else {
             let mut fallback = HashSet::with_capacity(32);
             f(&mut fallback)

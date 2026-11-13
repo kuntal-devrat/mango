@@ -149,11 +149,10 @@ impl BookmarkStore {
         };
 
         let target_parent = parent_id.unwrap_or(1);
-        if !self.insert_into_folder(target_parent, folder.clone()) {
-            if let Some(BookmarkNode::Folder { children, .. }) = self.roots.first_mut() {
+        if !self.insert_into_folder(target_parent, folder.clone())
+            && let Some(BookmarkNode::Folder { children, .. }) = self.roots.first_mut() {
                 children.push(folder);
             }
-        }
 
         id
     }
@@ -339,8 +338,8 @@ impl BookmarkStore {
             }
 
             // Folder start: <DT><H3 ...>Folder Title</H3>
-            if let Some(h3_idx) = trimmed.find("<H3") {
-                if let Some(title_start) = trimmed[h3_idx..].find('>') {
+            if let Some(h3_idx) = trimmed.find("<H3")
+                && let Some(title_start) = trimmed[h3_idx..].find('>') {
                     let rest = &trimmed[h3_idx + title_start + 1..];
                     if let Some(title_end) = rest.find("</H3>") {
                         let folder_title = &rest[..title_end];
@@ -350,7 +349,6 @@ impl BookmarkStore {
                         continue;
                     }
                 }
-            }
 
             // Bookmark item: <DT><A HREF="url" ...>Title</A>
             if let Some(a_idx) = trimmed.find("<A ") {

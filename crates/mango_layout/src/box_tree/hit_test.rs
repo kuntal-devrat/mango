@@ -60,7 +60,7 @@ fn is_point_inside_box_clip(b: &LayoutBox, point: Point) -> bool {
         if *s.clip_path() != mango_css::values::ClipPath::None {
             let border_box = b.dimensions.border_box();
             if !is_point_inside_clip_path(
-                &s.clip_path(),
+                s.clip_path(),
                 &border_box,
                 point.x,
                 point.y,
@@ -139,7 +139,7 @@ fn point_hits_box(b: &LayoutBox, point: Point) -> bool {
         if *s.clip_path() != mango_css::values::ClipPath::None {
             let border_box = b.dimensions.border_box();
             if !is_point_inside_clip_path(
-                &s.clip_path(),
+                s.clip_path(),
                 &border_box,
                 point.x,
                 point.y,

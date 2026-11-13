@@ -25,14 +25,14 @@ pub fn create_pseudo_styled_node(
     let mut text_acc = String::new();
     let quotes = style.effective_quotes().to_vec();
 
-    if let Some(items) = style.content_items().take() {
+    if let Some(items) = style.content_items() {
         for item in items {
             match item {
-                ContentItem::String(s) => text_acc.push_str(&s),
+                ContentItem::String(s) => text_acc.push_str(s),
                 ContentItem::Attr(attr_name) => {
                     if let Some(host_node) = doc.get(host_node_id)
                         && let NodeData::Element(host_elem) = &host_node.data
-                        && let Some(val) = host_elem.get_attribute(&attr_name)
+                        && let Some(val) = host_elem.get_attribute(attr_name)
                     {
                         text_acc.push_str(val);
                     }
@@ -41,7 +41,7 @@ pub fn create_pseudo_styled_node(
                     name,
                     style: cstyle,
                 } => {
-                    let val = counter_ctx.get(&name);
+                    let val = counter_ctx.get(name);
                     let style_name = cstyle.as_deref().unwrap_or("decimal");
                     let formatted = format_counter_value(val, style_name);
                     text_acc.push_str(&formatted);
@@ -51,13 +51,13 @@ pub fn create_pseudo_styled_node(
                     separator,
                     style: cstyle,
                 } => {
-                    let vals = counter_ctx.get_all(&name);
+                    let vals = counter_ctx.get_all(name);
                     let style_name = cstyle.as_deref().unwrap_or("decimal");
                     let formatted: Vec<String> = vals
                         .iter()
                         .map(|&v| format_counter_value(v, style_name))
                         .collect();
-                    text_acc.push_str(&formatted.join(&separator));
+                    text_acc.push_str(&formatted.join(separator));
                 }
                 ContentItem::OpenQuote => {
                     if !quotes.is_empty() {

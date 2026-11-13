@@ -358,7 +358,8 @@ fn route(method: &str, path: &str, body: &Value, driver: &mut Driver) -> (u16, V
         .filter(|part| !part.is_empty())
         .collect();
 
-    let result = match (method, parts.as_slice()) {
+    
+    match (method, parts.as_slice()) {
         ("GET", ["status"]) => ok(json!({
             "ready": true,
             "message": "Mango WebDriver ready"
@@ -543,8 +544,7 @@ fn route(method: &str, path: &str, body: &Value, driver: &mut Driver) -> (u16, V
             }
         }
         _ => error(404, "unknown command", format!("{method} {path}")),
-    };
-    result
+    }
 }
 
 fn read_http(stream: &mut TcpStream) -> std::io::Result<Option<(String, Vec<u8>)>> {

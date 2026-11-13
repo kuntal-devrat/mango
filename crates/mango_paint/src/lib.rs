@@ -453,14 +453,13 @@ impl DisplayListDiff {
 
         let mut damage: Option<Rect> = None;
         let mut union_damage = |rect_opt: Option<Rect>| {
-            if let Some(r) = rect_opt {
-                if !r.is_empty() {
+            if let Some(r) = rect_opt
+                && !r.is_empty() {
                     damage = match damage {
                         None => Some(r),
                         Some(cur) => Some(cur.union_non_empty(&r)),
                     };
                 }
-            }
         };
 
         // Old commands that were removed/replaced contribute to damage

@@ -637,8 +637,8 @@ pub fn execute_taffy_layout(
                     }
                 } else {
                     let has_explicit_zero_basis = match child_style.map(|s| s.flex_basis()) {
-                        Some(Length::Px(px)) if px == 0.0 => true,
-                        Some(Length::Percent(p)) if p == 0.0 => true,
+                        Some(Length::Px(0.0)) => true,
+                        Some(Length::Percent(0.0)) => true,
                         _ => false,
                     };
                     if !has_explicit_zero_basis && measured_tbl_h > 0.0 {

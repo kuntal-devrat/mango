@@ -524,17 +524,17 @@ pub fn to_taffy_style(style: &ComputedStyle, cb_w: f32, cb_h: f32) -> Style<Chea
     let align_content = to_taffy_align_content(style.align_content());
 
     let grid_template_columns =
-        to_taffy_grid_template(&style.grid_template_columns(), fs, root_fs, cb_w);
-    let grid_template_rows = to_taffy_grid_template(&style.grid_template_rows(), fs, root_fs, cb_h);
+        to_taffy_grid_template(style.grid_template_columns(), fs, root_fs, cb_w);
+    let grid_template_rows = to_taffy_grid_template(style.grid_template_rows(), fs, root_fs, cb_h);
     let grid_auto_flow = to_taffy_grid_auto_flow(style.grid_auto_flow());
 
     let grid_column = Line {
-        start: to_taffy_grid_placement(&style.grid_column_start()),
-        end: to_taffy_grid_placement(&style.grid_column_end()),
+        start: to_taffy_grid_placement(style.grid_column_start()),
+        end: to_taffy_grid_placement(style.grid_column_end()),
     };
     let grid_row = Line {
-        start: to_taffy_grid_placement(&style.grid_row_start()),
-        end: to_taffy_grid_placement(&style.grid_row_end()),
+        start: to_taffy_grid_placement(style.grid_row_start()),
+        end: to_taffy_grid_placement(style.grid_row_end()),
     };
 
     let direction = match style.direction {

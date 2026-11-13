@@ -117,7 +117,7 @@ pub fn decode_image_bytes(bytes: &[u8]) -> Option<DecodedImage> {
     let rgba = img.to_rgba8();
     let raw = rgba.into_raw();
     let pixels: Vec<u32> = raw
-        .chunks_exact(4)
+        .as_chunks::<4>().0.iter()
         .map(|c| ((c[3] as u32) << 24) | ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | (c[2] as u32))
         .collect();
 
@@ -248,7 +248,7 @@ pub fn decode_animated_gif(bytes: &[u8]) -> Option<AnimatedImage> {
         let (width, height) = buffer.dimensions();
         let raw = buffer.into_raw();
         let pixels: Vec<u32> = raw
-            .chunks_exact(4)
+            .as_chunks::<4>().0.iter()
             .map(|c| ((c[3] as u32) << 24) | ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | (c[2] as u32))
             .collect();
 

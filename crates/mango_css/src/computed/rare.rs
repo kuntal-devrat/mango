@@ -154,6 +154,7 @@ impl Default for RareGridStyle {
 
 /// CSS Animations and Transitions styling.
 #[derive(Debug, Clone, PartialEq)]
+#[derive(Default)]
 pub struct RareAnimStyle {
     pub transitions: Vec<Transition>,
     pub animations: Vec<Animation>,
@@ -162,17 +163,6 @@ pub struct RareAnimStyle {
     pub animation_timeline: Option<String>,
 }
 
-impl Default for RareAnimStyle {
-    fn default() -> Self {
-        Self {
-            transitions: Vec::new(),
-            animations: Vec::new(),
-            will_change: false,
-            will_change_properties: Vec::new(),
-            animation_timeline: None,
-        }
-    }
-}
 
 /// Seldom-used text/typography and generated content styling.
 #[derive(Debug, Clone, PartialEq)]

@@ -518,7 +518,7 @@ impl ComputedStyle {
     pub fn will_change(&self) -> bool {
         self.rare_animation
             .as_ref()
-            .map_or(false, |r| r.will_change)
+            .is_some_and(|r| r.will_change)
     }
 
     #[inline]

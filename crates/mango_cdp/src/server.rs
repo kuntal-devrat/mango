@@ -327,8 +327,7 @@ fn handle_connection(
         .unwrap_or(false);
 
     if is_upgrade && (path.starts_with("/devtools/page/") || path.starts_with("/devtools/browser/"))
-    {
-        if let Some(ws_key) = headers.get("sec-websocket-key") {
+        && let Some(ws_key) = headers.get("sec-websocket-key") {
             let accept = mango_net::websocket::compute_accept_key(ws_key);
             let resp = format!(
                 "HTTP/1.1 101 Switching Protocols\r\n\
@@ -352,7 +351,6 @@ fn handle_connection(
             handle_websocket_session(&mut stream, &session_id, &target_id, cmd_tx, running);
             return;
         }
-    }
 
     // ── HTTP Discovery Endpoints ──────────────────────────────────────────────
     let (resp_tx, resp_rx) = channel::<HttpResponsePayload>();

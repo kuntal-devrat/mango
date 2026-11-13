@@ -303,8 +303,8 @@ impl CdpSession {
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
                 let nid = NodeId::from_raw(node_id as u32);
-                if let Some(node) = target.doc.get_mut(nid) {
-                    if let NodeData::Element(ref mut el) = node.data {
+                if let Some(node) = target.doc.get_mut(nid)
+                    && let NodeData::Element(ref mut el) = node.data {
                         // Replace tag or inner attributes
                         let fragment = mango_html::parse_html(outer_html);
                         for child in fragment.children(fragment.root()) {
@@ -315,7 +315,6 @@ impl CdpSession {
                             }
                         }
                     }
-                }
                 target.relayout();
                 JsonRpcResponse::success(id, json!({}), Some(sid))
             }
@@ -377,11 +376,10 @@ impl CdpSession {
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
                 let nid = NodeId::from_raw(node_id as u32);
-                if let Some(node) = target.doc.get_mut(nid) {
-                    if let NodeData::Element(ref mut el) = node.data {
+                if let Some(node) = target.doc.get_mut(nid)
+                    && let NodeData::Element(ref mut el) = node.data {
                         el.set_attribute(name, value);
                     }
-                }
                 target.relayout();
                 JsonRpcResponse::success(id, json!({}), Some(sid))
             }
@@ -398,11 +396,10 @@ impl CdpSession {
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
                 let nid = NodeId::from_raw(node_id as u32);
-                if let Some(node) = target.doc.get_mut(nid) {
-                    if let NodeData::Element(ref mut el) = node.data {
+                if let Some(node) = target.doc.get_mut(nid)
+                    && let NodeData::Element(ref mut el) = node.data {
                         el.remove_attribute(name);
                     }
-                }
                 target.relayout();
                 JsonRpcResponse::success(id, json!({}), Some(sid))
             }

@@ -166,7 +166,7 @@ pub(crate) fn paint_media(
             let img = mango_render::image_decode::DecodedImage {
                 width: actual_src_w,
                 height: actual_src_h,
-                pixels: std::sync::Arc::clone(&pixels),
+                pixels: std::sync::Arc::clone(pixels),
             };
             let cache_key = box_node.get_attribute("src").unwrap_or("");
             if !cache_key.is_empty() {
@@ -178,7 +178,7 @@ pub(crate) fn paint_media(
                 img.resize(target_w, target_h).pixels
             }
         } else {
-            std::sync::Arc::clone(&pixels)
+            std::sync::Arc::clone(pixels)
         };
 
         // For cover mode, clip to the element box to hide overflow

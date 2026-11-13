@@ -627,13 +627,13 @@ pub fn parse_color_mix_val(raw: &str) -> Option<ColorVal> {
     }
 
     let (space, hue_method, color_parts) = if let Some(sp) = parts[0].trim().strip_prefix("in ") {
-        let mut in_words = sp.trim().split_whitespace();
+        let mut in_words = sp.split_whitespace();
         let space_str = in_words.next()?;
         let space = ColorSpace::parse(space_str)?;
         let hue_method = in_words.collect::<Vec<_>>().join(" ").to_ascii_lowercase();
         (space, hue_method, &parts[1..])
     } else if let Some(sp) = parts[0].trim().strip_prefix("IN ") {
-        let mut in_words = sp.trim().split_whitespace();
+        let mut in_words = sp.split_whitespace();
         let space_str = in_words.next()?;
         let space = ColorSpace::parse(space_str)?;
         let hue_method = in_words.collect::<Vec<_>>().join(" ").to_ascii_lowercase();
@@ -801,7 +801,7 @@ pub fn parse_color_mix_val(raw: &str) -> Option<ColorVal> {
         }
     } else {
         if total_specified == 0.0 {
-            let mut acc = entries[0].val.clone();
+            let mut acc = entries[0].val;
             for i in 1..entries.len() {
                 acc = interpolate_color_mix(space, &hue_method, &acc, 0.5, &entries[i].val, 0.5, 1.0);
             }

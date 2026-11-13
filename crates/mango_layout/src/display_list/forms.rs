@@ -858,11 +858,10 @@ pub(crate) fn render_form_control(
                 render_progress_element(box_node, s, opacity, list, content);
             }
         }
-        "meter" => {
-            if s.appearance != mango_css::values::Appearance::None {
+        "meter"
+            if s.appearance != mango_css::values::Appearance::None => {
                 render_meter_element(box_node, s, opacity, list, content);
             }
-        }
         _ => {}
     }
 }

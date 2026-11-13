@@ -270,7 +270,7 @@ impl BrowserChrome {
             super::pipeline::check_meta_refresh(&prep.doc, Some(&final_url))
         {
             if delay == 0 && refresh_url != final_url.to_string() {
-                log::info!("Meta refresh redirecting immediately to: {}", &refresh_url);
+                log::info!("Meta refresh redirecting immediately to: {}", refresh_url);
                 self.navigate(&refresh_url);
                 return;
             }
