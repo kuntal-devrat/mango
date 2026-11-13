@@ -9,7 +9,7 @@
 
 pub mod app;
 pub mod browser;
-pub mod cdp;
+pub use mango_cdp as cdp;
 pub mod chrome_ui;
 pub mod config;
 pub mod context_menu;

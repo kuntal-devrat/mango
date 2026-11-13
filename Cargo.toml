@@ -13,6 +13,7 @@ members = [
     "crates/mango_events",
     "crates/mango_engine",
     "crates/mango_ipc",
+    "crates/mango_cdp",
     "crates/mango_bench",
 ]
 
@@ -37,6 +38,7 @@ mango_platform = { path = "crates/mango_platform" }
 mango_events = { path = "crates/mango_events" }
 mango_engine = { path = "crates/mango_engine" }
 mango_ipc = { path = "crates/mango_ipc" }
+mango_cdp = { path = "crates/mango_cdp" }
 
 # External dependencies (pinned versions)
 winit = "0.30"
@@ -121,6 +123,7 @@ mango_js.workspace = true
 mango_events.workspace = true
 mango_engine.workspace = true
 mango_ipc.workspace = true
+mango_cdp.workspace = true
 image.workspace = true
 log.workspace = true
 env_logger.workspace = true
