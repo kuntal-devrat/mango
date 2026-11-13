@@ -125,56 +125,6 @@
                 if (p && (p.property === 'all' || p.property === prop)) return p;
             }
         }
-        var doc = el.ownerDocument || (typeof document !== 'undefined' ? document : null);
-        if (!doc) return null;
-        var styleNodes = (typeof doc.querySelectorAll === 'function') ? doc.querySelectorAll('style') : [];
-        for (var sIdx = 0; sIdx < styleNodes.length; sIdx++) {
-            var txt = styleNodes[sIdx].textContent || '';
-            var ruleRegex = /([^{}]+)\{([^}]+)\}/g;
-            var m;
-            while ((m = ruleRegex.exec(txt)) !== null) {
-                var sel = m[1].trim();
-                var body = m[2];
-                var matchesSel = false;
-                if (pseudo) {
-                    var normP = '::' + String(pseudo).replace(/^:+/, '');
-                    if (sel.indexOf(normP) !== -1 || (normP === '::before' && sel.indexOf(':before') !== -1) || (normP === '::after' && sel.indexOf(':after') !== -1)) {
-                        var baseSel = sel.replace(/::?(?:before|after)/g, '').trim();
-                        if (!baseSel || (el.id && baseSel.indexOf('#' + el.id) !== -1) || (typeof el.matches === 'function' && el.matches(baseSel))) {
-                            matchesSel = true;
-                        }
-                    }
-                } else {
-                    if (sel.indexOf('::') === -1 && sel.indexOf(':before') === -1 && sel.indexOf(':after') === -1) {
-                        if ((el.id && sel.indexOf('#' + el.id) !== -1) || (typeof el.matches === 'function' && el.matches(sel))) {
-                            matchesSel = true;
-                        }
-                    }
-                }
-                if (matchesSel) {
-                    var transMatch = /(?:^|;)\s*transition\s*:\s*([^;]+)/i.exec(body);
-                    if (transMatch) {
-                        var p = _parseTransitionShorthand(transMatch[1]);
-                        if (p && (p.property === 'all' || p.property === prop)) return p;
-                    }
-                    var durMatch = /(?:^|;)\s*transition-duration\s*:\s*([^;]+)/i.exec(body);
-                    if (durMatch) {
-                        var propMatch = /(?:^|;)\s*transition-property\s*:\s*([^;]+)/i.exec(body);
-                        var tp = propMatch ? propMatch[1].trim() : 'all';
-                        if (tp === 'all' || tp === prop) {
-                            var tfMatch = /(?:^|;)\s*transition-timing-function\s*:\s*([^;]+)/i.exec(body);
-                            var tdMatch = /(?:^|;)\s*transition-delay\s*:\s*([^;]+)/i.exec(body);
-                            return {
-                                property: tp,
-                                duration: _parseDuration(durMatch[1]),
-                                delay: tdMatch ? _parseDuration(tdMatch[1]) : 0,
-                                timing: tfMatch ? tfMatch[1].trim() : 'ease'
-                            };
-                        }
-                    }
-                }
-            }
-        }
         return null;
     }
 
@@ -257,51 +207,8 @@
         return true;
     }
 
-    function _checkClassChangeTransitions(el) {
-        if (!el) return;
-        var doc = el.ownerDocument || (typeof document !== 'undefined' ? document : null);
-        if (!doc) return;
-        var styleNodes = (typeof doc.querySelectorAll === 'function') ? doc.querySelectorAll('style') : [];
-        for (var sIdx = 0; sIdx < styleNodes.length; sIdx++) {
-            var txt = styleNodes[sIdx].textContent || '';
-            var ruleRegex = /([^{}]+)\{([^}]+)\}/g;
-            var m;
-            while ((m = ruleRegex.exec(txt)) !== null) {
-                var sel = m[1].trim();
-                var body = m[2];
-                if (sel.indexOf('::before') !== -1 || sel.indexOf(':before') !== -1) {
-                    var baseSel = sel.replace(/::?before/g, '').trim();
-                    if (baseSel) {
-                        var isMatch = false;
-                        if (typeof el.matches === 'function') {
-                            try { isMatch = el.matches(baseSel); } catch(e) {}
-                        }
-                        if (!isMatch && el.id) {
-                            var parts = baseSel.split('.');
-                            if (parts[0] === '#' + el.id) {
-                                var allCls = true;
-                                for (var pi = 1; pi < parts.length; pi++) {
-                                    if (!el.classList || !el.classList.contains(parts[pi])) { allCls = false; break; }
-                                }
-                                if (allCls) isMatch = true;
-                            }
-                        }
-                        if (isMatch) {
-                            var leftMatch = /(?:^|;)\s*left\s*:\s*([^;]+)/i.exec(body);
-                            if (leftMatch) {
-                                var toVal = leftMatch[1].trim();
-                                _startTransitionOnElement(el, 'left', '0px', toVal, '::before');
-                            }
-                            var transFormMatch = /(?:^|;)\s*transform\s*:\s*([^;]+)/i.exec(body);
-                            if (transFormMatch) {
-                                var toVal = transFormMatch[1].trim();
-                                _startTransitionOnElement(el, 'transform', 'none', toVal, '::before');
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    function _checkClassChangeTransitions(_el) {
+        // Transitions are natively calculated and tracked by Mango's layout engine.
     }
 
     globalThis._getElementTransition = _getElementTransition;
@@ -1193,43 +1100,7 @@
             } catch(e) {}
         }
         if (!t || t === 'none') {
-            t = '';
-            var styles = (typeof document !== 'undefined' && document.querySelectorAll) ? document.querySelectorAll('style') : [];
-            if (styles && styles.length > 0) {
-                for (var i = 0; i < styles.length; i++) {
-                    var text = (styles[i].innerHTML !== undefined && styles[i].innerHTML !== '')
-                        ? styles[i].innerHTML
-                        : (styles[i].textContent || styles[i].innerText || '');
-                    if (text.indexOf(propName) !== -1) {
-                        var parts = text.split('}');
-                        for (var j = 0; j < parts.length; j++) {
-                            var rule = parts[j];
-                            if (rule.indexOf(propName) !== -1) {
-                                var brace = rule.indexOf('{');
-                                if (brace !== -1) {
-                                    var sel = rule.substring(0, brace).trim();
-                                    var matched = false;
-                                    var tested = false;
-                                    try {
-                                        if (typeof el.matches === 'function') {
-                                            matched = el.matches(sel);
-                                            tested = true;
-                                        }
-                                    } catch(e) {}
-                                    if (!tested) {
-                                        if (el.id && sel === ('#' + el.id)) matched = true;
-                                        else if (sel === '[popover]' && (el.hasAttribute('popover') || el.popover !== null)) matched = true;
-                                        else if (el.className && el.className.split(/\s+/).some(function(c) { return c && sel === ('.' + c); })) matched = true;
-                                    }
-                                    if (matched) {
-                                        t += ' ' + rule.substring(brace + 1);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            return null;
         }
         if (t.indexOf(propName) !== -1) {
             var isAllowDiscrete = t.indexOf('allow-discrete') !== -1;

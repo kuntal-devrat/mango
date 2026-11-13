@@ -39,6 +39,7 @@ impl BrowserChrome {
         self.style_index_viewport = (0, 0);
         self.styled_tree_cache = None;
         self.styled_tree_dom_version = u64::MAX;
+        self.styled_tree_structure_version = u64::MAX;
         self.styled_tree_style_version = u64::MAX;
         self.styled_tree_viewport = (0, 0);
         if let Some(ref renderer) = self.renderer_actor {
@@ -101,6 +102,7 @@ impl BrowserChrome {
                 self.style_index_viewport = (0, 0);
                 self.styled_tree_cache = contents.styled_tree_cache;
                 self.styled_tree_dom_version = u64::MAX;
+                self.styled_tree_structure_version = u64::MAX;
                 self.styled_tree_style_version = u64::MAX;
                 self.styled_tree_viewport = (0, 0);
                 self.root_box = contents.root_box;
@@ -274,8 +276,12 @@ impl BrowserChrome {
             .map(|tab| tab.loading)
             .unwrap_or(false);
 
-        mango_render::prune_web_fonts();
-        mango_render::prune_image_caches();
+        if self.tabs.is_empty() {
+            mango_render::prune_web_fonts();
+            mango_render::prune_image_caches();
+        } else {
+            mango_render::trim_transient_caches_after_navigation();
+        }
         crate::trim_memory();
     }
 

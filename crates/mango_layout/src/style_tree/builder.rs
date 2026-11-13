@@ -147,6 +147,7 @@ pub fn is_node_inline_cached(
         NodeData::Element(el) => {
             if el.get_attribute("hidden").is_some()
                 || el.tag_name.eq_ignore_ascii_case("template")
+                || el.tag_name.eq_ignore_ascii_case("noscript")
                 || el.tag_name.eq_ignore_ascii_case("head")
                 || el.tag_name.eq_ignore_ascii_case("style")
                 || el.tag_name.eq_ignore_ascii_case("script")
@@ -256,7 +257,11 @@ pub fn build_styled_node<'a>(
                 }
             }
 
-            if el.tag_name.eq_ignore_ascii_case("template") {
+            // Under WHATWG HTML §4.12.2, when scripting is enabled in the browsing
+            // context, <noscript> and <template> elements must never be rendered.
+            if el.tag_name.eq_ignore_ascii_case("template")
+                || el.tag_name.eq_ignore_ascii_case("noscript")
+            {
                 return None;
             }
 

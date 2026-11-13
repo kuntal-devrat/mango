@@ -5,10 +5,12 @@
 
 #![allow(clippy::too_many_arguments)]
 
+pub mod alloc_trim;
 pub mod clipboard;
 pub mod gpu;
 pub mod input;
 pub mod window;
 
+pub use alloc_trim::trim_allocator_memory;
 pub use gpu::{GpuCompositor, QuadVertex};
 pub use window::{PixelBuffer, WindowSurface, create_window};

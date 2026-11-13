@@ -229,6 +229,15 @@ impl BrowserChrome {
         }
     }
 
+    /// Clears fine-grained dirty flags across the active document.
+    pub(crate) fn clear_document_dirty(&mut self) {
+        if let Some(ref mut rt) = self.js_runtime {
+            rt.document_mut().clear_dirty();
+        } else if let Some(ref mut doc) = self.cached_document {
+            doc.clear_dirty();
+        }
+    }
+
     /// Samples page workload counters without cloning the DOM or layout tree.
     pub fn page_debug_metrics(&self) -> PageDebugMetrics {
         let document = self.document_view();
@@ -275,8 +284,10 @@ impl BrowserChrome {
 
         // Build or reuse the page stylesheet index. External rules are retained in
         // the cache across DOM mutations; embedded sheets are merged when styles change.
-        let doc_version = self.document_view().version;
-        let style_version = self.document_view().style_version;
+        let (doc_version, doc_structure_version, style_version) = {
+            let doc = self.document_view();
+            (doc.version, doc.structure_version, doc.style_version)
+        };
         let viewport_key = (self.width, self.height);
         let mut style_index_rebuilt = false;
         if self.style_index_cache.is_none()
@@ -338,13 +349,58 @@ impl BrowserChrome {
         env.viewport_width = viewport.width;
         env.viewport_height = viewport.height;
 
+        let can_incremental_restyle = !style_index_rebuilt
+            && self.styled_tree_cache.is_some()
+            && self.styled_tree_dom_version != doc_version
+            && self.styled_tree_structure_version == doc_structure_version
+            && self.styled_tree_style_version == style_version
+            && self.styled_tree_viewport == viewport_key;
+
+        let mut incremental_restyle_done = false;
+        if can_incremental_restyle {
+            let (has_dirty, dirty_count) = {
+                let doc = self.document_view();
+                (doc.has_dirty_nodes(), doc.dirty_nodes().len())
+            };
+            if has_dirty && dirty_count <= 256 {
+                let t_inc_start = std::time::Instant::now();
+                let mut invalidator = mango_layout::StyleInvalidator::new();
+                {
+                    let doc = self.document_view();
+                    invalidator.mark_all_dirty(doc.dirty_nodes().iter().copied());
+                }
+                let mut styled_arc = self.styled_tree_cache.take().unwrap();
+                let result = {
+                    let doc = self.document_view();
+                    let root_ref = Arc::make_mut(&mut styled_arc);
+                    invalidator.try_invalidate_and_update_with_index(
+                        root_ref,
+                        &doc,
+                        style_index.index(),
+                    )
+                };
+                self.styled_tree_cache = Some(styled_arc);
+                if let Some(recalc_count) = result {
+                    self.styled_tree_dom_version = doc_version;
+                    self.styled_tree_structure_version = doc_structure_version;
+                    self.clear_document_dirty();
+                    incremental_restyle_done = true;
+                    log::debug!(
+                        "[LAYOUT TIMING] incremental restyle updated {} nodes in {:?}",
+                        recalc_count,
+                        t_inc_start.elapsed()
+                    );
+                }
+            }
+        }
+
         let needs_restyle = style_index_rebuilt
             || self.styled_tree_cache.is_none()
             || self.styled_tree_dom_version != doc_version
             || self.styled_tree_style_version != style_version
             || self.styled_tree_viewport != viewport_key;
 
-        if needs_restyle {
+        if needs_restyle && !incremental_restyle_done {
             let t_style_start = std::time::Instant::now();
             let styled_root = {
                 let doc = self.document_view();
@@ -356,8 +412,10 @@ impl BrowserChrome {
             );
             self.styled_tree_cache = styled_root.map(Arc::new);
             self.styled_tree_dom_version = doc_version;
+            self.styled_tree_structure_version = doc_structure_version;
             self.styled_tree_style_version = style_version;
             self.styled_tree_viewport = viewport_key;
+            self.clear_document_dirty();
         }
 
         // Do not retain the previous full-page representation while building

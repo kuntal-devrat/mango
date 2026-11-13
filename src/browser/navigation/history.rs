@@ -87,15 +87,6 @@ impl BrowserChrome {
         url: &str,
         push_history: bool,
     ) {
-        let should_trim_released_page = self.current_html.capacity() >= 256 * 1024
-            || self
-                .cached_document
-                .as_ref()
-                .is_some_and(|document| document.live_node_count() >= 1_500)
-            || self
-                .js_runtime
-                .as_mut()
-                .is_some_and(|runtime| runtime.heap_size_bytes() >= 32 * 1024 * 1024);
         self.resource_scheduler.cancel_generation(
             crate::browser::resource_scheduler::RejectReason::SupersededNavigation,
         );
@@ -109,6 +100,7 @@ impl BrowserChrome {
         self.style_index_viewport = (0, 0);
         self.styled_tree_cache = None;
         self.styled_tree_dom_version = u64::MAX;
+        self.styled_tree_structure_version = u64::MAX;
         self.styled_tree_style_version = u64::MAX;
         self.styled_tree_viewport = (0, 0);
         self.current_html = html;
@@ -172,9 +164,7 @@ impl BrowserChrome {
             old_rt.clear_timers();
             old_rt.gc();
         }
-        if should_trim_released_page {
-            crate::trim_memory();
-        }
+        crate::trim_memory();
 
         self.cached_document = Some(doc);
         self.base_url = Url::parse(url).ok();
@@ -203,15 +193,6 @@ impl BrowserChrome {
         skip_embedded_sheets_and_fonts: bool,
         preloaded_scripts: Option<Vec<ScriptToRun>>,
     ) {
-        let should_trim_released_page = self.current_html.capacity() >= 256 * 1024
-            || self
-                .cached_document
-                .as_ref()
-                .is_some_and(|document| document.live_node_count() >= 1_500)
-            || self
-                .js_runtime
-                .as_mut()
-                .is_some_and(|runtime| runtime.heap_size_bytes() >= 32 * 1024 * 1024);
         self.resource_scheduler.cancel_generation(
             crate::browser::resource_scheduler::RejectReason::SupersededNavigation,
         );
@@ -225,6 +206,7 @@ impl BrowserChrome {
         self.style_index_viewport = (0, 0);
         self.styled_tree_cache = None;
         self.styled_tree_dom_version = u64::MAX;
+        self.styled_tree_structure_version = u64::MAX;
         self.styled_tree_style_version = u64::MAX;
         self.styled_tree_viewport = (0, 0);
         self.current_html = html;
@@ -294,9 +276,7 @@ impl BrowserChrome {
             old_rt.clear_timers();
             old_rt.gc();
         }
-        if should_trim_released_page {
-            crate::trim_memory();
-        }
+        crate::trim_memory();
 
         // ── Initialize JavaScript Runtime ──
         let w = self.width as f32;

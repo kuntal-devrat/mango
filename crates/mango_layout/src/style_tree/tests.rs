@@ -287,6 +287,52 @@ fn test_incremental_style_invalidation() {
 }
 
 #[test]
+fn test_try_invalidate_and_update_with_index() {
+    let html = r#"
+        <!DOCTYPE html>
+        <html>
+            <head>
+                <style>
+                    .active { color: #00ff00; }
+                    .hidden { display: none; }
+                </style>
+            </head>
+            <body>
+                <div id="item1">Item 1</div>
+                <div id="item2">Item 2</div>
+            </body>
+        </html>
+    "#;
+    let mut doc = parse_html(html);
+    let embedded = extract_style_elements(&doc);
+    let refs: Vec<&mango_css::Stylesheet> = embedded.iter().collect();
+    let mut order = 1000;
+    let rule_index = mango_css::RuleIndex::from_stylesheets(&refs, mango_css::Origin::Author, &mut order);
+    let env = mango_css::MediaEnvironment::default();
+    let mut style_tree = build_style_tree_with_cached_index(&doc, &rule_index, &env).expect("styled root");
+
+    let item1_id = doc.find_element_by_id(doc.root(), "item1").expect("item1");
+    let item2_id = doc.find_element_by_id(doc.root(), "item2").expect("item2");
+
+    // 1. Success case: color change on item1
+    doc.add_class(item1_id, "active");
+    let mut invalidator = StyleInvalidator::new();
+    invalidator.mark_all_dirty(doc.take_dirty_nodes());
+    let res = invalidator.try_invalidate_and_update_with_index(&mut style_tree, &doc, &rule_index);
+    assert!(res.is_some());
+    assert_eq!(res.unwrap(), 2);
+    let body = &style_tree.children[0];
+    assert_eq!(body.children[0].style.color, Color::rgb(0, 255, 0));
+
+    // 2. Structural change case: display: none on item2 triggers fallback (None)
+    doc.add_class(item2_id, "hidden");
+    let mut invalidator2 = StyleInvalidator::new();
+    invalidator2.mark_all_dirty(doc.take_dirty_nodes());
+    let res2 = invalidator2.try_invalidate_and_update_with_index(&mut style_tree, &doc, &rule_index);
+    assert!(res2.is_none(), "Structural change must return None to trigger full restyle");
+}
+
+#[test]
 fn test_generated_content_and_counters() {
     let html = r#"
         <!DOCTYPE html>

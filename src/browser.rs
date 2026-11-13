@@ -105,6 +105,7 @@ pub struct BrowserChrome {
     /// DOM mutations, styles, and viewport haven't changed.
     pub(crate) styled_tree_cache: Option<Arc<mango_layout::StyledNode>>,
     pub(crate) styled_tree_dom_version: u64,
+    pub(crate) styled_tree_structure_version: u64,
     pub(crate) styled_tree_style_version: u64,
     pub(crate) styled_tree_viewport: (u32, u32),
     /// DOM/style changes requested during a JS turn. The UI loop flushes this
@@ -300,6 +301,7 @@ impl BrowserChrome {
             style_index_viewport: (0, 0),
             styled_tree_cache: None,
             styled_tree_dom_version: u64::MAX,
+            styled_tree_structure_version: u64::MAX,
             styled_tree_style_version: u64::MAX,
             styled_tree_viewport: (0, 0),
             layout_pending: false,

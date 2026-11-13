@@ -264,7 +264,7 @@ impl Document {
             c.next_sibling = None;
         }
 
-        self.mark_dirty(parent);
+        self.mark_structure_dirty(parent);
         if self.is_style_node(child) {
             self.style_version = self.style_version.wrapping_add(1);
         }
@@ -375,7 +375,7 @@ impl Document {
             c.next_sibling = Some(before);
         }
 
-        self.mark_dirty(parent);
+        self.mark_structure_dirty(parent);
         if self.is_style_node(child) {
             self.style_version = self.style_version.wrapping_add(1);
         }
@@ -533,7 +533,7 @@ impl Document {
 
         let is_style = self.is_style_node(node);
         if let Some(p) = parent {
-            self.mark_dirty(p);
+            self.mark_structure_dirty(p);
         }
         if is_style {
             self.style_version = self.style_version.wrapping_add(1);

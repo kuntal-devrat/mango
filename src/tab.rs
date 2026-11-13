@@ -56,6 +56,7 @@ impl TabWebContents {
             rt.clear_timers();
             rt.gc();
         }
+        mango_platform::trim_allocator_memory();
     }
 }
 

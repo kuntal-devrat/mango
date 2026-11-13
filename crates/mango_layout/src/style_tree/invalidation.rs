@@ -111,6 +111,43 @@ impl StyleInvalidator {
         self.clear();
         recalculated
     }
+
+    /// Attempts an in-place incremental style recalculation for tracked dirty nodes.
+    ///
+    /// Returns `Some(recalculated_count)` if all dirty nodes were successfully updated
+    /// without structural changes (i.e. no display type mutations, no unrepresented dirty nodes).
+    /// Returns `None` if a structural change occurred and a full style tree rebuild is required.
+    pub fn try_invalidate_and_update_with_index(
+        &mut self,
+        root: &mut StyledNode,
+        doc: &Document,
+        author_index: &RuleIndex<'_>,
+    ) -> Option<usize> {
+        if self.dirty_nodes.is_empty() {
+            return Some(0);
+        }
+
+        let mut visited_dirty = HashSet::with_capacity(self.dirty_nodes.len());
+        let mut structural_change = false;
+
+        let recalculated = try_update_styled_subtree(
+            root,
+            doc,
+            &self.dirty_nodes,
+            &mut visited_dirty,
+            author_index,
+            None,
+            false,
+            &mut structural_change,
+        );
+
+        if structural_change || visited_dirty.len() != self.dirty_nodes.len() {
+            return None;
+        }
+
+        self.clear();
+        Some(recalculated)
+    }
 }
 
 pub fn has_inherited_property_changed(old: &ComputedStyle, new: &ComputedStyle) -> bool {
@@ -174,7 +211,8 @@ pub fn update_styled_subtree(
                 }
                 recalculated_count += 1;
             }
-            NodeData::Text(_) => {
+            NodeData::Text(t) => {
+                node.text = Some(mango_core::Atom::from(t.as_str()));
                 if let Some(ps) = parent_style {
                     let mut style = ps.clone();
                     style.display = Display::Inline;
@@ -218,6 +256,122 @@ pub fn update_styled_subtree(
                 Some(&current_style),
                 propagate_to_children,
             );
+        }
+    }
+
+    recalculated_count
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_update_styled_subtree(
+    node: &mut StyledNode,
+    doc: &Document,
+    dirty_nodes: &HashSet<NodeId>,
+    visited_dirty: &mut HashSet<NodeId>,
+    author_index: &RuleIndex<'_>,
+    parent_style: Option<&ComputedStyle>,
+    parent_inherited_changed: bool,
+    structural_change: &mut bool,
+) -> usize {
+    if *structural_change {
+        return 0;
+    }
+
+    let mut recalculated_count = 0;
+    let mut this_node_changed_inherited = false;
+
+    let is_directly_dirty = node.node_id.is_some_and(|nid| dirty_nodes.contains(&nid));
+    if is_directly_dirty {
+        if let Some(nid) = node.node_id {
+            visited_dirty.insert(nid);
+        }
+    }
+    let needs_recalc = is_directly_dirty || parent_inherited_changed;
+
+    if needs_recalc {
+        if let Some(nid) = node.node_id {
+            let Some(dom_node) = doc.get(nid) else {
+                *structural_change = true;
+                return 0;
+            };
+            if dom_node
+                .dirty_flags
+                .contains(mango_html::dom::NodeDirtyFlags::STRUCTURE_DIRTY)
+            {
+                *structural_change = true;
+                return 0;
+            }
+            match &dom_node.data {
+                NodeData::Element(elem) => {
+                    if elem.get_attribute("hidden").is_some()
+                        || elem.tag_name.eq_ignore_ascii_case("template")
+                        || elem.tag_name.eq_ignore_ascii_case("noscript")
+                    {
+                        *structural_change = true;
+                        return 0;
+                    }
+                    let old_style = Arc::clone(&node.style);
+                    let new_style = compute_style_with_index(nid, doc, author_index, parent_style);
+                    if old_style.display != new_style.display {
+                        *structural_change = true;
+                        return 0;
+                    }
+                    if has_inherited_property_changed(&old_style, &new_style) {
+                        this_node_changed_inherited = true;
+                    }
+                    node.style = Arc::new(new_style);
+                    node.attributes = CompactAttributes::from_slice(&elem.attributes);
+                    recalculated_count += 1;
+                }
+                NodeData::Text(t) => {
+                    node.text = Some(mango_core::Atom::from(t.as_str()));
+                    if let Some(ps) = parent_style {
+                        let mut style = ps.clone();
+                        style.display = Display::Inline;
+                        style.background_image = None;
+                        style.background_color = mango_core::Color::TRANSPARENT;
+                        style.rare_box = None;
+                        style.border_top_width = 0.0;
+                        style.border_right_width = 0.0;
+                        style.border_bottom_width = 0.0;
+                        style.border_left_width = 0.0;
+                        node.style = Arc::new(style);
+                        recalculated_count += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let propagate_to_children = this_node_changed_inherited;
+    let current_style = Arc::clone(&node.style);
+
+    let has_dirty_children = node
+        .node_id
+        .and_then(|nid| doc.get(nid))
+        .is_none_or(|dom_node| {
+            dom_node
+                .dirty_flags
+                .contains(mango_html::dom::NodeDirtyFlags::CHILD_DIRTY)
+                || is_directly_dirty
+        });
+
+    if propagate_to_children || has_dirty_children {
+        for child in &mut node.children {
+            recalculated_count += try_update_styled_subtree(
+                child,
+                doc,
+                dirty_nodes,
+                visited_dirty,
+                author_index,
+                Some(&current_style),
+                propagate_to_children,
+                structural_change,
+            );
+            if *structural_change {
+                return recalculated_count;
+            }
         }
     }
 

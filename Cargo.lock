@@ -2631,6 +2631,7 @@ version = "0.1.36"
 dependencies = [
  "arboard",
  "bytemuck",
+ "libc",
  "log",
  "mango_core",
  "mango_render",

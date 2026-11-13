@@ -418,6 +418,7 @@ impl BrowserChrome {
         }
         if loaded_any {
             self.page_dirty = true;
+            self.layout_pending = true;
             self.display_list_cache
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())

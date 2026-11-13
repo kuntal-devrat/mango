@@ -33,6 +33,8 @@ pub struct Document {
     pub shadow_hosts: HashMap<NodeId, NodeId>,
     /// Monotonically increasing mutation version counter.
     pub version: u64,
+    /// Monotonically increasing counter for structural mutations (appends, removals, insertions).
+    pub structure_version: u64,
     /// Monotonically increasing counter for style-affecting DOM mutations (<style> and <link> elements).
     pub style_version: u64,
     /// Number of live JavaScript wrappers per node. A node that has been
@@ -87,6 +89,7 @@ impl Document {
             target_id: None,
             shadow_hosts: HashMap::new(),
             version: 0,
+            structure_version: 0,
             style_version: 0,
             js_wrapper_counts: HashMap::new(),
             detached_candidates: HashSet::new(),
@@ -169,6 +172,22 @@ impl Document {
         }
     }
 
+    /// Marks a DOM node as structurally dirty (children added/removed) and bumps versions.
+    pub fn mark_structure_dirty(&mut self, node_id: NodeId) {
+        self.structure_version = self.structure_version.wrapping_add(1);
+        self.mark_node_dirty(
+            node_id,
+            NodeDirtyFlags::STYLE_DIRTY
+                | NodeDirtyFlags::LAYOUT_DIRTY
+                | NodeDirtyFlags::PAINT_DIRTY
+                | NodeDirtyFlags::STRUCTURE_DIRTY,
+        );
+        self.version = self.version.wrapping_add(1);
+        if self.is_style_node(node_id) {
+            self.style_version = self.style_version.wrapping_add(1);
+        }
+    }
+
     /// Marks a node with specific fine-grained dirty flags and propagates `CHILD_DIRTY` up the parent chain.
     pub fn mark_node_dirty(&mut self, node_id: NodeId, flags: NodeDirtyFlags) {
         self.dirty_nodes.insert(node_id);
@@ -206,10 +225,30 @@ impl Document {
 
     /// Clears all dirty flags across the document.
     pub fn clear_dirty(&mut self) {
-        self.dirty_nodes.clear();
-        for node in self.arena.values_mut() {
-            node.dirty_flags = NodeDirtyFlags::CLEAN;
+        if self.dirty_nodes.len() <= 256 {
+            for &nid in &self.dirty_nodes {
+                if let Some(node) = self.arena.get_mut(nid) {
+                    node.dirty_flags = NodeDirtyFlags::CLEAN;
+                }
+                let mut curr = self.arena.get(nid).and_then(|n| n.parent);
+                while let Some(pid) = curr {
+                    if let Some(pnode) = self.arena.get_mut(pid) {
+                        if pnode.dirty_flags.is_empty() {
+                            break;
+                        }
+                        pnode.dirty_flags = NodeDirtyFlags::CLEAN;
+                        curr = pnode.parent;
+                    } else {
+                        break;
+                    }
+                }
+            }
+        } else {
+            for node in self.arena.values_mut() {
+                node.dirty_flags = NodeDirtyFlags::CLEAN;
+            }
         }
+        self.dirty_nodes.clear();
     }
 
     /// Resets the document to an empty state, dropping all nodes and purging
@@ -232,6 +271,7 @@ impl Document {
         self.target_id = None;
         self.shadow_hosts.clear();
         self.version = 0;
+        self.structure_version = 0;
         self.style_version = 0;
         self.js_wrapper_counts.clear();
         self.detached_candidates.clear();
@@ -885,7 +925,7 @@ impl Document {
             el.shadow_root_clonable = clonable;
             el.shadow_root_delegates_focus = delegates_focus;
             self.shadow_hosts.insert(shadow_fragment, actual_host_id);
-            self.mark_dirty(actual_host_id);
+            self.mark_structure_dirty(actual_host_id);
             return Some(shadow_fragment);
         }
         None

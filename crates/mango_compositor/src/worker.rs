@@ -96,6 +96,7 @@ pub fn run_renderer_loop(
                     mango_render::remove_canvases_for_document(old_rt.document_ref().id());
                     old_rt.gc();
                 }
+                mango_platform::trim_allocator_memory();
                 is_busy.store(true, Ordering::Release);
                 current_generation = payload.generation;
                 current_base_url = payload.base_url.clone();

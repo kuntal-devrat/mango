@@ -32,6 +32,7 @@ bitflags::bitflags! {
         const LAYOUT_DIRTY = 1 << 1;
         const PAINT_DIRTY = 1 << 2;
         const CHILD_DIRTY = 1 << 3;
+        const STRUCTURE_DIRTY = 1 << 4;
     }
 }
 
