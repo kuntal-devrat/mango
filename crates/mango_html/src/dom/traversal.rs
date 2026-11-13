@@ -213,19 +213,19 @@ impl Document {
 
     /// Finds the first descendant element matching the `id` attribute.
     pub fn find_element_by_id(&self, root: NodeId, id: &str) -> Option<NodeId> {
-        let mut stack = vec![root];
-        while let Some(curr) = stack.pop() {
-            let mut kids: Vec<NodeId> = Vec::new();
-            for child in self.children(curr) {
-                if let NodeData::Element(elem) = &child.data
-                    && elem.id() == Some(id)
-                {
-                    return Some(child.id);
+        if root == self.root {
+            return self.get_element_by_id(id);
+        }
+        if let Some(candidates) = self.elements_by_id.get(id) {
+            for &candidate in candidates {
+                let mut curr = Some(candidate);
+                while let Some(node_id) = curr {
+                    if node_id == root {
+                        return Some(candidate);
+                    }
+                    curr = self.arena.get(node_id).and_then(|n| n.parent);
                 }
-                kids.push(child.id);
             }
-            kids.reverse();
-            stack.extend(kids);
         }
         None
     }

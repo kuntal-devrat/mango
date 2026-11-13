@@ -14,23 +14,9 @@ pub fn truncate_label(s: &str, max: usize) -> String {
     format!("{}...", cut)
 }
 
-/// Recursively searches for an element with the given `id` attribute.
+/// Finds an element with the given `id` attribute in O(1) time.
 pub fn find_element_by_id(doc: &Document, target_id: &str) -> Option<NodeId> {
-    fn search(doc: &Document, node_id: NodeId, target_id: &str) -> Option<NodeId> {
-        if let Some(node) = doc.get(node_id)
-            && let NodeData::Element(ref elem) = node.data
-            && elem.id() == Some(target_id)
-        {
-            return Some(node_id);
-        }
-        for child in doc.children(node_id) {
-            if let Some(found) = search(doc, child.id, target_id) {
-                return Some(found);
-            }
-        }
-        None
-    }
-    search(doc, doc.root(), target_id)
+    doc.get_element_by_id(target_id)
 }
 
 impl BrowserChrome {

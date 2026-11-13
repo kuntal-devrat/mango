@@ -21,6 +21,8 @@ pub struct Document {
     pub quirks_mode: QuirksMode,
     /// Set of DOM nodes marked dirty due to attribute/class/DOM mutations.
     pub dirty_nodes: HashSet<NodeId>,
+    /// Index mapping element ID attribute values to node IDs in tree order.
+    pub(crate) elements_by_id: HashMap<String, Vec<NodeId>>,
     /// The document's character encoding (canonical name e.g. "UTF-8", "windows-1252").
     pub character_set: String,
     /// The document's MIME type (e.g. "text/html").
@@ -79,6 +81,7 @@ impl Document {
             root,
             quirks_mode: QuirksMode::NoQuirks,
             dirty_nodes: HashSet::new(),
+            elements_by_id: HashMap::new(),
             character_set: "UTF-8".to_string(),
             content_type: "text/html".to_string(),
             target_id: None,
@@ -240,6 +243,7 @@ impl Document {
         self.last_active_target = None;
         self.adopted_stylesheets.clear();
         self.shadow_adopted_stylesheets.clear();
+        self.elements_by_id.clear();
     }
 
     /// Sets an attribute on an element, automatically marking the node dirty.
@@ -247,6 +251,13 @@ impl Document {
         if let Some(node) = self.arena.get_mut(node_id)
             && let NodeData::Element(elem) = &mut node.data
         {
+            let is_id = name.eq_ignore_ascii_case("id");
+            let old_id = if is_id {
+                elem.id().map(|s| s.to_string())
+            } else {
+                None
+            };
+
             if let Some(pos) = elem
                 .attributes
                 .iter()
@@ -256,6 +267,22 @@ impl Document {
             } else {
                 elem.attributes.push((Atom::from(name), value.to_string()));
             }
+
+            if is_id {
+                if let Some(old) = old_id {
+                    if let Some(vec) = self.elements_by_id.get_mut(&old) {
+                        vec.retain(|&id| id != node_id);
+                        if vec.is_empty() {
+                            self.elements_by_id.remove(&old);
+                        }
+                    }
+                }
+                self.elements_by_id
+                    .entry(value.to_string())
+                    .or_default()
+                    .push(node_id);
+            }
+
             self.mark_dirty(node_id);
         }
     }
@@ -265,8 +292,27 @@ impl Document {
         if let Some(node) = self.arena.get_mut(node_id)
             && let NodeData::Element(elem) = &mut node.data
         {
+            let is_id = name.eq_ignore_ascii_case("id");
+            let old_id = if is_id {
+                elem.id().map(|s| s.to_string())
+            } else {
+                None
+            };
+
             elem.attributes
                 .retain(|(k, _)| !k.eq_ignore_ascii_case(name));
+
+            if is_id {
+                if let Some(old) = old_id {
+                    if let Some(vec) = self.elements_by_id.get_mut(&old) {
+                        vec.retain(|&id| id != node_id);
+                        if vec.is_empty() {
+                            self.elements_by_id.remove(&old);
+                        }
+                    }
+                }
+            }
+
             self.mark_dirty(node_id);
         }
     }
@@ -414,6 +460,7 @@ impl Document {
         bytes += self.detached_candidates.capacity() * std::mem::size_of::<NodeId>();
         bytes += self.hovered_elements.capacity() * std::mem::size_of::<NodeId>();
         bytes += self.active_elements.capacity() * std::mem::size_of::<NodeId>();
+        bytes += self.elements_by_id.capacity() * std::mem::size_of::<(String, Vec<NodeId>)>();
         bytes += self.character_set.capacity() + self.content_type.capacity();
         bytes += self.target_id.as_ref().map_or(0, String::capacity);
         bytes
@@ -422,6 +469,27 @@ impl Document {
     /// Gets a reference to a node by its ID.
     pub fn get(&self, id: NodeId) -> Option<&Node> {
         self.arena.get(id)
+    }
+
+    /// Returns true if the given node is connected to the document root.
+    pub fn is_connected(&self, node_id: NodeId) -> bool {
+        let mut curr = Some(node_id);
+        while let Some(id) = curr {
+            if id == self.root {
+                return true;
+            }
+            curr = self.arena.get(id).and_then(|n| n.parent);
+        }
+        false
+    }
+
+    /// Returns the first connected element with the specified ID attribute.
+    pub fn get_element_by_id(&self, id: &str) -> Option<NodeId> {
+        self.elements_by_id
+            .get(id)?
+            .iter()
+            .copied()
+            .find(|&cand| self.is_connected(cand))
     }
 
     /// Returns the element ancestors of a node, including the node itself when
@@ -667,12 +735,19 @@ impl Document {
             };
             lowered_attrs.push((stored_k, v));
         }
+        let id_val = lowered_attrs.iter().find_map(|(k, v)| {
+            if k.eq_ignore_ascii_case("id") {
+                Some(v.clone())
+            } else {
+                None
+            }
+        });
         let template_contents = if stored_tag.to_ascii_lowercase() == "template" {
             Some(self.create_fragment())
         } else {
             None
         };
-        self.arena.alloc_with(|id| Node {
+        let node_id = self.arena.alloc_with(|id| Node {
             id,
             parent: None,
             first_child: None,
@@ -692,7 +767,16 @@ impl Document {
                 is_active: false,
             }),
             dirty_flags: NodeDirtyFlags::CLEAN,
-        })
+        });
+
+        if let Some(id_str) = id_val {
+            self.elements_by_id
+                .entry(id_str)
+                .or_default()
+                .push(node_id);
+        }
+
+        node_id
     }
 
     /// Creates a `DocumentFragment` node in the document arena.

@@ -138,25 +138,4 @@ pub(crate) fn collect_elements_by_kind(
     }
 }
 
-/// Recursively finds an element by its `id` attribute.
-pub(crate) fn find_element_by_id_recursive(
-    doc: &Document,
-    node_id: NodeId,
-    target_id: &str,
-) -> Option<NodeId> {
-    if target_id.is_empty() {
-        return None;
-    }
-    if let Some(node) = doc.get(node_id)
-        && let NodeData::Element(ref elem) = node.data
-        && elem.id() == Some(target_id)
-    {
-        return Some(node_id);
-    }
-    for child in doc.children(node_id) {
-        if let Some(found) = find_element_by_id_recursive(doc, child.id, target_id) {
-            return Some(found);
-        }
-    }
-    None
-}
+

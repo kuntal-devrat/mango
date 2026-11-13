@@ -3,7 +3,6 @@ use mango_html::dom::{NodeData, node_id_from_js, node_id_to_js};
 
 use crate::dom_bindings::{
     DomDirtyFlag, LayoutBounds, LayoutCallback, SharedDocument, collect_elements_by_kind,
-    find_element_by_id_recursive,
 };
 
 // ── DOM Query Ops ────────────────────────────────────────────────────────────
@@ -17,7 +16,7 @@ pub fn op_mango_get_element_by_id(state: &mut OpState, #[string] id: String) -> 
         return 0;
     };
     let d = doc.borrow();
-    find_element_by_id_recursive(&d, d.root(), &id)
+    d.get_element_by_id(&id)
         .map(node_id_to_js)
         .unwrap_or(0)
 }

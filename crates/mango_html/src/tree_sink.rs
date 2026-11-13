@@ -286,6 +286,7 @@ impl TreeSink for MangoTreeSink {
 
     fn add_attrs_if_missing(&self, target: &Self::Handle, attrs: Vec<Attribute>) {
         let mut doc = self.doc.borrow_mut();
+        let mut id_to_add = None;
         if let Some(node) = doc.arena.get_mut(*target) {
             if let NodeData::Element(ref mut elem) = node.data {
                 for attr in attrs {
@@ -295,10 +296,19 @@ impl TreeSink for MangoTreeSink {
                         Atom::from(&*attr.name.local)
                     };
                     if !elem.attributes.iter().any(|(k, _)| *k == atom) {
+                        if atom.as_str().eq_ignore_ascii_case("id") {
+                            id_to_add = Some(attr.value.to_string());
+                        }
                         elem.attributes.push((atom, attr.value.to_string()));
                     }
                 }
             }
+        }
+        if let Some(id_str) = id_to_add {
+            doc.elements_by_id
+                .entry(id_str)
+                .or_default()
+                .push(*target);
         }
     }
 

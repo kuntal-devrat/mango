@@ -672,6 +672,18 @@ impl Document {
             }
         }
         for nid in &to_free {
+            if let Some(node) = self.arena.get(*nid) {
+                if let NodeData::Element(el) = &node.data {
+                    if let Some(id) = el.id() {
+                        if let Some(vec) = self.elements_by_id.get_mut(id) {
+                            vec.retain(|x| x != nid);
+                            if vec.is_empty() {
+                                self.elements_by_id.remove(id);
+                            }
+                        }
+                    }
+                }
+            }
             self.dirty_nodes.remove(nid);
             self.js_wrapper_counts.remove(nid);
             self.detached_candidates.remove(nid);

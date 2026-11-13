@@ -271,3 +271,37 @@ fn test_document_purge_frees_arena_and_resets_state() {
     assert_eq!(doc.version, 0);
     assert_eq!(doc.style_version, 0);
 }
+
+#[test]
+fn test_get_element_by_id_index_lifecycle() {
+    let mut doc = Document::new();
+    let root = doc.root();
+
+    let e1 = doc.create_element("div", vec![("id".into(), "header".into())]);
+    let e2 = doc.create_element("p", vec![("id".into(), "content".into())]);
+    doc.append_child(root, e1);
+    doc.append_child(root, e2);
+
+    // O(1) lookup
+    assert_eq!(doc.get_element_by_id("header"), Some(e1));
+    assert_eq!(doc.get_element_by_id("content"), Some(e2));
+    assert_eq!(doc.get_element_by_id("missing"), None);
+
+    // find_element_by_id on root delegates to O(1) index
+    assert_eq!(doc.find_element_by_id(root, "header"), Some(e1));
+    assert_eq!(doc.find_element_by_id(root, "content"), Some(e2));
+
+    // Dynamic set_attribute changes ID in index
+    doc.set_attribute(e1, "id", "top-header");
+    assert_eq!(doc.get_element_by_id("header"), None);
+    assert_eq!(doc.get_element_by_id("top-header"), Some(e1));
+
+    // Dynamic remove_attribute cleans up index
+    doc.remove_attribute(e1, "id");
+    assert_eq!(doc.get_element_by_id("top-header"), None);
+
+    // Removing and recycling child cleans up index
+    assert_eq!(doc.get_element_by_id("content"), Some(e2));
+    doc.remove_child_and_recycle(e2);
+    assert_eq!(doc.get_element_by_id("content"), None);
+}
