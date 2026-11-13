@@ -1,7 +1,7 @@
 //! Page content display list translation, viewport clipping, and highlight rendering.
 
 use mango_core::{Color, Rect};
-use mango_render::display_list::{DisplayCommand, DisplayList};
+use mango_paint::{DisplayCommand, DisplayList};
 
 use super::super::BrowserChrome;
 use crate::chrome_ui::*;

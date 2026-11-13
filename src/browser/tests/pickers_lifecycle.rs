@@ -4,7 +4,7 @@ use super::super::*;
 use super::{attr, hit_control};
 use mango_html::dom::NodeId;
 use mango_platform::input::{KeyEvent, KeyState, MangoKey, MouseButton};
-use mango_render::display_list::DisplayCommand;
+use mango_paint::DisplayCommand;
 use mango_render::get_cached_image;
 
 #[test]

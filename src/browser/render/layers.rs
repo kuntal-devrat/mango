@@ -1,7 +1,7 @@
 //! Layer tree management, tile rasterization, and damage invalidation.
 
 use mango_core::{Color, Rect};
-use mango_render::display_list::DisplayList;
+use mango_paint::DisplayList;
 
 use super::super::BrowserChrome;
 use crate::chrome_ui::*;

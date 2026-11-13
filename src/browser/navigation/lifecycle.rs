@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use mango_net::FetchedDocument;
-use mango_render::display_list::DisplayList;
+use mango_paint::DisplayList;
 
 use super::super::BrowserChrome;
 use super::super::types::{PreparedDocument, SYNC_NAVIGATION_TIMEOUT};

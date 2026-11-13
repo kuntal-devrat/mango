@@ -22,7 +22,7 @@ struct LayoutRequest {
 pub(crate) struct LayoutResult {
     pub generation: u64,
     pub root_box: mango_layout::box_tree::LayoutBox,
-    pub page_display_list: mango_render::display_list::DisplayList,
+    pub page_display_list: mango_paint::DisplayList,
     pub canvas_bg: Color,
     pub scrollable_height: f32,
     pub background_images: Vec<String>,
@@ -333,7 +333,7 @@ impl BrowserChrome {
         // list, and cache can otherwise coexist with the new ones and create
         // a multi-gigabyte peak even though only one page state is needed.
         self.root_box = None;
-        self.page_display_list = mango_render::display_list::DisplayList::new();
+        self.page_display_list = mango_paint::DisplayList::new();
         self.display_list_cache
             .lock()
             .unwrap_or_else(|e| e.into_inner())

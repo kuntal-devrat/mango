@@ -229,7 +229,7 @@ impl BrowserChrome {
             if let Some(mut rt) = self.js_runtime.take() {
                 rt.gc();
             }
-            self.page_display_list = mango_render::display_list::DisplayList::new();
+            self.page_display_list = mango_paint::DisplayList::new();
             self.layer_tree.clear_page_tiles();
             self.display_list_cache
                 .lock()

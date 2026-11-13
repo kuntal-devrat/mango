@@ -4,7 +4,7 @@
 use super::super::*;
 use super::{attr, hit_control};
 use mango_platform::input::{KeyEvent, KeyState, MangoKey, Modifiers, MouseButton};
-use mango_render::display_list::DisplayCommand;
+use mango_paint::DisplayCommand;
 
 #[test]
 fn test_google_search_textarea_caret_and_dynamic_value() {

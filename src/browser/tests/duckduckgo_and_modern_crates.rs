@@ -270,7 +270,7 @@ fn test_google_search_bar_layout_and_input() {
     browser.load_html(html, "https://www.google.com/".to_string());
     let dl = browser.build_display_list((1366, 768));
     for cmd in dl.into_iter() {
-        if let mango_render::display_list::DisplayCommand::DrawImage {
+        if let mango_paint::DisplayCommand::DrawImage {
             x: _,
             y,
             width,

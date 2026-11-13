@@ -1,8 +1,7 @@
 //! Browser chrome display list construction: scrollbars, tab strip, toolbar, omnibox, status bar, devtools, and find-in-page.
 
 use mango_core::{Color, Rect};
-use mango_render::display_list::{BorderWidths, DisplayCommand, DisplayList};
-use mango_render::{FontFamily, FontWeight};
+use mango_paint::{BorderWidths, DisplayCommand, DisplayList, FontFamily, FontWeight};
 
 use super::super::BrowserChrome;
 use crate::chrome_ui::*;

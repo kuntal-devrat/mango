@@ -1,8 +1,8 @@
 //! Subsystem unit tests.
 
 use super::super::*;
+use mango_paint::{DisplayCommand, FontStyle, TextDecoration};
 use mango_platform::input::{KeyEvent, KeyState, MangoKey, MouseButton};
-use mango_render::display_list::DisplayCommand;
 
 #[test]
 fn test_display_list_cache_is_send() {
@@ -332,8 +332,8 @@ fn test_font_styles_and_decorations_in_browser() {
         } = cmd
         {
             text == "Italic and Underlined"
-                && *style == mango_render::FontStyle::Italic
-                && *decoration == mango_render::TextDecoration::Underline
+                && *style == FontStyle::Italic
+                && *decoration == TextDecoration::Underline
         } else {
             false
         }
@@ -348,7 +348,7 @@ fn test_font_styles_and_decorations_in_browser() {
             text, decoration, ..
         } = cmd
         {
-            text == "Strikethrough" && *decoration == mango_render::TextDecoration::LineThrough
+            text == "Strikethrough" && *decoration == TextDecoration::LineThrough
         } else {
             false
         }

@@ -6,7 +6,7 @@ use mango_html::dom::{Document, NodeData, NodeId};
 use mango_html::parse_html;
 use mango_js::JsRuntime;
 use mango_net::Url;
-use mango_render::display_list::DisplayList;
+use mango_paint::DisplayList;
 
 use super::super::BrowserChrome;
 use super::super::types::ScriptToRun;

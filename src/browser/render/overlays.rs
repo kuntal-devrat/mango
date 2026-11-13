@@ -1,8 +1,7 @@
 //! Popup and overlay renderers: context menus, select dropdowns, form pickers, validation bubbles.
 
 use mango_core::{Color, Rect};
-use mango_render::display_list::{BorderWidths, DisplayCommand, DisplayList};
-use mango_render::{FontFamily, FontWeight};
+use mango_paint::{BorderWidths, DisplayCommand, DisplayList, FontFamily, FontWeight};
 
 use super::super::BrowserChrome;
 use super::super::forms::truncate_label;

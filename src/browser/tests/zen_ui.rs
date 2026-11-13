@@ -5,6 +5,7 @@
 
 use crate::browser::BrowserChrome;
 use crate::chrome_ui::*;
+use mango_paint::DisplayCommand;
 use mango_platform::input::{KeyState, MouseButton};
 
 #[test]
@@ -90,7 +91,7 @@ fn test_zen_capsule_omnibox_and_security_indicator() {
     let dl = browser.build_chrome_display_list((1024, 768));
     // Verify chrome display list contains capsule omnibox commands
     let has_capsule = dl.as_slice().iter().any(|cmd| match cmd {
-        mango_render::display_list::DisplayCommand::FillRoundedRect { rect, radii, color } => {
+        DisplayCommand::FillRoundedRect { rect, radii, color } => {
             radii == &[15.0, 15.0, 15.0, 15.0]
                 && rect.y() == TAB_BAR_HEIGHT + 5.0
                 && *color == ADDRESSBAR_BG
@@ -116,7 +117,7 @@ fn test_zen_floating_status_pill_rendering() {
 
     let dl = browser.build_chrome_display_list((1024, 768));
     let has_status_text = dl.as_slice().iter().any(|cmd| match cmd {
-        mango_render::display_list::DisplayCommand::DrawText { text, .. } => {
+        DisplayCommand::DrawText { text, .. } => {
             text.contains("Zen Minimalist Engine Ready")
         }
         _ => false,
@@ -136,7 +137,7 @@ fn test_zen_expanded_sidebar_display_list() {
 
     // Must NOT push full-screen opaque fill rect (which would occlude the webpage)
     let has_fullscreen_fill = dl.as_slice().iter().any(|cmd| match cmd {
-        mango_render::display_list::DisplayCommand::FillRect { rect, .. } => {
+        DisplayCommand::FillRect { rect, .. } => {
             rect.x() == 0.0 && rect.y() == 0.0 && rect.width() >= 1024.0 && rect.height() >= 768.0
         }
         _ => false,
@@ -148,7 +149,7 @@ fn test_zen_expanded_sidebar_display_list() {
 
     // Must emit vertical sidebar background
     let has_sidebar_bg = dl.as_slice().iter().any(|cmd| match cmd {
-        mango_render::display_list::DisplayCommand::FillRect { rect, color } => {
+        DisplayCommand::FillRect { rect, color } => {
             rect.x() == 0.0
                 && rect.y() == 0.0
                 && rect.width() == SIDEBAR_WIDTH
@@ -163,14 +164,14 @@ fn test_zen_expanded_sidebar_display_list() {
 
     // Must emit MANGO ZEN brand text
     let has_brand = dl.as_slice().iter().any(|cmd| match cmd {
-        mango_render::display_list::DisplayCommand::DrawText { text, .. } => text == "MANGO ZEN",
+        DisplayCommand::DrawText { text, .. } => text == "MANGO ZEN",
         _ => false,
     });
     assert!(has_brand, "Sidebar must render MANGO ZEN brand logo text");
 
     // Must emit +  New Tab button text
     let has_new_tab = dl.as_slice().iter().any(|cmd| match cmd {
-        mango_render::display_list::DisplayCommand::DrawText { text, .. } => {
+        DisplayCommand::DrawText { text, .. } => {
             text.contains("New Tab")
         }
         _ => false,
@@ -179,7 +180,7 @@ fn test_zen_expanded_sidebar_display_list() {
 
     // Omnibox must be shifted past SIDEBAR_WIDTH to prevent overlapping
     let omnibox_past_sidebar = dl.as_slice().iter().any(|cmd| match cmd {
-        mango_render::display_list::DisplayCommand::FillRoundedRect { rect, color, .. } => {
+        DisplayCommand::FillRoundedRect { rect, color, .. } => {
             *color == ADDRESSBAR_BG && rect.x() >= SIDEBAR_WIDTH
         }
         _ => false,
