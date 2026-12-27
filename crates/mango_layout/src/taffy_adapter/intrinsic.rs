@@ -72,18 +72,19 @@ fn try_fast_block_intrinsic_height(
             can_skip_wider = false;
         }
 
+        let (_, vp_h) = mango_css::get_current_viewport();
         let pad_v = cs
             .padding_top
-            .to_px_with_viewport(cs.font_size, root_fs, 0.0, 0.0)
+            .to_px_with_viewport(cs.font_size, root_fs, 0.0, vp_h)
             + cs.padding_bottom
-                .to_px_with_viewport(cs.font_size, root_fs, 0.0, 0.0);
+                .to_px_with_viewport(cs.font_size, root_fs, 0.0, vp_h);
         let border_v = cs.border_top_width + cs.border_bottom_width;
         let margin_top = cs
             .margin_top
-            .to_px_with_viewport(cs.font_size, root_fs, 0.0, 0.0);
+            .to_px_with_viewport(cs.font_size, root_fs, 0.0, vp_h);
         let margin_bottom = cs
             .margin_bottom
-            .to_px_with_viewport(cs.font_size, root_fs, 0.0, 0.0);
+            .to_px_with_viewport(cs.font_size, root_fs, 0.0, vp_h);
 
         let content_h = match cs.height {
             Length::Px(px) => px,
@@ -108,12 +109,12 @@ fn try_fast_block_intrinsic_height(
                     let lh = crate::inline_flow::shaping::used_line_height(text_s, fam, wt);
                     let pad_inner =
                         cs.padding_top
-                            .to_px_with_viewport(cs.font_size, root_fs, 0.0, 0.0)
+                            .to_px_with_viewport(cs.font_size, root_fs, 0.0, vp_h)
                             + cs.padding_bottom.to_px_with_viewport(
                                 cs.font_size,
                                 root_fs,
                                 0.0,
-                                0.0,
+                                vp_h,
                             );
                     let border_inner = cs.border_top_width + cs.border_bottom_width;
                     lh + pad_inner + border_inner
@@ -313,20 +314,21 @@ pub(crate) fn compute_child_intrinsic_sizes(
         _ => None,
     };
 
-    // Padding and border sums for content-box conversion
+    // Padding and border sums for content-box conversion (per CSS Box Model, % padding resolves against cb_w)
+    let (_, vp_h) = mango_css::get_current_viewport();
     let pad_h = child_style
         .map(|s| {
-            s.padding_left.to_px_with_viewport(fs, root_fs, cb_w, cb_h)
-                + s.padding_right.to_px_with_viewport(fs, root_fs, cb_w, cb_h)
+            s.padding_left.to_px_with_viewport(fs, root_fs, cb_w, vp_h)
+                + s.padding_right.to_px_with_viewport(fs, root_fs, cb_w, vp_h)
                 + s.border_left_width
                 + s.border_right_width
         })
         .unwrap_or(0.0);
     let pad_v = child_style
         .map(|s| {
-            s.padding_top.to_px_with_viewport(fs, root_fs, cb_w, cb_h)
+            s.padding_top.to_px_with_viewport(fs, root_fs, cb_w, vp_h)
                 + s.padding_bottom
-                    .to_px_with_viewport(fs, root_fs, cb_w, cb_h)
+                    .to_px_with_viewport(fs, root_fs, cb_w, vp_h)
                 + s.border_top_width
                 + s.border_bottom_width
         })

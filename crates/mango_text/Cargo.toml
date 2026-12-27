@@ -12,6 +12,7 @@ fontdue.workspace = true
 rustybuzz.workspace = true
 quick_cache.workspace = true
 unicode-segmentation.workspace = true
+unicode-script.workspace = true
 wuff.workspace = true
 smol_str.workspace = true
 log.workspace = true

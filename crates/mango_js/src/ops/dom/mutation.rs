@@ -181,12 +181,20 @@ pub fn op_mango_append_child(state: &mut OpState, parent: u32, child: u32) -> u3
     child
 }
 
-pub fn op_mango_remove_child(state: &mut OpState, _parent: u32, child: u32) -> u32 {
+pub fn op_mango_remove_child(state: &mut OpState, parent: u32, child: u32) -> u32 {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
         None => return 0,
     };
-    doc.borrow_mut().detach(node_id_from_js(child));
+    let child_id = node_id_from_js(child);
+    let mut doc_ref = doc.borrow_mut();
+    if parent != 0 {
+        let parent_id = node_id_from_js(parent);
+        if doc_ref.get(child_id).and_then(|n| n.parent) != Some(parent_id) {
+            return 0;
+        }
+    }
+    doc_ref.detach(child_id);
     if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
         *dirty.borrow_mut() = true;
     }

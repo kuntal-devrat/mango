@@ -500,7 +500,7 @@ impl FontManager {
                     let metadata = &data_str[..comma_idx];
                     let payload = &data_str[comma_idx + 1..];
                     if metadata.contains(";base64") {
-                        if let Some(dec) = crate::base64::base64_decode(payload) {
+                        if let Some(dec) = mango_core::base64_decode(payload) {
                             Cow::Owned(dec)
                         } else {
                             return Err("Invalid base64 encoding in font data URI".to_string());

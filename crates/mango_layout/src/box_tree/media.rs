@@ -436,45 +436,11 @@ pub fn build_iframe_element_with_maps(
     b
 }
 
-/// Decodes an inline HTML data URI (`data:text/html,...` or `data:text/html;base64,...`).
+/// Decodes an inline HTML data URI using Servo's `data-url` crate.
 fn decode_data_uri_html(uri: &str) -> Option<String> {
-    let rest = uri.strip_prefix("data:")?;
-    let comma_pos = rest.find(',')?;
-    let metadata = &rest[..comma_pos];
-    let payload = &rest[comma_pos + 1..];
-
-    if metadata.contains(";base64") {
-        std::str::from_utf8(payload.as_bytes())
-            .ok()
-            .and_then(mango_core::base64_decode)
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-    } else {
-        Some(percent_decode_str(payload))
-    }
-}
-
-fn percent_decode_str(input: &str) -> String {
-    let mut out = Vec::new();
-    let bytes = input.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(b) =
-                u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16)
-            {
-                out.push(b);
-                i += 3;
-                continue;
-            }
-        } else if bytes[i] == b'+' {
-            out.push(b' ');
-            i += 1;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|_| input.to_string())
+    let parsed = data_url::DataUrl::process(uri.trim()).ok()?;
+    let (bytes, _) = parsed.decode_to_vec().ok()?;
+    String::from_utf8(bytes).ok()
 }
 
 /// Builds a [`BoxType::Video`] layout box for `<video>` elements.

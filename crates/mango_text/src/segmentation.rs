@@ -48,54 +48,31 @@ impl UnicodeScript {
     }
 }
 
-/// Classifies a character into a `UnicodeScript`.
+/// Classifies a character into a `UnicodeScript` using Servo's `unicode-script` crate (UAX #24).
 pub fn char_unicode_script(ch: char) -> UnicodeScript {
-    let u = ch as u32;
-    match u {
-        0x0000..=0x0040 | 0x005B..=0x0060 | 0x007B..=0x00A9 => {
-            if ch.is_whitespace() || ch.is_ascii_punctuation() || ch.is_ascii_digit() {
-                UnicodeScript::Common
-            } else {
-                UnicodeScript::Latin
-            }
-        }
-        0x0041..=0x005A | 0x0061..=0x007A | 0x00C0..=0x024F | 0x1E00..=0x1EFF => {
-            UnicodeScript::Latin
-        }
-        0x0900..=0x097F | 0xA8E0..=0xA8FF => UnicodeScript::Devanagari,
-        0x0980..=0x09FF => UnicodeScript::Bengali,
-        0x0A00..=0x0A7F => UnicodeScript::Gurmukhi,
-        0x0A80..=0x0AFF => UnicodeScript::Gujarati,
-        0x0B00..=0x0B7F => UnicodeScript::Oriya,
-        0x0B80..=0x0BFF => UnicodeScript::Tamil,
-        0x0C00..=0x0C7F => UnicodeScript::Telugu,
-        0x0C80..=0x0CFF => UnicodeScript::Kannada,
-        0x0D00..=0x0D7F => UnicodeScript::Malayalam,
-        0x0D80..=0x0DFF => UnicodeScript::Sinhala,
-        0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF => {
-            UnicodeScript::Arabic
-        }
-        0x0590..=0x05FF | 0xFB1D..=0xFB4F => UnicodeScript::Hebrew,
-        0x0E00..=0x0E7F => UnicodeScript::Thai,
-        0x0E80..=0x0EFF => UnicodeScript::Lao,
-        0x0530..=0x058F => UnicodeScript::Armenian,
-        0x10A0..=0x10FF => UnicodeScript::Georgian,
-        0x3000..=0x303F | 0x2000..=0x206F => UnicodeScript::Common,
-        0x4E00..=0x9FFF
-        | 0x3400..=0x4DBF
-        | 0x3040..=0x30FF
-        | 0x31F0..=0x31FF
-        | 0xAC00..=0xD7AF
-        | 0x1100..=0x11FF
-        | 0x3130..=0x318F => UnicodeScript::Cjk,
-        0x0300..=0x036F | 0x20D0..=0x20FF => UnicodeScript::Inherited,
-        _ => {
-            if ch.is_whitespace() || ch.is_ascii_punctuation() {
-                UnicodeScript::Common
-            } else {
-                UnicodeScript::Other
-            }
-        }
+    use unicode_script::{Script, UnicodeScript as _};
+    match ch.script() {
+        Script::Latin => UnicodeScript::Latin,
+        Script::Devanagari => UnicodeScript::Devanagari,
+        Script::Bengali => UnicodeScript::Bengali,
+        Script::Gurmukhi => UnicodeScript::Gurmukhi,
+        Script::Gujarati => UnicodeScript::Gujarati,
+        Script::Oriya => UnicodeScript::Oriya,
+        Script::Tamil => UnicodeScript::Tamil,
+        Script::Telugu => UnicodeScript::Telugu,
+        Script::Kannada => UnicodeScript::Kannada,
+        Script::Malayalam => UnicodeScript::Malayalam,
+        Script::Sinhala => UnicodeScript::Sinhala,
+        Script::Arabic => UnicodeScript::Arabic,
+        Script::Hebrew => UnicodeScript::Hebrew,
+        Script::Thai => UnicodeScript::Thai,
+        Script::Lao => UnicodeScript::Lao,
+        Script::Armenian => UnicodeScript::Armenian,
+        Script::Georgian => UnicodeScript::Georgian,
+        Script::Han | Script::Hiragana | Script::Katakana | Script::Hangul => UnicodeScript::Cjk,
+        Script::Common => UnicodeScript::Common,
+        Script::Inherited => UnicodeScript::Inherited,
+        _ => UnicodeScript::Other,
     }
 }
 

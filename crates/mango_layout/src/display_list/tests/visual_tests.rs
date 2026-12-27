@@ -330,6 +330,8 @@ fn test_canvas_display_list_rendering_and_fallback_suppression() {
             width,
             height,
             pixels,
+            src_width: _,
+            src_height: _,
         } => {
             *x == 20.0
                 && *y == 30.0

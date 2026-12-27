@@ -492,6 +492,8 @@ pub(crate) fn paint_background(
                 y: origin_y,
                 width: target_w,
                 height: target_h,
+                src_width: resized.width,
+                src_height: resized.height,
                 pixels: tinted_pixels.into(),
             });
         }
@@ -727,6 +729,8 @@ pub(crate) fn paint_background_image_layer(
                     y: origin_y,
                     width: target_w,
                     height: target_h,
+                    src_width: resized.width,
+                    src_height: resized.height,
                     pixels: std::sync::Arc::clone(&resized.pixels),
                 });
             }
@@ -745,6 +749,8 @@ pub(crate) fn paint_background_image_layer(
                         y: origin_y,
                         width: target_w,
                         height: target_h,
+                        src_width: resized.width,
+                        src_height: resized.height,
                         pixels: std::sync::Arc::clone(&resized.pixels),
                     });
                     cur_x += target_w;
@@ -767,6 +773,8 @@ pub(crate) fn paint_background_image_layer(
                         y: cur_y,
                         width: target_w,
                         height: target_h,
+                        src_width: resized.width,
+                        src_height: resized.height,
                         pixels: std::sync::Arc::clone(&resized.pixels),
                     });
                     cur_y += target_h;
@@ -777,7 +785,7 @@ pub(crate) fn paint_background_image_layer(
             mango_css::values::BackgroundRepeat::Repeat => {
                 // Widen narrow horizontal strips (e.g. 1x50px tiles) in memory so tiling a
                 // 400px+ box needs only a handful of DrawImage commands instead of hitting caps.
-                let (tile_pixels, tile_w) = if (1.0..32.0).contains(&target_w) {
+                let (tile_pixels, tile_w, tile_src_w) = if (1.0..32.0).contains(&target_w) {
                     let rw = resized.width as usize;
                     let rh = resized.height as usize;
                     let reps = (64usize / rw.max(1)).max(2);
@@ -789,9 +797,13 @@ pub(crate) fn paint_background_image_layer(
                             tiled.extend_from_slice(row_slice);
                         }
                     }
-                    (std::sync::Arc::from(tiled), wide_w as f32)
+                    (std::sync::Arc::from(tiled), wide_w as f32, wide_w as u32)
                 } else {
-                    (std::sync::Arc::clone(&resized.pixels), target_w)
+                    (
+                        std::sync::Arc::clone(&resized.pixels),
+                        target_w,
+                        resized.width,
+                    )
                 };
                 list.push(DisplayCommand::PushClip { rect: target_rect });
                 let mut start_y = origin_y;
@@ -814,6 +826,8 @@ pub(crate) fn paint_background_image_layer(
                             y: cur_y,
                             width: tile_w,
                             height: target_h,
+                            src_width: tile_src_w,
+                            src_height: resized.height,
                             pixels: std::sync::Arc::clone(&tile_pixels),
                         });
                         cur_x += tile_w;

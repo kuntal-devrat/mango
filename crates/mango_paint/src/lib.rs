@@ -244,6 +244,10 @@ pub enum DisplayCommand {
         y: f32,
         width: f32,
         height: f32,
+        /// Intrinsic pixel width of `pixels`.
+        src_width: u32,
+        /// Intrinsic pixel height of `pixels`.
+        src_height: u32,
         /// Pixel data in `0xAARRGGBB` format, row-major.
         /// Legacy `0x00RRGGBB` buffers (alpha byte 0 with non-zero RGB)
         /// are treated as fully opaque (`alpha = 255`).

@@ -494,7 +494,8 @@ fn convert_min_track(
             if let Some(p) = is_pure_percent_calc(other) {
                 return MinTrackSizingFunction::percent(p / 100.0);
             }
-            let px = other.to_px_with_viewport(fs, root_fs, ref_dim, ref_dim);
+            let (_, vp_h) = mango_css::get_current_viewport();
+            let px = other.to_px_with_viewport(fs, root_fs, ref_dim, vp_h);
             MinTrackSizingFunction::length(px)
         }
         _ => MinTrackSizingFunction::AUTO,
@@ -519,7 +520,8 @@ fn convert_max_track(
                 if let Some(p) = is_pure_percent_calc(other) {
                     MaxTrackSizingFunction::fit_content_percent(p / 100.0)
                 } else {
-                    let px = other.to_px_with_viewport(fs, root_fs, ref_dim, ref_dim);
+                    let (_, vp_h) = mango_css::get_current_viewport();
+                    let px = other.to_px_with_viewport(fs, root_fs, ref_dim, vp_h);
                     MaxTrackSizingFunction::fit_content_px(px)
                 }
             }
@@ -532,7 +534,8 @@ fn convert_max_track(
             if let Some(p) = is_pure_percent_calc(other) {
                 return MaxTrackSizingFunction::percent(p / 100.0);
             }
-            let px = other.to_px_with_viewport(fs, root_fs, ref_dim, ref_dim);
+            let (_, vp_h) = mango_css::get_current_viewport();
+            let px = other.to_px_with_viewport(fs, root_fs, ref_dim, vp_h);
             MaxTrackSizingFunction::length(px)
         }
         _ => MaxTrackSizingFunction::AUTO,

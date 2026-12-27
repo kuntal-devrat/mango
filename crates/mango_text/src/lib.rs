@@ -1,6 +1,5 @@
 //! Font subsystem: TrueType font loading, text measurement, and glyph rasterization.
 
-pub mod base64;
 pub mod emoji;
 mod family_cache;
 pub mod loader;
@@ -15,7 +14,6 @@ pub mod variable;
 #[cfg(test)]
 mod tests;
 
-pub use base64::base64_decode;
 pub use emoji::{
     ColorEmojiBitmap, get_or_rasterize_color_emoji, is_emoji_char, rasterize_color_emoji,
 };

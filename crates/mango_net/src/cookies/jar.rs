@@ -705,8 +705,8 @@ pub fn default_cookie_path(request_path: &str) -> String {
 }
 
 pub fn cookie_domain_matches(url_host: &str, cookie_domain: &str, host_only: bool) -> bool {
-    let host = url_host.to_ascii_lowercase();
-    let c_dom = cookie_domain.trim_start_matches('.').to_ascii_lowercase();
+    let host = crate::security::cors::normalize_ascii_host(url_host);
+    let c_dom = crate::security::cors::normalize_ascii_host(cookie_domain.trim_start_matches('.'));
     if host == c_dom {
         return true;
     }

@@ -357,10 +357,20 @@ pub(crate) fn paint_text_clipped(
                 y: iy,
                 width: iw,
                 height: ih,
+                src_width,
+                src_height,
                 pixels,
             } => {
-                let pw = (*iw).round().max(1.0) as u32;
-                let ph = (*ih).round().max(1.0) as u32;
+                let pw = if *src_width > 0 {
+                    *src_width
+                } else {
+                    (*iw).round().max(1.0) as u32
+                };
+                let ph = if *src_height > 0 {
+                    *src_height
+                } else {
+                    (*ih).round().max(1.0) as u32
+                };
                 let local = Rect::new(ix - ox, iy - oy, *iw, *ih);
                 let r = intersect_rect(cur_clip, local);
                 let x0 = r.x().floor().max(0.0) as u32;

@@ -1,7 +1,12 @@
-//! CSS3 lexical scanner and tokenizer.
+//! CSS3 lexical scanner backed by Servo's `cssparser` crate (CSS Syntax Level 3).
 //!
-//! Converts raw CSS text into a sequence of [`Token`]s according to the
-//! W3C CSS Syntax Module Level 3 specification.
+//! Converts raw CSS text into Mango's [`Token`] stream using `cssparser::Parser`
+//! so escaping, comments, strings, scientific notation, bad-string recovery, and
+//! unquoted URLs follow the W3C CSS Syntax Module Level 3 specification.
+
+use cssparser::{ParseError, Parser, Token as CpToken};
+
+const MAX_NESTED_BLOCK_DEPTH: usize = 128;
 
 /// Tokens produced by the CSS tokenizer.
 #[derive(Debug, Clone, PartialEq)]
@@ -54,433 +59,132 @@ pub enum Token {
     Eof,
 }
 
-/// Tokenizer for CSS text.
-pub struct CssTokenizer<'a> {
-    chars: std::str::Chars<'a>,
-    current: Option<char>,
-    pending: std::collections::VecDeque<Token>,
-}
+/// Tokenizer for CSS text backed by `cssparser`.
+pub struct CssTokenizer;
 
-impl<'a> CssTokenizer<'a> {
-    pub fn new(input: &'a str) -> Self {
-        // CSS Syntax 3 § 3.2: Filter leading U+FEFF BOM
+impl CssTokenizer {
+    /// Tokenizes an entire CSS string into a vector of [`Token`]s ending with [`Token::Eof`].
+    pub fn tokenize(input: &str) -> Vec<Token> {
         let input = input.strip_prefix('\u{feff}').unwrap_or(input);
-        let mut chars = input.chars();
-        let current = chars.next();
-        Self {
-            chars,
-            current,
-            pending: std::collections::VecDeque::new(),
-        }
-    }
-
-    /// Tokenizes an entire string into a vector of [`Token`]s.
-    pub fn tokenize(input: &'a str) -> Vec<Token> {
-        let mut tokenizer = Self::new(input);
-        let mut tokens = Vec::new();
-        loop {
-            let tok = tokenizer.next_token();
-            if tok == Token::Eof {
-                tokens.push(tok);
-                break;
-            }
-            tokens.push(tok);
-        }
+        let input = if let Some(s) = input.trim_start().strip_prefix("<![CDATA[") {
+            s.trim_end().strip_suffix("]]>").unwrap_or(s)
+        } else {
+            input
+        };
+        let mut parser = Parser::new(input);
+        let mut tokens = Vec::with_capacity((input.len() / 6).max(8));
+        drain_tokens(&mut parser, &mut tokens, 0);
+        tokens.push(Token::Eof);
         tokens
     }
-
-    fn advance(&mut self) -> Option<char> {
-        let prev = self.current;
-        self.current = self.chars.next();
-        prev
-    }
-
-    fn peek(&self) -> Option<char> {
-        self.current
-    }
-
-    fn peek2(&self) -> Option<char> {
-        self.chars.clone().next()
-    }
-
-    /// Pulls the next token from the stream.
-    pub fn next_token(&mut self) -> Token {
-        if let Some(tok) = self.pending.pop_front() {
-            return tok;
-        }
-
-        let ch = match self.advance() {
-            Some(c) => c,
-            None => return Token::Eof,
-        };
-
-        // Comments /* ... */ or Delim('/')
-        if ch == '/' {
-            if self.peek() == Some('*') {
-                self.advance(); // consume '*'
-                let mut comment = String::new();
-                while let Some(c) = self.advance() {
-                    if c == '*' && self.peek() == Some('/') {
-                        self.advance(); // consume '/'
-                        break;
-                    }
-                    comment.push(c);
-                }
-                return Token::Comment(comment);
-            }
-            return Token::Delim('/');
-        }
-
-        // CDO: <!-- or CDATA: <![CDATA[
-        if ch == '<' {
-            let n1 = self.peek();
-            let mut it = self.chars.clone();
-            let n2 = it.next();
-            let n3 = it.next();
-            if n1 == Some('!') {
-                if n2 == Some('-') && n3 == Some('-') {
-                    // Consume "!--"
-                    self.advance();
-                    self.advance();
-                    self.advance();
-                    return Token::Cdo;
-                }
-                // Check <![CDATA[
-                if n2 == Some('[') && n3 == Some('C') {
-                    let mut rest = String::new();
-                    for _ in 0..5 {
-                        if let Some(c) = it.next() {
-                            rest.push(c);
-                        }
-                    }
-                    if rest == "DATA[" {
-                        // Consume "![CDATA[" (8 chars after '<')
-                        for _ in 0..8 {
-                            self.advance();
-                        }
-                        return Token::Cdo;
-                    }
-                }
-            }
-            return Token::Delim('<');
-        }
-
-        // CDC: --> or ]]>
-        if ch == '-' {
-            if self.peek() == Some('-') && self.peek2() == Some('>') {
-                self.advance(); // consume '-'
-                self.advance(); // consume '>'
-                return Token::Cdc;
-            }
-        }
-        if ch == ']' {
-            if self.peek() == Some(']') && self.peek2() == Some('>') {
-                self.advance(); // consume ']'
-                self.advance(); // consume '>'
-                return Token::Cdc;
-            }
-        }
-
-        // Whitespace
-        if ch.is_ascii_whitespace() {
-            while let Some(next) = self.peek() {
-                if next.is_ascii_whitespace() {
-                    self.advance();
-                } else {
-                    break;
-                }
-            }
-            return Token::Whitespace;
-        }
-
-        // Strings "..." or '...'
-        if ch == '"' || ch == '\'' {
-            let quote = ch;
-            let mut string_val = String::new();
-            let mut is_bad = false;
-            while let Some(c) = self.advance() {
-                if c == quote {
-                    break;
-                }
-                if c == '\n' || c == '\r' {
-                    is_bad = true;
-                    break;
-                }
-                if c == '\\' {
-                    // String continuation: backslash followed by newline
-                    if self.peek() == Some('\r') {
-                        self.advance();
-                        if self.peek() == Some('\n') {
-                            self.advance();
-                        }
-                    } else if self.peek() == Some('\n') {
-                        self.advance();
-                    } else if let Some(escaped) = self.consume_escape() {
-                        string_val.push(escaped);
-                    }
-                } else {
-                    string_val.push(c);
-                }
-            }
-            if is_bad {
-                return Token::BadString;
-            }
-            return Token::String(string_val);
-        }
-
-        // Punctuation
-        match ch {
-            ':' => return Token::Colon,
-            ';' => return Token::Semicolon,
-            ',' => return Token::Comma,
-            '[' => return Token::OpenBracket,
-            ']' => return Token::CloseBracket,
-            '(' => return Token::OpenParen,
-            ')' => return Token::CloseParen,
-            '{' => return Token::OpenCurly,
-            '}' => return Token::CloseCurly,
-            _ => {}
-        }
-
-        // At-keyword (@media, @import, etc.)
-        if ch == '@' {
-            let name = self.consume_ident();
-            return Token::AtKeyword(name);
-        }
-
-        // Hash (#header, #ff9900)
-        if ch == '#' {
-            let mut hash = String::new();
-            while let Some(next) = self.peek() {
-                if next.is_ascii_alphanumeric() || next == '-' || next == '_' {
-                    if let Some(c) = self.advance() {
-                        hash.push(c);
-                    }
-                } else {
-                    break;
-                }
-            }
-            return Token::Hash(hash);
-        }
-
-        // Numbers, Percentages, Dimensions (e.g. 10px, -5em, 50%, -.5px)
-        let starts_number = ch.is_ascii_digit()
-            || ((ch == '+' || ch == '-')
-                && (self.peek().map(|p| p.is_ascii_digit()).unwrap_or(false)
-                    || (self.peek() == Some('.')
-                        && self.peek2().map(|p| p.is_ascii_digit()).unwrap_or(false))))
-            || (ch == '.' && self.peek().map(|p| p.is_ascii_digit()).unwrap_or(false));
-
-        if starts_number {
-            let mut num_str = String::from(ch);
-            let mut has_dot = ch == '.';
-
-            while let Some(next) = self.peek() {
-                if next.is_ascii_digit() {
-                    if let Some(c) = self.advance() {
-                        num_str.push(c);
-                    }
-                } else if next == '.'
-                    && !has_dot
-                    && self.peek2().map(|p| p.is_ascii_digit()).unwrap_or(false)
-                {
-                    has_dot = true;
-                    if let Some(c) = self.advance() {
-                        num_str.push(c);
-                    }
-                } else {
-                    break;
-                }
-            }
-
-            // Exponent notation: 1e3, 2.5e-2, etc.
-            if let Some(e) = self.peek()
-                && (e == 'e' || e == 'E')
-            {
-                let mut it = self.chars.clone();
-                let next1 = it.next();
-                let (is_exp, has_sign) = match next1 {
-                    Some('+' | '-') => {
-                        (it.next().map(|c| c.is_ascii_digit()).unwrap_or(false), true)
-                    }
-                    Some(c) if c.is_ascii_digit() => (true, false),
-                    _ => (false, false),
-                };
-                if is_exp {
-                    if let Some(c) = self.advance() {
-                        num_str.push(c);
-                    }
-                    if has_sign {
-                        if let Some(c) = self.advance() {
-                            num_str.push(c);
-                        }
-                    }
-                    while let Some(next) = self.peek() {
-                        if next.is_ascii_digit() {
-                            if let Some(c) = self.advance() {
-                                num_str.push(c);
-                            }
-                        } else {
-                            break;
-                        }
-                    }
-                }
-            }
-
-            let value = num_str.parse::<f32>().unwrap_or(0.0);
-
-            if self.peek() == Some('%') {
-                self.advance();
-                return Token::Percentage(value);
-            }
-
-            if self.peek().map(is_ident_start).unwrap_or(false) {
-                let unit = self.consume_ident();
-                return Token::Dimension { value, unit };
-            }
-
-            return Token::Number(value);
-        }
-
-        // Identifiers
-        if is_ident_start(ch) || ch == '\\' {
-            let mut ident = String::new();
-            if ch == '\\' {
-                if let Some(escaped) = self.consume_escape() {
-                    ident.push(escaped);
-                }
-            } else {
-                ident.push(ch);
-            }
-            while let Some(next) = self.peek() {
-                if is_ident_char(next) {
-                    if let Some(c) = self.advance() {
-                        ident.push(c);
-                    }
-                } else if next == '\\' {
-                    self.advance();
-                    if let Some(escaped) = self.consume_escape() {
-                        ident.push(escaped);
-                    }
-                } else {
-                    break;
-                }
-            }
-            if ident == "-" {
-                return Token::Delim('-');
-            }
-            if ident.eq_ignore_ascii_case("url") && self.peek() == Some('(') {
-                let it = self.chars.clone();
-                let mut is_quoted = false;
-                for c in it {
-                    if c.is_ascii_whitespace() {
-                        continue;
-                    }
-                    if c == '\'' || c == '"' {
-                        is_quoted = true;
-                    }
-                    break;
-                }
-                if !is_quoted {
-                    self.advance(); // consume '('
-                    while let Some(c) = self.peek() {
-                        if c.is_ascii_whitespace() {
-                            self.advance();
-                        } else {
-                            break;
-                        }
-                    }
-                    let mut url_str = String::new();
-                    while let Some(c) = self.advance() {
-                        if c == ')' {
-                            break;
-                        } else if c == '\\' {
-                            if let Some(esc) = self.consume_escape() {
-                                url_str.push(esc);
-                            }
-                        } else {
-                            url_str.push(c);
-                        }
-                    }
-                    let trimmed_url = url_str.trim().to_string();
-                    self.pending.push_back(Token::OpenParen);
-                    self.pending.push_back(Token::String(trimmed_url));
-                    self.pending.push_back(Token::CloseParen);
-                    return Token::Ident(ident);
-                }
-            }
-            return Token::Ident(ident);
-        }
-
-        // Any other delimiter
-        Token::Delim(ch)
-    }
-
-    fn consume_ident(&mut self) -> String {
-        let mut ident = String::new();
-        while let Some(next) = self.peek() {
-            if is_ident_char(next) {
-                if let Some(c) = self.advance() {
-                    ident.push(c);
-                }
-            } else if next == '\\' {
-                self.advance();
-                if let Some(escaped) = self.consume_escape() {
-                    ident.push(escaped);
-                }
-            } else {
-                break;
-            }
-        }
-        ident
-    }
-
-    fn consume_escape(&mut self) -> Option<char> {
-        let first = self.advance()?;
-        if first.is_ascii_hexdigit() {
-            let mut hex_val = first.to_digit(16).unwrap_or(0);
-            let mut count = 1;
-            while count < 6 {
-                if let Some(p) = self.peek()
-                    && p.is_ascii_hexdigit()
-                {
-                    if let Some(c) = self.advance() {
-                        let digit = c.to_digit(16).unwrap_or(0);
-                        hex_val = hex_val * 16 + digit;
-                        count += 1;
-                        continue;
-                    }
-                }
-                break;
-            }
-            // If the next input code point is whitespace, consume it as well.
-            if let Some(p) = self.peek()
-                && (p == ' ' || p == '\t' || p == '\n' || p == '\r' || p == '\x0C')
-            {
-                self.advance();
-                // If it was \r\n, consume the \n as well
-                if p == '\r' && self.peek() == Some('\n') {
-                    self.advance();
-                }
-            }
-            // If zero, surrogate, or > 0x10FFFF -> U+FFFD
-            if hex_val == 0 || (0xD800..=0xDFFF).contains(&hex_val) || hex_val > 0x10FFFF {
-                Some('\u{FFFD}')
-            } else {
-                std::char::from_u32(hex_val).or(Some('\u{FFFD}'))
-            }
-        } else {
-            Some(first)
-        }
-    }
 }
 
-fn is_ident_start(c: char) -> bool {
-    c.is_ascii_alphabetic() || c == '_' || c == '-' || !c.is_ascii()
-}
-
-fn is_ident_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_' || c == '-' || !c.is_ascii()
+fn drain_tokens<'i>(parser: &mut Parser<'i>, out: &mut Vec<Token>, depth: usize) {
+    while let Ok(tok) = parser.next_including_whitespace_and_comments() {
+        match tok {
+            CpToken::Ident(s) => out.push(Token::Ident(s.to_string())),
+            CpToken::AtKeyword(s) => out.push(Token::AtKeyword(s.to_string())),
+            CpToken::Hash(s) | CpToken::IDHash(s) => out.push(Token::Hash(s.to_string())),
+            CpToken::QuotedString(s) => out.push(Token::String(s.to_string())),
+            CpToken::BadString(_) => out.push(Token::BadString),
+            CpToken::UnquotedUrl(s) => {
+                out.push(Token::Ident("url".to_string()));
+                out.push(Token::OpenParen);
+                out.push(Token::String(s.to_string()));
+                out.push(Token::CloseParen);
+            }
+            CpToken::BadUrl(_) => {
+                out.push(Token::Ident("url".to_string()));
+                out.push(Token::OpenParen);
+                out.push(Token::BadString);
+                out.push(Token::CloseParen);
+            }
+            CpToken::Number { value, .. } => out.push(Token::Number(*value)),
+            CpToken::Percentage { unit_value, .. } => {
+                out.push(Token::Percentage(*unit_value * 100.0))
+            }
+            CpToken::Dimension { value, unit, .. } => out.push(Token::Dimension {
+                value: *value,
+                unit: unit.to_string(),
+            }),
+            CpToken::WhiteSpace(_) => out.push(Token::Whitespace),
+            CpToken::Comment(c) => {
+                let inner = c.strip_prefix("/*").unwrap_or(c);
+                let inner = inner.strip_suffix("*/").unwrap_or(inner);
+                out.push(Token::Comment(inner.to_string()));
+            }
+            CpToken::Colon => out.push(Token::Colon),
+            CpToken::Semicolon => out.push(Token::Semicolon),
+            CpToken::Comma => out.push(Token::Comma),
+            CpToken::IncludeMatch => {
+                out.push(Token::Delim('~'));
+                out.push(Token::Delim('='));
+            }
+            CpToken::DashMatch => {
+                out.push(Token::Delim('|'));
+                out.push(Token::Delim('='));
+            }
+            CpToken::PrefixMatch => {
+                out.push(Token::Delim('^'));
+                out.push(Token::Delim('='));
+            }
+            CpToken::SuffixMatch => {
+                out.push(Token::Delim('$'));
+                out.push(Token::Delim('='));
+            }
+            CpToken::SubstringMatch => {
+                out.push(Token::Delim('*'));
+                out.push(Token::Delim('='));
+            }
+            CpToken::CDO => out.push(Token::Cdo),
+            CpToken::CDC => out.push(Token::Cdc),
+            CpToken::Delim(c) => out.push(Token::Delim(*c)),
+            CpToken::Function(name) => {
+                out.push(Token::Ident(name.to_string()));
+                out.push(Token::OpenParen);
+                if depth < MAX_NESTED_BLOCK_DEPTH {
+                    let _ = parser.parse_nested_block(|nested| -> Result<(), ParseError<()>> {
+                        drain_tokens(nested, out, depth + 1);
+                        Ok(())
+                    });
+                }
+                out.push(Token::CloseParen);
+            }
+            CpToken::ParenthesisBlock => {
+                out.push(Token::OpenParen);
+                if depth < MAX_NESTED_BLOCK_DEPTH {
+                    let _ = parser.parse_nested_block(|nested| -> Result<(), ParseError<()>> {
+                        drain_tokens(nested, out, depth + 1);
+                        Ok(())
+                    });
+                }
+                out.push(Token::CloseParen);
+            }
+            CpToken::SquareBracketBlock => {
+                out.push(Token::OpenBracket);
+                if depth < MAX_NESTED_BLOCK_DEPTH {
+                    let _ = parser.parse_nested_block(|nested| -> Result<(), ParseError<()>> {
+                        drain_tokens(nested, out, depth + 1);
+                        Ok(())
+                    });
+                }
+                out.push(Token::CloseBracket);
+            }
+            CpToken::CurlyBracketBlock => {
+                out.push(Token::OpenCurly);
+                if depth < MAX_NESTED_BLOCK_DEPTH {
+                    let _ = parser.parse_nested_block(|nested| -> Result<(), ParseError<()>> {
+                        drain_tokens(nested, out, depth + 1);
+                        Ok(())
+                    });
+                }
+                out.push(Token::CloseCurly);
+            }
+            CpToken::CloseParenthesis => out.push(Token::CloseParen),
+            CpToken::CloseSquareBracket => out.push(Token::CloseBracket),
+            CpToken::CloseCurlyBracket => out.push(Token::CloseCurly),
+        }
+    }
 }
 
 #[cfg(test)]

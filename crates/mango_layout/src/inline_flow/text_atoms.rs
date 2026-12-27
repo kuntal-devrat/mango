@@ -228,7 +228,42 @@ pub(super) fn collect_text_atoms(
             }
         }
     } else {
+        // Compute UAX #14 soft-break opportunities for non-ASCII text (e.g. CJK, Indic, punctuation).
+        let uax14_breaks: Vec<usize> = if not_break_all && word_break != mango_css::values::WordBreak::KeepAll {
+            unicode_linebreak::linebreaks(text)
+                .filter_map(|(pos, opp)| {
+                    (opp == unicode_linebreak::BreakOpportunity::Allowed && pos > 0 && pos < text.len())
+                        .then_some(pos)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut break_cursor = 0usize;
+
         for (idx, ch) in text.char_indices() {
+            while break_cursor < uax14_breaks.len() && uax14_breaks[break_cursor] < idx {
+                break_cursor += 1;
+            }
+            if break_cursor < uax14_breaks.len()
+                && uax14_breaks[break_cursor] == idx
+                && !ch.is_ascii_whitespace()
+                && !is_cjk_closing_punct(ch)
+                && !is_combining_mark(ch)
+                && let Some(ws_idx) = word_start.take()
+            {
+                push_word(&text[ws_idx..idx], out);
+                out.push(InlineAtom {
+                    kind: InlineAtomKind::WordBreakOpportunity,
+                    style: style.clone(),
+                    width: 0.0,
+                    height: 0.0,
+                    link_target: current_link_smol.clone(),
+                    link_frame: current_frame_smol.clone(),
+                    owner_inline_id: next_owner_id,
+                });
+                break_cursor += 1;
+            }
             if ch == '\u{00AD}' {
                 if style.hyphens() != mango_css::values::Hyphens::None {
                     if let Some(ws_idx) = word_start.take() {

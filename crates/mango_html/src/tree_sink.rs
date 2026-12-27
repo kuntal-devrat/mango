@@ -397,3 +397,17 @@ pub fn parse_html5ever(html: &str) -> Document {
     doc.clear_dirty();
     doc
 }
+
+/// Parses raw XML/XHTML string into a [`Document`] using Servo's `xml5ever` crate.
+pub fn parse_xml5ever(xml: &str) -> Document {
+    let sink = MangoTreeSink::new();
+    let opts = xml5ever::driver::XmlParseOpts::default();
+    let parser = xml5ever::driver::parse_document(sink, opts);
+    let mut bytes = xml.as_bytes();
+    let mut doc = parser
+        .from_utf8()
+        .read_from(&mut bytes)
+        .expect("xml5ever parsing should not fail on in-memory buffers");
+    doc.clear_dirty();
+    doc
+}

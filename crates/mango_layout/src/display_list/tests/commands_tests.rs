@@ -559,6 +559,8 @@ fn test_background_image_display_command() {
         width,
         height,
         pixels,
+        src_width: _,
+        src_height: _,
     } = draw_img_cmds[0]
     {
         assert_eq!(*x, 10.0);

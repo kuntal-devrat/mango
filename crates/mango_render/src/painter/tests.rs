@@ -62,6 +62,8 @@ fn test_paint_blit_image_low_alpha() {
         y: 0.0,
         width: 10.0,
         height: 10.0,
+        src_width: 10,
+        src_height: 10,
         pixels: vec![0x08FFFFFF; 100].into(),
     });
     let mut buffer = vec![0u32; 100];

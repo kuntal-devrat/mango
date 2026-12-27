@@ -220,10 +220,18 @@ pub fn build_webrender_display_list(
                 y,
                 width: w,
                 height: h,
+                src_width,
+                src_height,
                 pixels,
             } => {
                 if *w > 0.0 && *h > 0.0 && !pixels.is_empty() {
-                    let (src_w, src_h) = if pixels.len() == (w.round() * h.round()) as usize {
+                    let (src_w, src_h) = if *src_width > 0
+                        && *src_height > 0
+                        && (*src_width as usize).checked_mul(*src_height as usize)
+                            == Some(pixels.len())
+                    {
+                        (*src_width, *src_height)
+                    } else if pixels.len() == (w.round() * h.round()) as usize {
                         (w.round() as u32, h.round() as u32)
                     } else {
                         let aspect = *w / *h;

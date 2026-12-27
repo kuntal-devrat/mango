@@ -17,4 +17,4 @@ mango_render.workspace = true
 rayon.workspace = true
 log.workspace = true
 serde_json.workspace = true
-percent-encoding.workspace = true
+form_urlencoded.workspace = true

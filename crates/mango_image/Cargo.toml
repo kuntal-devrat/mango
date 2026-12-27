@@ -13,5 +13,6 @@ resvg.workspace = true
 usvg.workspace = true
 rayon.workspace = true
 percent-encoding.workspace = true
+data-url.workspace = true
 quick_cache.workspace = true
 log.workspace = true

@@ -14,6 +14,16 @@ pub struct Origin {
     pub port: u16,
 }
 
+/// Normalizes a hostname to lowercase ASCII Punycode via Servo's `idna` crate.
+pub(crate) fn normalize_ascii_host(host: &str) -> String {
+    let lower = host.to_ascii_lowercase();
+    if !lower.is_ascii() && !lower.starts_with('[') {
+        idna::domain_to_ascii(&lower).unwrap_or(lower)
+    } else {
+        lower
+    }
+}
+
 impl Origin {
     /// Parses an origin from a URL string.
     pub fn parse(url: &str) -> Option<Self> {
@@ -64,6 +74,11 @@ impl Origin {
         if host.is_empty() {
             return None;
         }
+        let host = if !host.is_ascii() && !host.starts_with('[') {
+            idna::domain_to_ascii(&host).ok()?
+        } else {
+            host
+        };
 
         Some(Origin { scheme, host, port })
     }

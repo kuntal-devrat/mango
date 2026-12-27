@@ -135,6 +135,8 @@ fn test_webrender_image() {
         y: 10.0,
         width: 20.0,
         height: 20.0,
+        src_width: 2,
+        src_height: 2,
         pixels: img_pixels,
     });
 

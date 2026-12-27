@@ -15,4 +15,7 @@ getrandom.workspace = true
 encoding_rs.workspace = true
 url.workspace = true
 bytes.workspace = true
+data-url.workspace = true
+percent-encoding.workspace = true
+idna.workspace = true
 

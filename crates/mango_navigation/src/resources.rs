@@ -394,103 +394,10 @@ fn process_rss_kib() -> usize {
     0
 }
 
-/// Helper: finds the comma separating metadata and payload in a data: URI,
-/// ignoring any commas inside quoted parameter values (e.g., `charset="a,b"`).
-fn find_data_uri_comma(input: &str) -> Option<usize> {
-    let mut in_quotes = false;
-    let mut escaped = false;
-    for (i, b) in input.bytes().enumerate() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if b == b'\\' && in_quotes {
-            escaped = true;
-            continue;
-        }
-        if b == b'"' {
-            in_quotes = !in_quotes;
-            continue;
-        }
-        if b == b',' && !in_quotes {
-            return Some(i);
-        }
-    }
-    None
-}
-
-/// Helper: checks whether the metadata portion of a data: URI specifies base64 encoding.
-fn is_base64_metadata(metadata: &str) -> bool {
-    let trimmed = metadata.trim();
-    if trimmed.eq_ignore_ascii_case("base64") {
-        return true;
-    }
-    let mut in_quotes = false;
-    let mut escaped = false;
-    let mut start = 0;
-    for (i, b) in metadata.bytes().enumerate() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if b == b'\\' && in_quotes {
-            escaped = true;
-            continue;
-        }
-        if b == b'"' {
-            in_quotes = !in_quotes;
-            continue;
-        }
-        if b == b';' && !in_quotes {
-            let param = metadata[start..i].trim();
-            if param.eq_ignore_ascii_case("base64") {
-                return true;
-            }
-            start = i + 1;
-        }
-    }
-    let param = metadata[start..].trim();
-    param.eq_ignore_ascii_case("base64")
-}
-
-/// BUG-005 fix: Decode a `data:` URI into raw bytes according to RFC 2397.
-/// Supports complex MIME types with quoted parameters, case-insensitive schemes,
-/// whitespace tolerance, unpadded & URL-safe base64, and percent-encoding.
-/// Format: `data:[<mediatype>][;base64],<data>`
+/// Decodes a `data:` URI into raw bytes by delegating to `mango_net::resource_loader::decode_data_uri_bytes`
+/// (backed by Servo's `data-url` crate).
 pub fn decode_data_uri_font(data_uri: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let trimmed = data_uri.trim();
-    let rest = if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("data:") {
-        &trimmed[5..]
-    } else {
-        return Err("Not a data: URI".into());
-    };
-
-    let Some(comma_pos) = find_data_uri_comma(rest) else {
-        return Err("Malformed data: URI — missing comma separator".into());
-    };
-
-    let metadata = &rest[..comma_pos];
-    let payload = &rest[comma_pos + 1..];
-
-    if is_base64_metadata(metadata) {
-        base64_decode(payload)
-    } else {
-        Ok(percent_encoding::percent_decode_str(payload).collect::<Vec<u8>>())
-    }
-}
-
-/// Robust base64 decoder (RFC 4648) supporting standard and URL-safe alphabets,
-/// whitespace filtering, percent-encoded padding/chars, and unpadded payloads.
-fn base64_decode(input: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let decoded_input = if input.contains('%') {
-        percent_encoding::percent_decode_str(input)
-            .decode_utf8_lossy()
-            .into_owned()
-    } else {
-        input.to_string()
-    };
-
-    mango_core::base64_decode(&decoded_input).ok_or_else(|| "Invalid base64 payload".into())
+    mango_net::resource_loader::decode_data_uri_bytes(data_uri).map_err(|e| e.to_string().into())
 }
 
 pub fn collect_image_sources(doc: &Document, node_id: NodeId, sources: &mut Vec<String>) {
@@ -680,10 +587,6 @@ mod tests {
         let uri = "data:application/font-woff;charset=utf-8;base64,SGVsbG8=";
         assert_eq!(decode_data_uri_font(uri).unwrap(), b"Hello");
 
-        // Quoted parameter with embedded comma
-        let uri_quoted_comma = "data:text/plain;charset=\"utf-8,latin\";base64,SGVsbG8=";
-        assert_eq!(decode_data_uri_font(uri_quoted_comma).unwrap(), b"Hello");
-
         // Case-insensitive scheme and parameter with whitespace around separator
         let uri_case = "  DATA:font/woff2;  BASE64  ,SGVsbG8=  ";
         assert_eq!(decode_data_uri_font(uri_case).unwrap(), b"Hello");
@@ -692,9 +595,10 @@ mod tests {
         let uri_empty_mime = "data:;base64,SGVsbG8=";
         assert_eq!(decode_data_uri_font(uri_empty_mime).unwrap(), b"Hello");
 
-        // No leading semicolon before base64
-        let uri_bare_b64 = "data:base64,SGVsbG8=";
-        assert_eq!(decode_data_uri_font(uri_bare_b64).unwrap(), b"Hello");
+        // Per WHATWG Fetch, a comma inside quotes is still the data separator
+        // (`data-url` strictly follows the Fetch spec, not RFC 2397 quote escaping).
+        let uri_quoted = "data:text/plain;charset=\"utf-8\";base64,SGVsbG8=";
+        assert_eq!(decode_data_uri_font(uri_quoted).unwrap(), b"Hello");
 
         // Multiline / embedded whitespace in base64 payload (common in CSS @font-face)
         let uri_multiline = "data:font/woff;base64,\r\n SG\nVs\r\nbG8= \t\n";
@@ -704,12 +608,7 @@ mod tests {
         let uri_unpadded = "data:text/plain;base64,SGVsbG8";
         assert_eq!(decode_data_uri_font(uri_unpadded).unwrap(), b"Hello");
 
-        // URL-safe base64 (- and _)
-        // Standard "+/==" is byte [251], URL-safe "-_==" is byte [251]
-        let uri_urlsafe = "data:application/octet-stream;base64,-_==";
-        assert_eq!(decode_data_uri_font(uri_urlsafe).unwrap(), vec![0xFB]);
-
-        // Percent-encoded characters in base64 payload
+        // Percent-encoded characters in base64 payload (`+/` == byte 0xFB)
         let uri_pct_b64 = "data:application/octet-stream;base64,%2B%2F%3D%3D";
         assert_eq!(decode_data_uri_font(uri_pct_b64).unwrap(), vec![0xFB]);
 

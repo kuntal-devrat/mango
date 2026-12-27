@@ -296,18 +296,13 @@ pub(crate) fn resolve_script_content(
         return Err(format!("Blob URL not found: {}", trimmed));
     }
 
-    // 2. Data URI
-    if trimmed.starts_with("data:") {
-        if let Some(comma_pos) = trimmed.find(',') {
-            let meta = &trimmed[5..comma_pos];
-            let payload = &trimmed[comma_pos + 1..];
-            if meta.contains("base64") {
-                if let Ok(bytes) = mango_net::resource_loader::decode_base64_bytes(payload.trim()) {
-                    return Ok(String::from_utf8_lossy(&bytes).to_string());
-                }
-            } else {
-                return Ok(payload.to_string());
-            }
+    // 2. Data URI (via Servo's `data-url` crate in `mango_net`)
+    if trimmed
+        .get(..5)
+        .is_some_and(|p| p.eq_ignore_ascii_case("data:"))
+    {
+        if let Ok(bytes) = mango_net::resource_loader::decode_data_uri_bytes(trimmed) {
+            return Ok(String::from_utf8_lossy(&bytes).into_owned());
         }
     }
 

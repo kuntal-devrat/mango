@@ -14,34 +14,24 @@ use super::image::{AnimatedImage, AnimationFrame, DecodedImage, ProgressiveScan}
 /// Returns `None` if the URI is not a valid data URI or the image cannot be decoded.
 pub fn decode_data_uri(uri: &str) -> Option<DecodedImage> {
     let uri = uri.trim();
+    let parsed = data_url::DataUrl::process(uri).ok()?;
+    let mime = parsed.mime_type();
+    let is_svg_mime =
+        mime.type_.eq_ignore_ascii_case("image") && mime.subtype.eq_ignore_ascii_case("svg+xml");
+    let (bytes, _) = parsed.decode_to_vec().ok()?;
 
-    // Parse data: URI format
-    let rest = uri.strip_prefix("data:")?;
-    let (metadata, data) = rest.split_once(',')?;
+    let is_svg_sniff = if !is_svg_mime {
+        let head = bytes.get(..64).unwrap_or(&bytes);
+        let head_str = std::str::from_utf8(head).unwrap_or("").trim_start();
+        head_str.starts_with("<svg")
+            || head_str.starts_with("<!DOCTYPE")
+            || head_str.starts_with("<?xml")
+    } else {
+        false
+    };
 
-    let is_base64 = metadata
-        .split(';')
-        .any(|part| part.trim().eq_ignore_ascii_case("base64"));
-    let mime = metadata
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-
-    if mime == "image/svg+xml"
-        || (!is_base64
-            && (data.starts_with("<svg")
-                || data.starts_with("%3Csvg")
-                || data.starts_with("%3C%21DOCTYPE")
-                || data.starts_with("%3C%3Fxml")))
-    {
-        let svg_str = if is_base64 {
-            let bytes = base64_decode(data)?;
-            String::from_utf8(bytes).ok()?
-        } else {
-            percent_decode(data)
-        };
+    if is_svg_mime || is_svg_sniff {
+        let svg_str = String::from_utf8(bytes).ok()?;
         let (w_opt, h_opt) = crate::svg::get_svg_intrinsic_dimensions(&svg_str);
         // An SVG image without width/height/viewBox has no intrinsic
         // dimensions.  HTML replaced-element sizing supplies the default
@@ -59,12 +49,7 @@ pub fn decode_data_uri(uri: &str) -> Option<DecodedImage> {
         return crate::svg::render_svg(&svg_str, render_w, render_h, mango_core::Color::BLACK);
     }
 
-    if is_base64 {
-        let bytes = base64_decode(data)?;
-        decode_image_bytes(&bytes)
-    } else {
-        None
-    }
+    decode_image_bytes(&bytes)
 }
 
 /// Decodes raw image bytes (PNG, JPEG, GIF, WebP, SVG, or data URI) into a `DecodedImage`.

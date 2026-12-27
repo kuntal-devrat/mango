@@ -166,21 +166,9 @@ pub fn to_absolute_url(input: &str) -> String {
     }
 }
 
-/// Percent-encodes search queries.
+/// Percent-encodes search queries using Servo's `form_urlencoded` crate.
 fn url_encode(query: &str) -> String {
-    let mut encoded = String::with_capacity(query.len() * 3);
-    for byte in query.bytes() {
-        match byte {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                encoded.push(byte as char);
-            }
-            b' ' => encoded.push('+'),
-            other => {
-                encoded.push_str(&format!("%{:02X}", other));
-            }
-        }
-    }
-    encoded
+    form_urlencoded::byte_serialize(query.as_bytes()).collect()
 }
 
 #[cfg(test)]

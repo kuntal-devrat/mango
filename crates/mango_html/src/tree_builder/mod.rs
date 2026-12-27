@@ -17,6 +17,19 @@ pub fn parse_html(html: &str) -> crate::dom::Document {
     };
     let started = std::time::Instant::now();
     let source_bytes = html.len();
+    let trimmed_start = html.trim_start_matches('\u{feff}').trim_start();
+    if trimmed_start.starts_with("<?xml") {
+        let doc = crate::tree_sink::parse_xml5ever(html);
+        if trace {
+            eprintln!(
+                "[XML PARSE TRACE] bytes={} nodes={} xml5ever={:?}",
+                source_bytes,
+                doc.live_node_count(),
+                started.elapsed()
+            );
+        }
+        return doc;
+    }
     let stage = std::time::Instant::now();
     let expanded = crate::entities::expand_xml_entities(html);
     let entity_elapsed = stage.elapsed();

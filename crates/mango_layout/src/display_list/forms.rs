@@ -243,6 +243,8 @@ pub(crate) fn render_form_control(
                                 y,
                                 width: icon_size as f32,
                                 height: icon_size as f32,
+                                src_width: icon_size,
+                                src_height: icon_size,
                                 pixels: pixels.into(),
                             });
                         }

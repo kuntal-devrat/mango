@@ -12,4 +12,5 @@ mango_html.workspace = true
 mango_paint.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+form_urlencoded.workspace = true
 log.workspace = true

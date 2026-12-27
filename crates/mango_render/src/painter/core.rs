@@ -493,6 +493,8 @@ fn paint_commands_with_transform_and_clip(
                 y,
                 width,
                 height,
+                src_width: _,
+                src_height: _,
                 pixels,
             } => {
                 if !is_identity(transform) {

@@ -8,51 +8,14 @@ pub fn html_escape(s: &str) -> String {
     mango_core::html_escape(s)
 }
 
-/// Percent-encodes a string for URL query parameters (RFC 1866 application/x-www-form-urlencoded).
+/// Percent-encodes a string for URL query parameters using Servo's `form_urlencoded` crate.
 pub fn url_encode(input: &str) -> String {
-    let mut encoded = String::with_capacity(input.len() * 2);
-    for ch in input.chars() {
-        match ch {
-            'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' | '.' | '~' => {
-                encoded.push(ch);
-            }
-            ' ' => {
-                encoded.push('+');
-            }
-            _ => {
-                const HEX: &[u8; 16] = b"0123456789ABCDEF";
-                let mut buf = [0u8; 4];
-                let utf8_bytes = ch.encode_utf8(&mut buf);
-                for b in utf8_bytes.bytes() {
-                    encoded.push('%');
-                    encoded.push(HEX[(b >> 4) as usize] as char);
-                    encoded.push(HEX[(b & 0x0F) as usize] as char);
-                }
-            }
-        }
-    }
-    encoded
+    form_urlencoded::byte_serialize(input.as_bytes()).collect()
 }
 
 /// Decodes percent-encoded bytes in a URL or fragment (e.g. `%20` -> ` `).
 pub fn percent_decode(s: &str) -> String {
-    let mut bytes = Vec::new();
-    let input = s.as_bytes();
-    let mut i = 0;
-    while i < input.len() {
-        if input[i] == b'%'
-            && i + 2 < input.len()
-            && let Ok(b) =
-                u8::from_str_radix(std::str::from_utf8(&input[i + 1..=i + 2]).unwrap_or(""), 16)
-        {
-            bytes.push(b);
-            i += 3;
-            continue;
-        }
-        bytes.push(input[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&bytes).into_owned()
+    String::from_utf8_lossy(&mango_net::resource_loader::decode_percent_bytes(s)).into_owned()
 }
 
 /// Determines if the given address bar input represents a search query
@@ -323,18 +286,20 @@ mod tests {
         // Empty string
         assert_eq!(url_encode(""), "");
 
-        // Unreserved characters (should not be encoded)
-        let unreserved = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~";
+        // Unreserved characters per WHATWG application/x-www-form-urlencoded (`*`, `-`, `.`, `_`)
+        // Note: `~` is percent-encoded as `%7E` per WHATWG URL Standard §5.2.
+        let unreserved = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.*";
         assert_eq!(url_encode(unreserved), unreserved);
+        assert_eq!(url_encode("~"), "%7E");
 
         // Spaces (encoded as +)
         assert_eq!(url_encode("hello world"), "hello+world");
         assert_eq!(url_encode("   "), "+++");
 
-        // Reserved characters and symbols
+        // Reserved characters and symbols (per WHATWG form_urlencoded; `*` is unencoded)
         assert_eq!(
-            url_encode("!*'();:@&=+$,/?%#[]"),
-            "%21%2A%27%28%29%3B%3A%40%26%3D%2B%24%2C%2F%3F%25%23%5B%5D"
+            url_encode("!'();:@&=+$,/?%#[]"),
+            "%21%27%28%29%3B%3A%40%26%3D%2B%24%2C%2F%3F%25%23%5B%5D"
         );
 
         // Multi-byte Unicode characters

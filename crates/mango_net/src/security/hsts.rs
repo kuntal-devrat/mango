@@ -211,7 +211,7 @@ impl HstsStore {
 
     /// Records an HSTS policy for `host`.
     pub fn record(&mut self, host: &str, directive: HstsDirective) {
-        let host = host.to_ascii_lowercase();
+        let host = super::cors::normalize_ascii_host(host);
         if directive.max_age_secs == 0 {
             // max-age=0 removes any existing policy.
             self.entries.remove(&host);
@@ -247,7 +247,7 @@ impl HstsStore {
 
     /// Returns the active policy governing `host`, if any.
     pub fn policy_for(&self, host: &str) -> Option<HstsDirective> {
-        let host = host.to_ascii_lowercase();
+        let host = super::cors::normalize_ascii_host(host);
         if let Some((directive, expires)) = self.entries.get(&host) {
             if *expires > Instant::now() {
                 return Some(*directive);

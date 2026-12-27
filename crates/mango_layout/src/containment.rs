@@ -146,15 +146,17 @@ fn contained_multicol_inline_size(style: &ComputedStyle, cb_w: f32, cb_h: f32) -
         return None;
     }
     let count = count_opt.unwrap_or(1).max(1) as f32;
+    let (_, vp_h) = mango_css::get_current_viewport();
+    let _ = cb_h;
     let col_w = width_opt
         .map(|l| {
-            l.to_px_with_viewport(style.font_size, style.root_font_size, cb_w, cb_h)
+            l.to_px_with_viewport(style.font_size, style.root_font_size, cb_w, vp_h)
                 .max(0.0)
         })
         .unwrap_or(0.0);
     let gap = style
         .column_gap()
-        .to_px_with_viewport(style.font_size, style.root_font_size, cb_w, cb_h)
+        .to_px_with_viewport(style.font_size, style.root_font_size, cb_w, vp_h)
         .max(0.0);
     Some((count * col_w + (count - 1.0) * gap).max(0.0))
 }
@@ -229,8 +231,9 @@ pub fn resolve_contained_intrinsic_width(
     }
 
     if let Some(len) = style.contain_intrinsic_width() {
+        let (_, vp_h) = mango_css::get_current_viewport();
         let px = len
-            .to_px_with_viewport(style.font_size, style.root_font_size, cb_w, cb_h)
+            .to_px_with_viewport(style.font_size, style.root_font_size, cb_w, vp_h)
             .max(0.0);
         return Some(Some(px));
     }
@@ -282,8 +285,9 @@ pub fn resolve_contained_intrinsic_height(
     }
 
     if let Some(len) = style.contain_intrinsic_height() {
+        let (_, vp_h) = mango_css::get_current_viewport();
         let px = len
-            .to_px_with_viewport(style.font_size, style.root_font_size, cb_h, cb_h)
+            .to_px_with_viewport(style.font_size, style.root_font_size, cb_h, vp_h)
             .max(0.0);
         return Some(Some(px));
     }

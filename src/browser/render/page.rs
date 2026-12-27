@@ -200,6 +200,8 @@ impl BrowserChrome {
                     y,
                     width,
                     height,
+                    src_width,
+                    src_height,
                     pixels,
                 } => {
                     let translated_y = y + content_y - self.scroll_y;
@@ -211,6 +213,8 @@ impl BrowserChrome {
                             y: translated_y,
                             width: *width,
                             height: *height,
+                            src_width: *src_width,
+                            src_height: *src_height,
                             pixels: pixels.clone(),
                         });
                     }
@@ -543,12 +547,16 @@ impl BrowserChrome {
                                     y: iy,
                                     width,
                                     height,
+                                    src_width,
+                                    src_height,
                                     pixels,
                                 } => DisplayCommand::DrawImage {
                                     x: ix + content_x,
                                     y: iy + content_y - self.scroll_y,
                                     width: *width,
                                     height: *height,
+                                    src_width: *src_width,
+                                    src_height: *src_height,
                                     pixels: pixels.clone(),
                                 },
                                 DisplayCommand::PushClip { rect } => DisplayCommand::PushClip {

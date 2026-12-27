@@ -307,7 +307,7 @@ impl JsRuntime {
         data: Option<&str>,
     ) -> Result<bool, String> {
         let data_val = match data {
-            Some(d) => format!("{:?}", d),
+            Some(d) => serde_json::to_string(d).unwrap_or_else(|_| "null".to_string()),
             None => "null".to_string(),
         };
         let dict = format!(

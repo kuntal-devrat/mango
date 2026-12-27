@@ -261,15 +261,15 @@ fn collect_inline_atoms_internal(
         BoxType::InlineNode => {
             let font_size = style.font_size;
             let root_font_size = style.root_font_size;
-            let (vp_w, _) = mango_css::get_current_viewport();
+            let (_, vp_h) = mango_css::get_current_viewport();
             let lead_spacing = style
                 .margin_left
-                .to_px_with_viewport(font_size, root_font_size, container_width, vp_w)
+                .to_px_with_viewport(font_size, root_font_size, container_width, vp_h)
                 .max(0.0)
                 + style.border_left_width.max(0.0)
                 + style
                     .padding_left
-                    .to_px_with_viewport(font_size, root_font_size, container_width, vp_w)
+                    .to_px_with_viewport(font_size, root_font_size, container_width, vp_h)
                     .max(0.0);
             if lead_spacing > 0.0 {
                 out.push(InlineAtom {
@@ -300,12 +300,12 @@ fn collect_inline_atoms_internal(
 
             let trail_spacing = style
                 .padding_right
-                .to_px_with_viewport(font_size, root_font_size, container_width, vp_w)
+                .to_px_with_viewport(font_size, root_font_size, container_width, vp_h)
                 .max(0.0)
                 + style.border_right_width.max(0.0)
                 + style
                     .margin_right
-                    .to_px_with_viewport(font_size, root_font_size, container_width, vp_w)
+                    .to_px_with_viewport(font_size, root_font_size, container_width, vp_h)
                     .max(0.0);
             if trail_spacing > 0.0 {
                 out.push(InlineAtom {

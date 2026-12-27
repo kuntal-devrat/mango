@@ -7,23 +7,7 @@ use super::super::forms::find_element_by_id;
 
 /// Decodes percent-encoded bytes in a URL fragment (e.g. `%20` -> ` `).
 pub fn percent_decode(s: &str) -> String {
-    let mut bytes = Vec::new();
-    let input = s.as_bytes();
-    let mut i = 0;
-    while i < input.len() {
-        if input[i] == b'%' && i + 2 < input.len() {
-            if let Ok(b) =
-                u8::from_str_radix(std::str::from_utf8(&input[i + 1..=i + 2]).unwrap_or(""), 16)
-            {
-                bytes.push(b);
-                i += 3;
-                continue;
-            }
-        }
-        bytes.push(input[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&bytes).into_owned()
+    mango_navigation::url::percent_decode(s)
 }
 
 /// Recursively searches for an `<a>` element with matching `name` attribute.

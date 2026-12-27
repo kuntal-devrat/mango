@@ -106,69 +106,71 @@ pub(crate) fn paint_media(
         let src_w = intrinsic_width.round().max(1.0) as u32;
         let src_h = intrinsic_height.round().max(1.0) as u32;
 
-        let dynamic_pixels = box_node.get_attribute("src").and_then(|src| {
+        let dynamic_img = box_node.get_attribute("src").and_then(|src| {
             let trimmed = src.trim();
             if trimmed.is_empty() {
                 return None;
             }
             if let Some(img) = mango_image::decode_data_uri(trimmed) {
-                return Some(
-                    mango_image::get_or_resize_cached(trimmed, &img, target_w, target_h).pixels,
-                );
+                return Some(mango_image::get_or_resize_cached(
+                    trimmed, &img, target_w, target_h,
+                ));
             }
             if let Some(img) = mango_image::get_cached_image(trimmed) {
-                return Some(
-                    mango_image::get_or_resize_cached(trimmed, &img, target_w, target_h).pixels,
-                );
+                return Some(mango_image::get_or_resize_cached(
+                    trimmed, &img, target_w, target_h,
+                ));
             }
             if trimmed.starts_with("//") {
                 let https_url = format!("https:{trimmed}");
                 if let Some(img) = mango_image::get_cached_image(&https_url) {
-                    return Some(
-                        mango_image::get_or_resize_cached(&https_url, &img, target_w, target_h)
-                            .pixels,
-                    );
+                    return Some(mango_image::get_or_resize_cached(
+                        &https_url, &img, target_w, target_h,
+                    ));
                 }
             }
             None
         });
 
-        let final_pixels: std::sync::Arc<[u32]> = if let Some(px) = dynamic_pixels {
-            px
-        } else if (src_w != target_w || src_h != target_h) && !pixels.is_empty() {
-            let px_len = pixels.len();
-            let (actual_src_w, actual_src_h) = if (src_w as usize) * (src_h as usize) == px_len {
-                (src_w, src_h)
-            } else if px_len > 0 {
-                let ratio = if *intrinsic_height > 0.0 {
-                    (*intrinsic_width / *intrinsic_height).max(0.01)
-                } else {
-                    1.0
-                };
-                let inferred_w = ((px_len as f32 * ratio).sqrt()).round().max(1.0) as u32;
-                let inferred_h = (px_len as u32 / inferred_w).max(1);
-                if (inferred_w as usize) * (inferred_h as usize) == px_len {
-                    (inferred_w, inferred_h)
+        let (final_src_w, final_src_h, final_pixels): (u32, u32, std::sync::Arc<[u32]>) =
+            if let Some(img) = dynamic_img {
+                (img.width, img.height, img.pixels)
+            } else if (src_w != target_w || src_h != target_h) && !pixels.is_empty() {
+                let px_len = pixels.len();
+                let (actual_src_w, actual_src_h) = if (src_w as usize) * (src_h as usize) == px_len
+                {
+                    (src_w, src_h)
+                } else if px_len > 0 {
+                    let ratio = if *intrinsic_height > 0.0 {
+                        (*intrinsic_width / *intrinsic_height).max(0.01)
+                    } else {
+                        1.0
+                    };
+                    let inferred_w = ((px_len as f32 * ratio).sqrt()).round().max(1.0) as u32;
+                    let inferred_h = (px_len as u32 / inferred_w).max(1);
+                    if (inferred_w as usize) * (inferred_h as usize) == px_len {
+                        (inferred_w, inferred_h)
+                    } else {
+                        (src_w, src_h)
+                    }
                 } else {
                     (src_w, src_h)
-                }
+                };
+                let img = mango_image::DecodedImage {
+                    width: actual_src_w,
+                    height: actual_src_h,
+                    pixels: std::sync::Arc::clone(pixels),
+                };
+                let cache_key = box_node.get_attribute("src").unwrap_or("");
+                let resized = if !cache_key.is_empty() {
+                    mango_image::get_or_resize_cached(cache_key, &img, target_w, target_h)
+                } else {
+                    img.resize(target_w, target_h)
+                };
+                (resized.width, resized.height, resized.pixels)
             } else {
-                (src_w, src_h)
+                (src_w, src_h, std::sync::Arc::clone(pixels))
             };
-            let img = mango_image::DecodedImage {
-                width: actual_src_w,
-                height: actual_src_h,
-                pixels: std::sync::Arc::clone(pixels),
-            };
-            let cache_key = box_node.get_attribute("src").unwrap_or("");
-            if !cache_key.is_empty() {
-                mango_image::get_or_resize_cached(cache_key, &img, target_w, target_h).pixels
-            } else {
-                img.resize(target_w, target_h).pixels
-            }
-        } else {
-            std::sync::Arc::clone(pixels)
-        };
 
         // For cover mode, clip to the element box to hide overflow
         let needs_clip = matches!(
@@ -187,6 +189,8 @@ pub(crate) fn paint_media(
             y: img_y,
             width: render_w,
             height: render_h,
+            src_width: final_src_w,
+            src_height: final_src_h,
             pixels: final_pixels,
         });
 
@@ -327,19 +331,33 @@ pub(crate) fn paint_media(
         };
         if draw_w > 0.0 && draw_h > 0.0 {
             let active_pixels = if let Some(key) = canvas_key {
-                mango_canvas::get_canvas_pixels(*key)
-                    .map(|(_, _, px)| px)
-                    .or_else(|| pixels.clone())
+                mango_canvas::get_canvas_pixels(*key).or_else(|| {
+                    pixels.clone().map(|px| {
+                        (
+                            (*intrinsic_width).round().max(1.0) as u32,
+                            (*intrinsic_height).round().max(1.0) as u32,
+                            px,
+                        )
+                    })
+                })
             } else {
-                pixels.clone()
+                pixels.clone().map(|px| {
+                    (
+                        (*intrinsic_width).round().max(1.0) as u32,
+                        (*intrinsic_height).round().max(1.0) as u32,
+                        px,
+                    )
+                })
             };
 
-            if let Some(px) = active_pixels {
+            if let Some((cw, ch, px)) = active_pixels {
                 list.push(DisplayCommand::DrawImage {
                     x: content_x,
                     y: content_y,
                     width: draw_w,
                     height: draw_h,
+                    src_width: cw,
+                    src_height: ch,
                     pixels: px.into(),
                 });
             }
@@ -448,6 +466,8 @@ pub(crate) fn render_video_element(
             y: rect.y(),
             width: rect.width(),
             height: rect.height(),
+            src_width: poster_w,
+            src_height: poster_h,
             pixels: pixels.to_vec().into(),
         });
         painted_poster = true;

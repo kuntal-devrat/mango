@@ -1915,7 +1915,7 @@ dependencies = [
 
 [[package]]
 name = "mango-browser"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "arboard",
  "env_logger",
@@ -1953,7 +1953,7 @@ dependencies = [
 
 [[package]]
 name = "mango_bench"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "mango-browser",
  "mimalloc",
@@ -1961,7 +1961,7 @@ dependencies = [
 
 [[package]]
 name = "mango_canvas"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "image",
  "mango_core",
@@ -1971,7 +1971,7 @@ dependencies = [
 
 [[package]]
 name = "mango_cdp"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "image",
  "log",
@@ -1988,8 +1988,9 @@ dependencies = [
 
 [[package]]
 name = "mango_chrome"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
+ "form_urlencoded",
  "log",
  "mango_core",
  "mango_html",
@@ -2000,7 +2001,7 @@ dependencies = [
 
 [[package]]
 name = "mango_compositor"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "log",
  "mango_core",
@@ -2020,7 +2021,7 @@ dependencies = [
 
 [[package]]
 name = "mango_core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "precomputed-hash",
  "serde",
@@ -2030,7 +2031,7 @@ dependencies = [
 
 [[package]]
 name = "mango_css"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bitflags 2.13.2",
  "cssparser 0.38.0",
@@ -2051,7 +2052,7 @@ dependencies = [
 
 [[package]]
 name = "mango_devtools"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "mango_core",
  "mango_html",
@@ -2064,7 +2065,7 @@ dependencies = [
 
 [[package]]
 name = "mango_engine"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "log",
  "mango_core",
@@ -2079,14 +2080,14 @@ dependencies = [
 
 [[package]]
 name = "mango_events"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "mango_core",
 ]
 
 [[package]]
 name = "mango_extensions"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "log",
  "serde",
@@ -2095,7 +2096,7 @@ dependencies = [
 
 [[package]]
 name = "mango_html"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bitflags 2.13.2",
  "encoding_rs",
@@ -2103,12 +2104,14 @@ dependencies = [
  "log",
  "mango_core",
  "smallvec",
+ "xml5ever",
 ]
 
 [[package]]
 name = "mango_image"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
+ "data-url",
  "image",
  "log",
  "mango_core",
@@ -2123,7 +2126,7 @@ dependencies = [
 
 [[package]]
 name = "mango_ipc"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "log",
  "mango_core",
@@ -2133,7 +2136,7 @@ dependencies = [
 
 [[package]]
 name = "mango_js"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "log",
  "mango_canvas",
@@ -2152,9 +2155,10 @@ dependencies = [
 
 [[package]]
 name = "mango_layout"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bumpalo",
+ "data-url",
  "log",
  "mango_canvas",
  "mango_core",
@@ -2170,13 +2174,15 @@ dependencies = [
  "smol_str",
  "taffy",
  "unicode-bidi",
+ "unicode-linebreak",
  "unicode-segmentation",
 ]
 
 [[package]]
 name = "mango_navigation"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
+ "form_urlencoded",
  "log",
  "mango_core",
  "mango_css",
@@ -2185,20 +2191,22 @@ dependencies = [
  "mango_net",
  "mango_paint",
  "mango_render",
- "percent-encoding",
  "rayon",
  "serde_json",
 ]
 
 [[package]]
 name = "mango_net"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bytes",
+ "data-url",
  "encoding_rs",
  "getrandom 0.2.17",
+ "idna",
  "log",
  "mango_core",
+ "percent-encoding",
  "rustls",
  "tokio",
  "ureq",
@@ -2208,7 +2216,7 @@ dependencies = [
 
 [[package]]
 name = "mango_paint"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "mango_core",
  "mango_css",
@@ -2216,7 +2224,7 @@ dependencies = [
 
 [[package]]
 name = "mango_platform"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "arboard",
  "bytemuck",
@@ -2232,7 +2240,7 @@ dependencies = [
 
 [[package]]
 name = "mango_render"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gleam",
  "image",
@@ -2258,7 +2266,7 @@ dependencies = [
 
 [[package]]
 name = "mango_text"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "fontdue",
  "image",
@@ -2269,13 +2277,14 @@ dependencies = [
  "quick_cache",
  "rustybuzz",
  "smol_str",
+ "unicode-script",
  "unicode-segmentation",
  "wuff",
 ]
 
 [[package]]
 name = "mango_webdriver"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "log",
  "serde",
@@ -4331,6 +4340,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d245f478577f809a851594d02313b640fb437e0bb33866753cff937863096954"
 
 [[package]]
+name = "unicode-linebreak"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3b09c83c3c29d37506a3e260c08c03743a6bb66a9cd432c6934ab501a190571f"
+
+[[package]]
 name = "unicode-properties"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5357,6 +5372,16 @@ name = "xml-rs"
 version = "0.8.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
+
+[[package]]
+name = "xml5ever"
+version = "0.40.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "73290529dc9bc6c6155bf77fdd70ce0061f98ad387586aa3104cddab29206961"
+dependencies = [
+ "log",
+ "markup5ever",
+]
 
 [[package]]
 name = "xmlwriter"
