@@ -32,7 +32,12 @@ impl Document {
         tag_name: &str,
         attributes: Vec<(Atom, String)>,
     ) -> NodeId {
-        let lower_tag = tag_name.to_ascii_lowercase();
+        let lower_tag: std::borrow::Cow<'_, str> =
+            if tag_name.bytes().any(|b| b.is_ascii_uppercase()) {
+                std::borrow::Cow::Owned(tag_name.to_ascii_lowercase())
+            } else {
+                std::borrow::Cow::Borrowed(tag_name)
+            };
         if lower_tag == "map" {
             self.has_image_maps = true;
         }
@@ -40,7 +45,7 @@ impl Document {
             self.has_svg_elements = true;
         }
         // Re-apply SVG tag-name adjustment so foreign elements keep canonical case.
-        let stored_tag: Atom = Atom::from(match lower_tag.as_str() {
+        let stored_tag: Atom = Atom::from(match lower_tag.as_ref() {
             "altglyph" => "altGlyph",
             "altglyphdef" => "altGlyphDef",
             "altglyphitem" => "altGlyphItem",
@@ -83,8 +88,12 @@ impl Document {
         // Lowercase attribute keys, re-applying SVG attribute adjustments.
         let mut lowered_attrs: Vec<(Atom, String)> = Vec::with_capacity(attributes.len());
         for (k, v) in attributes {
-            let lk = k.to_ascii_lowercase();
-            let stored_k: Atom = match lk.as_str() {
+            let lk: std::borrow::Cow<'_, str> = if k.bytes().any(|b| b.is_ascii_uppercase()) {
+                std::borrow::Cow::Owned(k.to_ascii_lowercase())
+            } else {
+                std::borrow::Cow::Borrowed(&*k)
+            };
+            let stored_k: Atom = match lk.as_ref() {
                 "attributename" => Atom::from("attributeName"),
                 "attributetype" => Atom::from("attributeType"),
                 "basefrequency" => Atom::from("baseFrequency"),
@@ -143,8 +152,8 @@ impl Document {
                 "xchannelselector" => Atom::from("xChannelSelector"),
                 "ychannelselector" => Atom::from("yChannelSelector"),
                 "zoomandpan" => Atom::from("zoomAndPan"),
-                _ if lk == *k => k,
-                _ => Atom::from(lk.as_str()),
+                _ if matches!(lk, std::borrow::Cow::Borrowed(_)) => k,
+                _ => Atom::from(lk.as_ref()),
             };
             lowered_attrs.push((stored_k, v));
         }
@@ -155,7 +164,7 @@ impl Document {
                 None
             }
         });
-        let template_contents = if stored_tag.to_ascii_lowercase() == "template" {
+        let template_contents = if lower_tag == "template" {
             Some(self.create_fragment())
         } else {
             None

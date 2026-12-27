@@ -81,7 +81,7 @@ impl HttpRequest {
         );
         headers.insert(
             "Accept-Encoding".to_string(),
-            "gzip, deflate, br".to_string(),
+            "gzip, br".to_string(),
         );
 
         Self {
@@ -106,8 +106,8 @@ pub struct HttpResponse {
     pub headers: HashMap<String, String>,
     /// HTTP protocol version negotiated for this response.
     pub version: crate::http2::HttpVersion,
-    /// Response body bytes (automatically decompressed from gzip if applicable).
-    pub body: Vec<u8>,
+    /// Response body bytes (zero-copy refcounted `Bytes`; automatically decompressed from gzip/br).
+    pub body: bytes::Bytes,
 }
 
 impl HttpResponse {

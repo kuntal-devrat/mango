@@ -116,31 +116,6 @@ pub fn blend_pixel_mode(src: Color, dst_rgb: u32, mode: mango_css::values::Blend
     (out_r << 16) | (out_g << 8) | out_b
 }
 
-/// Fill a rectangle in the pixel buffer with default blend mode.
-#[allow(clippy::too_many_arguments, dead_code)]
-pub(crate) fn fill_rect(
-    buffer: &mut [u32],
-    buf_width: u32,
-    buf_height: u32,
-    x: i32,
-    y: i32,
-    w: u32,
-    h: u32,
-    color: Color,
-) {
-    fill_rect_mode(
-        buffer,
-        buf_width,
-        buf_height,
-        x,
-        y,
-        w,
-        h,
-        color,
-        mango_css::values::BlendMode::Normal,
-    );
-}
-
 /// Fill a rectangle in the pixel buffer with a specified CSS blend mode.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fill_rect_mode(

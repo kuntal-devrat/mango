@@ -340,22 +340,22 @@ impl WebRenderEngine {
                     .then_some((*cache_key, *image_key))
             })
             .collect();
-        if self.image_cache.len().saturating_sub(stale_image_keys.len()) > MAX_IMAGE_CACHE_ENTRIES {
+        let remaining_images = self.image_cache.len().saturating_sub(stale_image_keys.len());
+        if remaining_images > MAX_IMAGE_CACHE_ENTRIES {
+            let stale_set: std::collections::HashSet<_> =
+                stale_image_keys.iter().map(|(k, _)| *k).collect();
             let mut candidates: Vec<_> = self
                 .image_cache
                 .iter()
-                .filter(|(k, _)| !built_frame.used_image_cache_keys.contains(k))
+                .filter(|(k, _)| {
+                    !built_frame.used_image_cache_keys.contains(k) && !stale_set.contains(k)
+                })
                 .map(|(k, (_, ik))| (*k, *ik, self.image_last_used.get(k).copied().unwrap_or(0)))
                 .collect();
             candidates.sort_by_key(|(_, _, last)| *last);
-            let excess = self
-                .image_cache
-                .len()
-                .saturating_sub(MAX_IMAGE_CACHE_ENTRIES);
+            let excess = remaining_images.saturating_sub(MAX_IMAGE_CACHE_ENTRIES);
             for (k, ik, _) in candidates.into_iter().take(excess) {
-                if !stale_image_keys.iter().any(|(sk, _)| *sk == k) {
-                    stale_image_keys.push((k, ik));
-                }
+                stale_image_keys.push((k, ik));
             }
         }
 
@@ -365,19 +365,20 @@ impl WebRenderEngine {
             .filter(|(_, entry)| frame_id.saturating_sub(entry.last_used_frame) > CACHE_TTL_FRAMES)
             .map(|(key, entry)| (key.clone(), entry.image_key))
             .collect();
-        if self.text_cache.len().saturating_sub(stale_text_keys.len()) > MAX_TEXT_CACHE_ENTRIES {
+        let remaining_text = self.text_cache.len().saturating_sub(stale_text_keys.len());
+        if remaining_text > MAX_TEXT_CACHE_ENTRIES {
+            let stale_set: std::collections::HashSet<_> =
+                stale_text_keys.iter().map(|(k, _)| k.clone()).collect();
             let mut candidates: Vec<_> = self
                 .text_cache
                 .iter()
-                .filter(|(_, entry)| entry.last_used_frame != frame_id)
+                .filter(|(k, entry)| entry.last_used_frame != frame_id && !stale_set.contains(*k))
                 .map(|(k, entry)| (k.clone(), entry.image_key, entry.last_used_frame))
                 .collect();
             candidates.sort_by_key(|(_, _, last)| *last);
-            let excess = self.text_cache.len().saturating_sub(MAX_TEXT_CACHE_ENTRIES);
+            let excess = remaining_text.saturating_sub(MAX_TEXT_CACHE_ENTRIES);
             for (k, ik, _) in candidates.into_iter().take(excess) {
-                if !stale_text_keys.iter().any(|(sk, _)| sk == &k) {
-                    stale_text_keys.push((k, ik));
-                }
+                stale_text_keys.push((k, ik));
             }
         }
 

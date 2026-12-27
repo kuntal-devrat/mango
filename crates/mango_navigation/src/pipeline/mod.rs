@@ -145,7 +145,12 @@ fn prepare_document_pipeline_internal(
     let trace = pipeline_trace_enabled();
     let pipeline_started = std::time::Instant::now();
     let stage_started = std::time::Instant::now();
-    let preload_scan = loader.scan_and_preload(&html, &final_url, None);
+    // Avoid a redundant full-HTML preload scan when `IncrementalParser` already produced hints.
+    let preload_scan = if early_hints.is_empty() {
+        loader.scan_and_preload(&html, &final_url, None)
+    } else {
+        mango_net::PreloadScanResult::default()
+    };
     if trace {
         eprintln!(
             "[NAV PIPELINE TRACE] stage=preload_scan elapsed={:?} bytes={} hints={}",

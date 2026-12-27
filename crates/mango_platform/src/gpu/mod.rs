@@ -337,7 +337,7 @@ impl GpuCompositor {
                         std::collections::hash_map::Entry::Occupied(entry) => {
                             let tex = entry.into_mut();
                             if tex.width != tile.width || tex.height != tile.height {
-                                *tex = GpuTexture::new(
+                                let mut new_tex = GpuTexture::new(
                                     &self.device,
                                     &self.queue,
                                     layout,
@@ -347,6 +347,8 @@ impl GpuCompositor {
                                     &tile.pixels,
                                     true,
                                 )?;
+                                new_tex.version = tile.version;
+                                *tex = new_tex;
                             } else if tex.version != tile.version {
                                 tex.upload_pixels(&self.queue, &tile.pixels, true)?;
                                 tex.version = tile.version;
@@ -354,7 +356,7 @@ impl GpuCompositor {
                             tex
                         }
                         std::collections::hash_map::Entry::Vacant(entry) => {
-                            let tex = GpuTexture::new(
+                            let mut tex = GpuTexture::new(
                                 &self.device,
                                 &self.queue,
                                 layout,
@@ -364,6 +366,7 @@ impl GpuCompositor {
                                 &tile.pixels,
                                 true,
                             )?;
+                            tex.version = tile.version;
                             entry.insert(tex)
                         }
                     };
@@ -419,7 +422,7 @@ impl GpuCompositor {
                     std::collections::hash_map::Entry::Occupied(entry) => {
                         let tex = entry.into_mut();
                         if tex.width != lw || tex.height != lh {
-                            *tex = GpuTexture::new(
+                            let mut new_tex = GpuTexture::new(
                                 &self.device,
                                 &self.queue,
                                 layout,
@@ -429,6 +432,8 @@ impl GpuCompositor {
                                 pixels,
                                 false,
                             )?;
+                            new_tex.version = layer.version;
+                            *tex = new_tex;
                         } else if tex.version != layer.version {
                             tex.upload_pixels(&self.queue, pixels, false)?;
                             tex.version = layer.version;
@@ -436,7 +441,7 @@ impl GpuCompositor {
                         tex
                     }
                     std::collections::hash_map::Entry::Vacant(entry) => {
-                        let tex = GpuTexture::new(
+                        let mut tex = GpuTexture::new(
                             &self.device,
                             &self.queue,
                             layout,
@@ -446,6 +451,7 @@ impl GpuCompositor {
                             pixels,
                             false,
                         )?;
+                        tex.version = layer.version;
                         entry.insert(tex)
                     }
                 };
@@ -505,7 +511,7 @@ impl GpuCompositor {
 
             if let Some(tex) = &mut self.chrome_texture {
                 if tex.width != cw || tex.height != ch {
-                    *tex = GpuTexture::new(
+                    let mut new_tex = GpuTexture::new(
                         &self.device,
                         &self.queue,
                         layout,
@@ -515,12 +521,14 @@ impl GpuCompositor {
                         chrome_pixels,
                         false,
                     )?;
+                    new_tex.version = chrome.version;
+                    *tex = new_tex;
                 } else if tex.version != chrome.version {
                     tex.upload_pixels(&self.queue, chrome_pixels, false)?;
                     tex.version = chrome.version;
                 }
             } else {
-                self.chrome_texture = Some(GpuTexture::new(
+                let mut new_tex = GpuTexture::new(
                     &self.device,
                     &self.queue,
                     layout,
@@ -529,7 +537,9 @@ impl GpuCompositor {
                     ch,
                     chrome_pixels,
                     false,
-                )?);
+                )?;
+                new_tex.version = chrome.version;
+                self.chrome_texture = Some(new_tex);
             }
 
             if let Some(tex) = &self.chrome_texture {
@@ -563,7 +573,7 @@ impl GpuCompositor {
 
             if let Some(tex) = &mut self.overlay_texture {
                 if tex.width != ow || tex.height != oh {
-                    *tex = GpuTexture::new(
+                    let mut new_tex = GpuTexture::new(
                         &self.device,
                         &self.queue,
                         layout,
@@ -573,12 +583,14 @@ impl GpuCompositor {
                         overlay_pixels,
                         false,
                     )?;
+                    new_tex.version = overlay.version;
+                    *tex = new_tex;
                 } else if tex.version != overlay.version {
                     tex.upload_pixels(&self.queue, overlay_pixels, false)?;
                     tex.version = overlay.version;
                 }
             } else {
-                self.overlay_texture = Some(GpuTexture::new(
+                let mut new_tex = GpuTexture::new(
                     &self.device,
                     &self.queue,
                     layout,
@@ -587,7 +599,9 @@ impl GpuCompositor {
                     oh,
                     overlay_pixels,
                     false,
-                )?);
+                )?;
+                new_tex.version = overlay.version;
+                self.overlay_texture = Some(new_tex);
             }
 
             if let Some(tex) = &self.overlay_texture {

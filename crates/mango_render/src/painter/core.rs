@@ -493,8 +493,8 @@ fn paint_commands_with_transform_and_clip(
                 y,
                 width,
                 height,
-                src_width: _,
-                src_height: _,
+                src_width,
+                src_height,
                 pixels,
             } => {
                 if !is_identity(transform) {
@@ -507,6 +507,8 @@ fn paint_commands_with_transform_and_clip(
                             (*y + ty).round() as i32,
                             (*width).round() as u32,
                             (*height).round() as u32,
+                            *src_width,
+                            *src_height,
                             pixels,
                             active_clip,
                             active_blend,
@@ -536,6 +538,8 @@ fn paint_commands_with_transform_and_clip(
                     (*y).round() as i32,
                     (*width).round() as u32,
                     (*height).round() as u32,
+                    *src_width,
+                    *src_height,
                     pixels,
                     active_clip,
                     active_blend,

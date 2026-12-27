@@ -297,7 +297,16 @@ pub fn render_svg_resvg(
 
     let scale_x = target_w as f32 / svg_size.width();
     let scale_y = target_h as f32 / svg_size.height();
-    let transform = Transform::from_scale(scale_x, scale_y);
+    let preserve_none = input_xml.contains("preserveAspectRatio=\"none\"")
+        || input_xml.contains("preserveAspectRatio='none'");
+    let transform = if preserve_none {
+        Transform::from_scale(scale_x, scale_y)
+    } else {
+        let scale = scale_x.min(scale_y);
+        let offset_x = (target_w as f32 - svg_size.width() * scale) * 0.5;
+        let offset_y = (target_h as f32 - svg_size.height() * scale) * 0.5;
+        Transform::from_scale(scale, scale).post_translate(offset_x, offset_y)
+    };
 
     resvg::render(&tree, transform, &mut pixmap.as_mut());
 

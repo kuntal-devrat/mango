@@ -213,7 +213,6 @@ impl JsRuntime {
     /// Clears the DOM dirty flag.
     pub fn clear_dom_dirty(&self) {
         *self.dom_dirty.borrow_mut() = false;
-        *self.cached_stylesheets.borrow_mut() = None;
     }
 
     /// Returns console messages captured since the last drain.

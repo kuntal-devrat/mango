@@ -129,6 +129,6 @@ pub fn stream_to_http_response(
         status_text,
         headers,
         version: HttpVersion::Http2,
-        body,
+        body: bytes::Bytes::from(body),
     }
 }

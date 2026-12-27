@@ -220,19 +220,29 @@ pub(crate) fn resolve_value_vars_with_local(
             visited.remove(name);
             resolved
         }
-        Value::List(items) => Some(Value::List(
-            items
-                .iter()
-                .map(|item| {
-                    if value_has_vars(item) {
-                        resolve_value_vars_with_local(item, local_props, inherited_props, visited)
+        Value::List(items) => {
+            if !items.iter().any(value_has_vars) {
+                return None;
+            }
+            Some(Value::List(
+                items
+                    .iter()
+                    .map(|item| {
+                        if value_has_vars(item) {
+                            resolve_value_vars_with_local(
+                                item,
+                                local_props,
+                                inherited_props,
+                                visited,
+                            )
                             .unwrap_or_else(|| item.clone())
-                    } else {
-                        item.clone()
-                    }
-                })
-                .collect(),
-        )),
+                        } else {
+                            item.clone()
+                        }
+                    })
+                    .collect(),
+            ))
+        }
         _ => resolve_value_vars(val, inherited_props, visited),
     }
 }

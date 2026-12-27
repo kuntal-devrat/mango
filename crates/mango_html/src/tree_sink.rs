@@ -82,12 +82,12 @@ impl TreeSink for MangoTreeSink {
         let tag_str = &name.local;
         let mut mango_attrs = Vec::with_capacity(attrs.len());
         for attr in &attrs {
-            let attr_name = if let Some(ref prefix) = attr.name.prefix {
-                format!("{}:{}", prefix, attr.name.local)
+            let attr_atom = if let Some(ref prefix) = attr.name.prefix {
+                Atom::from(format!("{}:{}", prefix, attr.name.local))
             } else {
-                attr.name.local.to_string()
+                Atom::from(&*attr.name.local)
             };
-            mango_attrs.push((Atom::from(attr_name), attr.value.to_string()));
+            mango_attrs.push((attr_atom, attr.value.to_string()));
         }
 
         // Process meta charset / http-equiv
@@ -115,11 +115,12 @@ impl TreeSink for MangoTreeSink {
             }
         }
 
-        let tag_name_clean = if let Some(stripped) = tag_str.strip_prefix("mango_xml_underscore_") {
-            format!("_{stripped}")
-        } else {
-            tag_str.to_string()
-        };
+        let tag_name_clean: std::borrow::Cow<'_, str> =
+            if let Some(stripped) = tag_str.strip_prefix("mango_xml_underscore_") {
+                std::borrow::Cow::Owned(format!("_{stripped}"))
+            } else {
+                std::borrow::Cow::Borrowed(&**tag_str)
+            };
         let element_id =
             doc.create_element_ns(Some(name.ns.as_ref()), &tag_name_clean, mango_attrs);
 
@@ -170,7 +171,7 @@ impl TreeSink for MangoTreeSink {
                 if self.ignored_nodes.borrow().contains(&node_id) {
                     return;
                 }
-                doc.append_child(*parent, node_id);
+                doc.append_fresh_child(*parent, node_id);
             }
             NodeOrText::AppendText(tendril) => {
                 let merged = doc
@@ -187,7 +188,7 @@ impl TreeSink for MangoTreeSink {
                     });
                 if merged.is_none() {
                     let text_id = doc.create_text(&tendril);
-                    doc.append_child(*parent, text_id);
+                    doc.append_fresh_child(*parent, text_id);
                 }
             }
         }
@@ -410,4 +411,38 @@ pub fn parse_xml5ever(xml: &str) -> Document {
         .expect("xml5ever parsing should not fail on in-memory buffers");
     doc.clear_dirty();
     doc
+}
+
+/// Parses an HTML fragment in the context of `(context_tag, context_ns)` per HTML5 §13.4
+/// (so `<tr>`, `<td>`, `<option>`, `<svg>`, `<head>`, etc. parse with proper tree-builder state).
+/// Returns `(document, wrapper_html_root_id)` whose children are the parsed fragment nodes.
+pub fn parse_html_fragment(
+    html: &str,
+    context_tag: &str,
+    context_ns: Option<&str>,
+) -> (Document, NodeId) {
+    let sink = MangoTreeSink::new();
+    let mut opts = html5ever::ParseOpts::default();
+    opts.tree_builder.scripting_enabled = false;
+    let ns = match context_ns {
+        Some("http://www.w3.org/2000/svg") => html5ever::ns!(svg),
+        Some("http://www.w3.org/1998/Math/MathML") => html5ever::ns!(mathml),
+        _ => html5ever::ns!(html),
+    };
+    let local = html5ever::LocalName::from(context_tag.to_ascii_lowercase());
+    let context_name = QualName::new(None, ns, local);
+    let parser = html5ever::parse_fragment(sink, opts, context_name, Vec::new(), false);
+    let mut bytes = html.as_bytes();
+    let mut doc = parser
+        .from_utf8()
+        .read_from(&mut bytes)
+        .expect("HTML5ever fragment parsing should not fail on in-memory buffers");
+    doc.clear_dirty();
+    // html5ever always inserts the fragment nodes as children of the synthetic `<html>` root.
+    let container = doc
+        .children(doc.root())
+        .find(|n| matches!(n.data, NodeData::Element(_)))
+        .map(|n| n.id)
+        .unwrap_or_else(|| doc.root());
+    (doc, container)
 }

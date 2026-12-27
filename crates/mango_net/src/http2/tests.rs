@@ -319,7 +319,7 @@ fn test_http2_stream_to_http_response_synthesis() {
         "application/json"
     );
     assert_eq!(resp.headers.get("x-custom-h2").unwrap(), "active");
-    assert_eq!(resp.body, b"{\"multiplexed\": true}");
+    assert_eq!(resp.body.as_ref(), b"{\"multiplexed\": true}");
 }
 
 #[test]

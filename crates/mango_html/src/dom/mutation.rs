@@ -179,6 +179,43 @@ impl Document {
         Self::DOCUMENT_POSITION_FOLLOWING
     }
 
+    /// Fast-path append for freshly created nodes during HTML/XML tree construction.
+    /// Skips ancestor-cycle walks, subtree-height `Vec` allocations, and dirty-node
+    /// tracking (which the parser clears immediately after finishing). Falls back to
+    /// [`Self::append_child`] if `child` already has a parent.
+    pub(crate) fn append_fresh_child(&mut self, parent: NodeId, child: NodeId) {
+        if self.arena.get(child).and_then(|n| n.parent).is_some()
+            || self.is_document_fragment(child)
+        {
+            self.append_child(parent, child);
+            return;
+        }
+        let prev_last = {
+            let Some(p) = self.arena.get_mut(parent) else {
+                return;
+            };
+            let old_last = p.last_child;
+            p.last_child = Some(child);
+            if p.first_child.is_none() {
+                p.first_child = Some(child);
+            }
+            old_last
+        };
+        if let Some(old_last) = prev_last
+            && let Some(prev) = self.arena.get_mut(old_last)
+        {
+            prev.next_sibling = Some(child);
+        }
+        if let Some(c) = self.arena.get_mut(child) {
+            c.parent = Some(parent);
+            c.prev_sibling = prev_last;
+            c.next_sibling = None;
+        }
+        if self.is_style_node(child) {
+            self.style_version = self.style_version.wrapping_add(1);
+        }
+    }
+
     /// Appends a child node to a parent node.
     ///
     /// Per the DOM spec, appending a `DocumentFragment` moves all of its children

@@ -70,7 +70,7 @@ pub(crate) fn paint_text(
         let h_u32 = text_h.ceil().max(1.0) as u32;
         let mut text_buf = vec![0u32; (w_u32 * h_u32) as usize];
         let local_clip = Rect::new(0.0, 0.0, text_w, text_h);
-        fm.rasterize_text_clipped(
+        fm.rasterize_text_rgba_clipped(
             &mut text_buf,
             w_u32,
             h_u32,

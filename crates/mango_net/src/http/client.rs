@@ -220,7 +220,7 @@ impl HttpClient {
                     "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
                 )
                 .header("Accept-Language", "en-US,en;q=0.9")
-                .header("Accept-Encoding", "gzip, deflate, br")
+                .header("Accept-Encoding", "gzip, br")
                 .header("sec-ch-ua", "\"Google Chrome\";v=\"131\", \"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\"")
                 .header("sec-ch-ua-mobile", "?0")
                 .header("sec-ch-ua-platform", "\"Windows\"")
@@ -322,7 +322,7 @@ impl HttpClient {
         self.record_referrer_policy(url, &headers);
         self.record_alt_svc(url, &headers);
 
-        let body = read_body_capped(response.into_body())?;
+        let body = bytes::Bytes::from(read_body_capped(response.into_body())?);
         let version = crate::http2::HttpVersion::Http11;
 
         Ok(HttpResponse {
@@ -467,7 +467,7 @@ impl HttpClient {
                         "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
                     )
                     .header("Accept-Language", "en-US,en;q=0.9")
-                    .header("Accept-Encoding", "gzip, deflate, br")
+                    .header("Accept-Encoding", "gzip, br")
                     .header(
                         "sec-ch-ua",
                         "\"Google Chrome\";v=\"131\", \"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\"",
@@ -569,13 +569,20 @@ impl HttpClient {
             }
 
             self.record_referrer_policy(&current_url, &headers);
+            self.record_alt_svc(&current_url, &headers);
 
             let is_redirect = matches!(status, 301 | 302 | 303 | 307 | 308);
             if is_redirect && let Some(loc) = headers.get("location") {
-                let _ = read_body_capped(response.into_body());
+                drop(response);
                 let next_url = current_url
                     .resolve(loc)
                     .map_err(|e| NetworkError::InvalidUrl(e.to_string()))?;
+                if !next_url.is_http_or_https() {
+                    return Err(NetworkError::InvalidUrl(format!(
+                        "Blocked redirect to non-HTTP scheme: {}",
+                        next_url.scheme
+                    )));
+                }
 
                 if visited_urls.contains(&next_url.as_str()) {
                     return Err(NetworkError::TooManyRedirects);
@@ -587,7 +594,7 @@ impl HttpClient {
                 continue;
             }
 
-            let body = read_body_streaming(response.into_body(), &mut on_chunk)?;
+            let body = bytes::Bytes::from(read_body_streaming(response.into_body(), &mut on_chunk)?);
 
             return Ok(HttpResponse {
                 final_url: current_url,
@@ -658,7 +665,7 @@ impl HttpClient {
                 "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
             )
             .header("Accept-Language", "en-US,en;q=0.9")
-            .header("Accept-Encoding", "gzip, deflate, br")
+            .header("Accept-Encoding", "gzip, br")
             .header("sec-ch-ua", "\"Google Chrome\";v=\"131\", \"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\"")
             .header("sec-ch-ua-mobile", "?0")
             .header("sec-ch-ua-platform", "\"Windows\"")
@@ -716,7 +723,7 @@ impl HttpClient {
             return self.fetch(&redirect_url);
         }
 
-        let body_bytes = read_body_capped(resp.into_body())?;
+        let body_bytes = bytes::Bytes::from(read_body_capped(resp.into_body())?);
 
         Ok(HttpResponse {
             final_url: url.clone(),
@@ -824,7 +831,7 @@ impl HttpClient {
                         .header("User-Agent", &self.user_agent)
                         .header("Accept", "*/*")
                         .header("Accept-Language", "en-US,en;q=0.9")
-                        .header("Accept-Encoding", "gzip, deflate, br");
+                        .header("Accept-Encoding", "gzip, br");
                     if !has_sec_ch_ua {
                         req = req
                             .header("sec-ch-ua", "\"Google Chrome\";v=\"131\", \"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\"")
@@ -858,7 +865,7 @@ impl HttpClient {
                         .header("User-Agent", &self.user_agent)
                         .header("Accept", "*/*")
                         .header("Accept-Language", "en-US,en;q=0.9")
-                        .header("Accept-Encoding", "gzip, deflate, br");
+                        .header("Accept-Encoding", "gzip, br");
                     if !has_sec_ch_ua {
                         req = req
                             .header("sec-ch-ua", "\"Google Chrome\";v=\"131\", \"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\"")
@@ -953,7 +960,7 @@ impl HttpClient {
                 continue;
             }
 
-            let body_bytes = read_body_capped(resp.into_body())?;
+            let body_bytes = bytes::Bytes::from(read_body_capped(resp.into_body())?);
 
             return Ok(HttpResponse {
                 final_url: current_url,

@@ -20,7 +20,7 @@ fn test_http_response_helpers() {
         status_text: "Moved Permanently".to_string(),
         headers,
         version: crate::http2::HttpVersion::Http11,
-        body: b"Redirecting...".to_vec(),
+        body: bytes::Bytes::from_static(b"Redirecting..."),
     };
 
     assert!(resp.is_redirect());

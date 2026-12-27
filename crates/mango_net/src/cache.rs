@@ -78,14 +78,20 @@ impl CachedResource {
             + 256
     }
 
-    /// Returns the ETag header value if present.
+    /// Returns the ETag header value if present (case-insensitive header name).
     pub fn etag(&self) -> Option<&str> {
-        self.headers.get("etag").map(|s| s.as_str())
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("etag"))
+            .map(|(_, v)| v.as_str())
     }
 
-    /// Returns the Last-Modified header value if present.
+    /// Returns the Last-Modified header value if present (case-insensitive header name).
     pub fn last_modified(&self) -> Option<&str> {
-        self.headers.get("last-modified").map(|s| s.as_str())
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("last-modified"))
+            .map(|(_, v)| v.as_str())
     }
 }
 
@@ -365,22 +371,32 @@ impl ResourceCache {
                 }
             }
 
-            // 2. If still exceeding budget, evict least recently used entries
-            while (inner.total_bytes + new_bytes > self.max_bytes
+            // 2. If still exceeding budget, sort once by LRU sequence (O(N log N) instead of O(N²))
+            //    and evict oldest entries until within both byte and count limits.
+            if (inner.total_bytes + new_bytes > self.max_bytes
                 || inner.entries.len() >= self.max_entries)
                 && !inner.entries.is_empty()
             {
-                let oldest_key = inner
+                let mut candidates: Vec<(String, u64)> = inner
                     .entries
                     .iter()
-                    .min_by_key(|(_, v)| v.access_seq.load(std::sync::atomic::Ordering::Relaxed))
-                    .map(|(k, _)| k.clone());
-                if let Some(k) = oldest_key {
+                    .map(|(k, v)| {
+                        (
+                            k.clone(),
+                            v.access_seq.load(std::sync::atomic::Ordering::Relaxed),
+                        )
+                    })
+                    .collect();
+                candidates.sort_unstable_by_key(|(_, seq)| *seq);
+                for (k, _) in candidates {
+                    if inner.total_bytes + new_bytes <= self.max_bytes
+                        && inner.entries.len() < self.max_entries
+                    {
+                        break;
+                    }
                     if let Some(removed) = inner.entries.remove(&k) {
                         inner.total_bytes = inner.total_bytes.saturating_sub(removed.byte_size());
                     }
-                } else {
-                    break;
                 }
             }
 

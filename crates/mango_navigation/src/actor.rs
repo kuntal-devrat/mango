@@ -429,7 +429,6 @@ impl NavigationActorHandle {
                                 &should_cancel,
                             );
                             if epochs.is_current(tab_id, epoch) {
-                                eprintln!("[DEBUG NAV] sending NavResult::DocumentReady!");
                                 let _ = result_tx.send(NavResult::DocumentReady {
                                     tab_id,
                                     prep,

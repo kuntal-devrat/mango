@@ -221,6 +221,9 @@ impl DocumentResourceScheduler {
         self.records.insert(id, ResourceRecord { event });
         self.report.discovered += 1;
         if priority >= ResourcePriority::Async {
+            if self.low_priority.len() >= 1000 {
+                self.low_priority.pop_front();
+            }
             self.low_priority.push_back(id);
         }
         id

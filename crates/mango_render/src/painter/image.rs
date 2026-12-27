@@ -15,6 +15,8 @@ pub(crate) fn blit_image(
     y: i32,
     img_width: u32,
     img_height: u32,
+    explicit_src_w: u32,
+    explicit_src_h: u32,
     pixels: &[u32],
     clip: Rect,
     blend_mode: mango_css::values::BlendMode,
@@ -24,8 +26,15 @@ pub(crate) fn blit_image(
     let cx2 = ((clip.x() + clip.width()).round() as i32).min(buf_width as i32);
     let cy2 = ((clip.y() + clip.height()).round() as i32).min(buf_height as i32);
 
-    let is_exact = pixels.len() == (img_width * img_height) as usize;
-    let (src_w, src_h) = if is_exact || img_height == 0 || img_width == 0 {
+    let (src_w, src_h) = if explicit_src_w > 0
+        && explicit_src_h > 0
+        && (explicit_src_w as usize).checked_mul(explicit_src_h as usize) == Some(pixels.len())
+    {
+        (explicit_src_w, explicit_src_h)
+    } else if pixels.len() == (img_width as usize).saturating_mul(img_height as usize)
+        || img_height == 0
+        || img_width == 0
+    {
         (img_width, img_height)
     } else {
         let aspect = img_width as f32 / img_height as f32;
@@ -33,6 +42,9 @@ pub(crate) fn blit_image(
         let w = (pixels.len() as u32 / h).max(1);
         (w, h)
     };
+    let is_exact = src_w == img_width
+        && src_h == img_height
+        && pixels.len() == (img_width as usize).saturating_mul(img_height as usize);
 
     let ix_start = (cx1 - x).max(0) as u32;
     let ix_end = (cx2 - x).max(0).min(img_width as i32) as u32;
@@ -111,7 +123,7 @@ pub(crate) fn sample_bilinear(pixels: &[u32], src_w: u32, src_h: u32, sx: f32, s
     let w01 = (1.0 - fx) * fy;
     let w11 = fx * fy;
 
-    let eff_a = |px: u32| -> f32 { ((px >> 24) & 0xFF) as f32 };
+    let eff_a = |px: u32| -> f32 { effective_alpha(px) as f32 };
     let a00 = eff_a(p00);
     let a10 = eff_a(p10);
     let a01 = eff_a(p01);
@@ -119,42 +131,31 @@ pub(crate) fn sample_bilinear(pixels: &[u32], src_w: u32, src_h: u32, sx: f32, s
 
     let a = a00 * w00 + a10 * w10 + a01 * w01 + a11 * w11;
     let out_a = a.clamp(0.0, 255.0).round() as u32;
+    if out_a == 0 {
+        return 0;
+    }
+    let alpha_factor = out_a as f32 / 255.0;
+    let fa00 = a00 / 255.0;
+    let fa10 = a10 / 255.0;
+    let fa01 = a01 / 255.0;
+    let fa11 = a11 / 255.0;
 
-    let has_alpha = a00 > 0.0 || a10 > 0.0 || a01 > 0.0 || a11 > 0.0;
-    let alpha_factor = if has_alpha {
-        if out_a == 0 {
-            return 0;
-        }
-        out_a as f32 / 255.0
-    } else {
-        1.0
-    };
-
-    let r00 = ((p00 >> 16) & 0xFF) as f32 * if has_alpha { a00 / 255.0 } else { 1.0 };
-    let r10 = ((p10 >> 16) & 0xFF) as f32 * if has_alpha { a10 / 255.0 } else { 1.0 };
-    let r01 = ((p01 >> 16) & 0xFF) as f32 * if has_alpha { a01 / 255.0 } else { 1.0 };
-    let r11 = ((p11 >> 16) & 0xFF) as f32 * if has_alpha { a11 / 255.0 } else { 1.0 };
-    let pr = r00 * w00 + r10 * w10 + r01 * w01 + r11 * w11;
-
-    let g00 = ((p00 >> 8) & 0xFF) as f32 * if has_alpha { a00 / 255.0 } else { 1.0 };
-    let g10 = ((p10 >> 8) & 0xFF) as f32 * if has_alpha { a10 / 255.0 } else { 1.0 };
-    let g01 = ((p01 >> 8) & 0xFF) as f32 * if has_alpha { a01 / 255.0 } else { 1.0 };
-    let g11 = ((p11 >> 8) & 0xFF) as f32 * if has_alpha { a11 / 255.0 } else { 1.0 };
-    let pg = g00 * w00 + g10 * w10 + g01 * w01 + g11 * w11;
-
-    let b00 = (p00 & 0xFF) as f32 * if has_alpha { a00 / 255.0 } else { 1.0 };
-    let b10 = (p10 & 0xFF) as f32 * if has_alpha { a10 / 255.0 } else { 1.0 };
-    let b01 = (p01 & 0xFF) as f32 * if has_alpha { a01 / 255.0 } else { 1.0 };
-    let b11 = (p11 & 0xFF) as f32 * if has_alpha { a11 / 255.0 } else { 1.0 };
-    let pb = b00 * w00 + b10 * w10 + b01 * w01 + b11 * w11;
+    let pr = ((p00 >> 16) & 0xFF) as f32 * fa00 * w00
+        + ((p10 >> 16) & 0xFF) as f32 * fa10 * w10
+        + ((p01 >> 16) & 0xFF) as f32 * fa01 * w01
+        + ((p11 >> 16) & 0xFF) as f32 * fa11 * w11;
+    let pg = ((p00 >> 8) & 0xFF) as f32 * fa00 * w00
+        + ((p10 >> 8) & 0xFF) as f32 * fa10 * w10
+        + ((p01 >> 8) & 0xFF) as f32 * fa01 * w01
+        + ((p11 >> 8) & 0xFF) as f32 * fa11 * w11;
+    let pb = (p00 & 0xFF) as f32 * fa00 * w00
+        + (p10 & 0xFF) as f32 * fa10 * w10
+        + (p01 & 0xFF) as f32 * fa01 * w01
+        + (p11 & 0xFF) as f32 * fa11 * w11;
 
     let out_r = ((pr / alpha_factor).clamp(0.0, 255.0).round() as u32).min(255);
     let out_g = ((pg / alpha_factor).clamp(0.0, 255.0).round() as u32).min(255);
     let out_b = ((pb / alpha_factor).clamp(0.0, 255.0).round() as u32).min(255);
 
-    if has_alpha {
-        (out_a << 24) | (out_r << 16) | (out_g << 8) | out_b
-    } else {
-        (out_r << 16) | (out_g << 8) | out_b
-    }
+    (out_a << 24) | (out_r << 16) | (out_g << 8) | out_b
 }

@@ -228,25 +228,25 @@ pub(super) fn collect_text_atoms(
             }
         }
     } else {
-        // Compute UAX #14 soft-break opportunities for non-ASCII text (e.g. CJK, Indic, punctuation).
-        let uax14_breaks: Vec<usize> = if not_break_all && word_break != mango_css::values::WordBreak::KeepAll {
-            unicode_linebreak::linebreaks(text)
-                .filter_map(|(pos, opp)| {
-                    (opp == unicode_linebreak::BreakOpportunity::Allowed && pos > 0 && pos < text.len())
+        // Stream UAX #14 soft-break opportunities for non-ASCII text without heap allocation.
+        let mut uax14_iter = (not_break_all && word_break != mango_css::values::WordBreak::KeepAll)
+            .then(|| {
+                unicode_linebreak::linebreaks(text).filter_map(|(pos, opp)| {
+                    (opp == unicode_linebreak::BreakOpportunity::Allowed
+                        && pos > 0
+                        && pos < text.len())
                         .then_some(pos)
                 })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let mut break_cursor = 0usize;
+            });
+        let mut next_break = uax14_iter.as_mut().and_then(|it| it.next());
 
         for (idx, ch) in text.char_indices() {
-            while break_cursor < uax14_breaks.len() && uax14_breaks[break_cursor] < idx {
-                break_cursor += 1;
+            while let Some(bpos) = next_break
+                && bpos < idx
+            {
+                next_break = uax14_iter.as_mut().and_then(|it| it.next());
             }
-            if break_cursor < uax14_breaks.len()
-                && uax14_breaks[break_cursor] == idx
+            if next_break == Some(idx)
                 && !ch.is_ascii_whitespace()
                 && !is_cjk_closing_punct(ch)
                 && !is_combining_mark(ch)
@@ -262,7 +262,7 @@ pub(super) fn collect_text_atoms(
                     link_frame: current_frame_smol.clone(),
                     owner_inline_id: next_owner_id,
                 });
-                break_cursor += 1;
+                next_break = uax14_iter.as_mut().and_then(|it| it.next());
             }
             if ch == '\u{00AD}' {
                 if style.hyphens() != mango_css::values::Hyphens::None {

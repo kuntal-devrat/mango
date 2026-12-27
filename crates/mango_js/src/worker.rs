@@ -217,19 +217,30 @@ fn has_url_scheme(url: &str) -> bool {
     false
 }
 
-/// Collapses `.` and `..` segments, keeping the leading slash.
+/// Collapses `.` and `..` segments, keeping the leading slash for absolute paths.
 fn remove_dot_segments(path: &str) -> String {
+    let leading_slash = path.starts_with('/');
     let mut segments: Vec<&str> = Vec::new();
     for segment in path.split('/') {
         match segment {
-            "." => {}
+            "" | "." => {}
             ".." => {
                 segments.pop();
             }
             other => segments.push(other),
         }
     }
-    segments.join("/")
+    let joined = segments.join("/");
+    if leading_slash {
+        let trailing_slash = path.ends_with('/') && !joined.is_empty();
+        if trailing_slash {
+            format!("/{joined}/")
+        } else {
+            format!("/{joined}")
+        }
+    } else {
+        joined
+    }
 }
 
 /// Resolves a worker script reference against the creating document's URL.

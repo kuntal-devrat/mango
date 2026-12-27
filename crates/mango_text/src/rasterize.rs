@@ -369,7 +369,6 @@ impl FontManager {
         let is_ascii = text.is_ascii();
         if !is_ascii && text.chars().any(super::shaping::is_complex_char) {
             let runs = super::segmentation::segment_script_runs(text);
-            let mut all_rendered = true;
             for run in runs {
                 if run.script.is_complex() {
                     let font = self.select_font_for_char(family, weight, run.representative_char);
@@ -418,8 +417,71 @@ impl FontManager {
                             cursor_x += glyph.x_advance;
                         }
                     } else {
-                        all_rendered = false;
-                        break;
+                        // Shape fallback only for this failed run instead of re-drawing
+                        // earlier runs from `x` (which caused double-drawing).
+                        let fallback_run = super::shaping::shape_complex_script(run.text);
+                        for ch in fallback_run.chars() {
+                            if ch == '\n' || super::emoji::is_zero_width_or_format(ch) {
+                                continue;
+                            }
+                            if is_emoji_char(ch) {
+                                let emoji = get_or_rasterize_color_emoji(ch, px_size);
+                                let emoji_x = cursor_x;
+                                let emoji_y = y as f32 + ascent - emoji.height as f32;
+                                if is_rgba {
+                                    blit_emoji_px_rgba(
+                                        buffer,
+                                        buf_width,
+                                        &emoji,
+                                        emoji_x,
+                                        emoji_y,
+                                        color.a,
+                                        (cx1, cy1, cx2, cy2),
+                                    );
+                                } else {
+                                    blit_emoji_px(
+                                        buffer,
+                                        buf_width,
+                                        &emoji,
+                                        emoji_x,
+                                        emoji_y,
+                                        color.a,
+                                        (cx1, cy1, cx2, cy2),
+                                    );
+                                }
+                                cursor_x += emoji.width as f32 + letter_spacing;
+                                continue;
+                            }
+                            let font_ch = if primary_font.lookup_glyph_index(ch) != 0 {
+                                primary_font.clone()
+                            } else {
+                                self.select_font_for_char(family, weight, ch)
+                            };
+                            let glyph =
+                                self.get_or_rasterize_glyph(family, weight, &font_ch, ch, px_size);
+                            let metrics = &glyph.metrics;
+                            let bitmap = &glyph.bitmap;
+                            if !bitmap.is_empty() && metrics.width > 0 && metrics.height > 0 {
+                                let glyph_x = cursor_x + metrics.xmin as f32;
+                                let glyph_y = y as f32
+                                    + (ascent - metrics.height as f32 - metrics.ymin as f32).round();
+                                let blit = GlyphBlit {
+                                    metrics,
+                                    bitmap,
+                                    glyph_x,
+                                    glyph_y,
+                                    is_italic,
+                                    color,
+                                    clip_bounds: (cx1, cy1, cx2, cy2),
+                                };
+                                if is_rgba {
+                                    blit_glyph_bitmap_rgba(buffer, buf_width, &blit);
+                                } else {
+                                    blit_glyph_bitmap(buffer, buf_width, &blit);
+                                }
+                            }
+                            cursor_x += metrics.advance_width + letter_spacing;
+                        }
                     }
                 } else {
                     for ch in run.text.chars() {
@@ -427,7 +489,31 @@ impl FontManager {
                             continue;
                         }
                         if is_emoji_char(ch) {
-                            cursor_x += px_size + letter_spacing;
+                            let emoji = get_or_rasterize_color_emoji(ch, px_size);
+                            let emoji_x = cursor_x;
+                            let emoji_y = y as f32 + ascent - emoji.height as f32;
+                            if is_rgba {
+                                blit_emoji_px_rgba(
+                                    buffer,
+                                    buf_width,
+                                    &emoji,
+                                    emoji_x,
+                                    emoji_y,
+                                    color.a,
+                                    (cx1, cy1, cx2, cy2),
+                                );
+                            } else {
+                                blit_emoji_px(
+                                    buffer,
+                                    buf_width,
+                                    &emoji,
+                                    emoji_x,
+                                    emoji_y,
+                                    color.a,
+                                    (cx1, cy1, cx2, cy2),
+                                );
+                            }
+                            cursor_x += emoji.width as f32 + letter_spacing;
                             continue;
                         }
                         let fallback_font;
@@ -466,9 +552,7 @@ impl FontManager {
                     }
                 }
             }
-            if all_rendered {
-                return;
-            }
+            return;
         }
 
         let shaped_text;

@@ -42,31 +42,43 @@ pub fn apply_css_wide_keyword(
         return false;
     };
 
-    let initial = ComputedStyle::default();
-    let prop_lower = prop.to_ascii_lowercase();
+    static INITIAL_STYLE: std::sync::LazyLock<ComputedStyle> =
+        std::sync::LazyLock::new(ComputedStyle::default);
+    let initial: &ComputedStyle = &INITIAL_STYLE;
 
-    // Custom properties: --*
-    if prop_lower.starts_with("--") {
+    // Custom properties (`--*`) are case-sensitive in CSS Custom Properties Level 1.
+    if prop.starts_with("--") {
         let cp = Arc::make_mut(&mut style.custom_properties);
         match kw {
             "inherit" | "unset" => {
                 if let Some(parent) = parent_style {
-                    if let Some(parent_val) = parent.custom_properties.get(&prop_lower) {
-                        cp.insert(prop_lower, parent_val.clone());
+                    if let Some(parent_val) = parent
+                        .local_custom_properties
+                        .get(prop)
+                        .or_else(|| parent.custom_properties.get(prop))
+                    {
+                        cp.insert(prop.to_string(), parent_val.clone());
                     } else {
-                        cp.remove(&prop_lower);
+                        cp.remove(prop);
                     }
                 } else {
-                    cp.remove(&prop_lower);
+                    cp.remove(prop);
                 }
             }
             "initial" | "revert" | "revert-layer" | "revert-rule" => {
-                cp.remove(&prop_lower);
+                cp.remove(prop);
+                style.local_custom_properties.remove(prop);
             }
             _ => {}
         }
         return true;
     }
+
+    let prop_lower: std::borrow::Cow<'_, str> = if prop.bytes().any(|b| b.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(prop.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(prop)
+    };
 
     // CSS Cascading 4 § 7.3: 'all' shorthand resets all properties except direction and unicode-bidi.
     if prop_lower == "all" {
@@ -77,7 +89,7 @@ pub fn apply_css_wide_keyword(
                 *style = initial.clone();
             }
             "inherit" => {
-                let source = parent_style.unwrap_or(&initial);
+                let source = parent_style.unwrap_or(initial);
                 *style = source.clone();
             }
             "unset" | "revert" | "revert-layer" | "revert-rule" => {
@@ -106,9 +118,9 @@ pub fn apply_css_wide_keyword(
     };
 
     let source = if use_parent {
-        parent_style.unwrap_or(&initial)
+        parent_style.unwrap_or(initial)
     } else {
-        &initial
+        initial
     };
 
     copy_single_property(style, source, &prop_lower)

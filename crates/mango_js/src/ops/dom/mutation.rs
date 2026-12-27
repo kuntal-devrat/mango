@@ -170,12 +170,16 @@ pub fn op_mango_append_child(state: &mut OpState, parent: u32, child: u32) -> u3
         Some(d) => d.clone(),
         None => return 0,
     };
-    doc.borrow_mut()
-        .append_child(node_id_from_js(parent), node_id_from_js(child));
+    let style_changed = {
+        let mut d = doc.borrow_mut();
+        let prev_sv = d.style_version;
+        d.append_child(node_id_from_js(parent), node_id_from_js(child));
+        d.style_version != prev_sv
+    };
     if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
         *dirty.borrow_mut() = true;
     }
-    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+    if style_changed && let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
         *cs.borrow_mut() = None;
     }
     child
@@ -187,18 +191,22 @@ pub fn op_mango_remove_child(state: &mut OpState, parent: u32, child: u32) -> u3
         None => return 0,
     };
     let child_id = node_id_from_js(child);
-    let mut doc_ref = doc.borrow_mut();
-    if parent != 0 {
-        let parent_id = node_id_from_js(parent);
-        if doc_ref.get(child_id).and_then(|n| n.parent) != Some(parent_id) {
-            return 0;
+    let style_changed = {
+        let mut doc_ref = doc.borrow_mut();
+        if parent != 0 {
+            let parent_id = node_id_from_js(parent);
+            if doc_ref.get(child_id).and_then(|n| n.parent) != Some(parent_id) {
+                return 0;
+            }
         }
-    }
-    doc_ref.detach(child_id);
+        let prev_sv = doc_ref.style_version;
+        doc_ref.detach(child_id);
+        doc_ref.style_version != prev_sv
+    };
     if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
         *dirty.borrow_mut() = true;
     }
-    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+    if style_changed && let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
         *cs.borrow_mut() = None;
     }
     child
@@ -214,20 +222,24 @@ pub fn op_mango_insert_before(
         Some(d) => d.clone(),
         None => return 0,
     };
-    let mut d = doc.borrow_mut();
-    if ref_child > 0 {
-        let _ = d.insert_before(
-            node_id_from_js(parent),
-            node_id_from_js(new_child),
-            node_id_from_js(ref_child),
-        );
-    } else {
-        d.append_child(node_id_from_js(parent), node_id_from_js(new_child));
-    }
+    let style_changed = {
+        let mut d = doc.borrow_mut();
+        let prev_sv = d.style_version;
+        if ref_child > 0 {
+            let _ = d.insert_before(
+                node_id_from_js(parent),
+                node_id_from_js(new_child),
+                node_id_from_js(ref_child),
+            );
+        } else {
+            d.append_child(node_id_from_js(parent), node_id_from_js(new_child));
+        }
+        d.style_version != prev_sv
+    };
     if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
         *dirty.borrow_mut() = true;
     }
-    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+    if style_changed && let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
         *cs.borrow_mut() = None;
     }
     new_child
@@ -243,21 +255,25 @@ pub fn op_mango_move_before(
         Some(d) => d.clone(),
         None => return 0,
     };
-    let mut d = doc.borrow_mut();
-    let before = if ref_child > 0 {
-        Some(node_id_from_js(ref_child))
-    } else {
-        None
+    let style_changed = {
+        let mut d = doc.borrow_mut();
+        let prev_sv = d.style_version;
+        let before = if ref_child > 0 {
+            Some(node_id_from_js(ref_child))
+        } else {
+            None
+        };
+        if d.move_before(node_id_from_js(parent), node_id_from_js(new_child), before)
+            .is_err()
+        {
+            return 0;
+        }
+        d.style_version != prev_sv
     };
-    if d.move_before(node_id_from_js(parent), node_id_from_js(new_child), before)
-        .is_err()
-    {
-        return 0;
-    }
     if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
         *dirty.borrow_mut() = true;
     }
-    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+    if style_changed && let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
         *cs.borrow_mut() = None;
     }
     new_child
@@ -274,6 +290,7 @@ pub fn op_mango_replace_child(
         None => return 0,
     };
     let mut d = doc.borrow_mut();
+    let prev_sv = d.style_version;
     let res = d.replace_child(
         node_id_from_js(parent),
         node_id_from_js(new_child),
@@ -281,10 +298,14 @@ pub fn op_mango_replace_child(
     );
     match res {
         Ok(ret) => {
+            let style_changed = d.style_version != prev_sv;
+            drop(d);
             if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
                 *dirty.borrow_mut() = true;
             }
-            if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+            if style_changed
+                && let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>()
+            {
                 *cs.borrow_mut() = None;
             }
             node_id_to_js(ret)
@@ -334,6 +355,8 @@ pub fn op_mango_set_text_content(state: &mut OpState, node_id: u32, text: String
     };
     let mut d = doc.borrow_mut();
     let nid = node_id_from_js(node_id);
+    let prev_sv = d.style_version;
+    let is_style = d.is_style_node(nid);
     let children: Vec<NodeId> = d.children(nid).map(|n| n.id).collect();
     for child in children {
         let _ = d.detach_and_recycle_if_unreferenced(child);
@@ -342,10 +365,15 @@ pub fn op_mango_set_text_content(state: &mut OpState, node_id: u32, text: String
         let text_node = d.create_text(&text);
         d.append_child(nid, text_node);
     }
+    if is_style {
+        d.style_version = d.style_version.wrapping_add(1);
+    }
+    let style_changed = d.style_version != prev_sv;
+    drop(d);
     if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
         *dirty.borrow_mut() = true;
     }
-    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+    if style_changed && let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
         *cs.borrow_mut() = None;
     }
 }
@@ -375,16 +403,22 @@ pub fn op_mango_set_inner_html(state: &mut OpState, node_id: u32, html: String) 
         None => return,
     };
     let mut d = doc.borrow_mut();
+    let prev_sv = d.style_version;
     let target = node_id_from_js(node_id);
-    let target_dest = if let Some(NodeData::Element(el)) = d.get(target).map(|n| &n.data) {
-        if el.tag_name.eq_ignore_ascii_case("template") {
-            d.get_or_create_template_contents(target)
+    let (target_dest, context_tag, context_ns) =
+        if let Some(NodeData::Element(el)) = d.get(target).map(|n| &n.data) {
+            let tag = el.tag_name.to_string();
+            let ns = el.namespace.as_deref().map(str::to_string);
+            let dest = if el.tag_name.eq_ignore_ascii_case("template") {
+                d.get_or_create_template_contents(target)
+            } else {
+                target
+            };
+            (dest, tag, ns)
         } else {
-            target
-        }
-    } else {
-        target
-    };
+            (target, "body".to_string(), None)
+        };
+    let is_style_target = context_tag.eq_ignore_ascii_case("style");
 
     let children: Vec<NodeId> = d.children(target_dest).map(|n| n.id).collect();
     for c in children {
@@ -392,16 +426,20 @@ pub fn op_mango_set_inner_html(state: &mut OpState, node_id: u32, html: String) 
     }
 
     if !html.is_empty() {
-        let fragment = mango_html::parse_html(&format!("<html><body>{html}</body></html>"));
-        if let Some(body) = fragment.find_element_by_tag(fragment.root(), "body") {
-            adopt_children(&fragment, body, &mut d, target_dest);
-        }
+        let (fragment, container) =
+            mango_html::parse_html_fragment(&html, &context_tag, context_ns.as_deref());
+        adopt_children(&fragment, container, &mut d, target_dest);
     }
+    if is_style_target {
+        d.style_version = d.style_version.wrapping_add(1);
+    }
+    let style_changed = d.style_version != prev_sv;
+    drop(d);
 
     if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
         *dirty.borrow_mut() = true;
     }
-    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+    if style_changed && let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
         *cs.borrow_mut() = None;
     }
 }
@@ -421,19 +459,30 @@ pub fn op_mango_set_outer_html(state: &mut OpState, node_id: u32, html: String) 
         None => return,
     };
     let mut d = doc.borrow_mut();
+    let prev_sv = d.style_version;
     let target = node_id_from_js(node_id);
     let Some(parent) = d.get(target).and_then(|n| n.parent) else {
         return;
     };
-    let fragment = mango_html::parse_html(&format!("<html><body>{html}</body></html>"));
-    if let Some(body) = fragment.find_element_by_tag(fragment.root(), "body") {
-        adopt_children_before(&fragment, body, &mut d, parent, target);
-    }
+    let (context_tag, context_ns) =
+        if let Some(NodeData::Element(el)) = d.get(parent).map(|n| &n.data) {
+            (
+                el.tag_name.to_string(),
+                el.namespace.as_deref().map(str::to_string),
+            )
+        } else {
+            ("body".to_string(), None)
+        };
+    let (fragment, container) =
+        mango_html::parse_html_fragment(&html, &context_tag, context_ns.as_deref());
+    adopt_children_before(&fragment, container, &mut d, parent, target);
     let _ = d.detach_and_recycle_if_unreferenced(target);
+    let style_changed = d.style_version != prev_sv;
+    drop(d);
     if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
         *dirty.borrow_mut() = true;
     }
-    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+    if style_changed && let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
         *cs.borrow_mut() = None;
     }
 }

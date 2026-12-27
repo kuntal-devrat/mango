@@ -282,13 +282,14 @@ pub fn apply_invert_span(pixels: &mut [u32], factor: f32) {
     }
 }
 
-/// Vectorized opacity filter across a slice of ARGB pixels.
+/// Vectorized opacity filter across a slice of ARGB / legacy RGB pixels.
 pub fn apply_opacity_span(pixels: &mut [u32], factor: f32) {
     let f = factor.clamp(0.0, 1.0);
     let factor_q8 = (f * 256.0).round() as u32;
     for p in pixels.iter_mut() {
         let val = *p;
-        let a = (((val >> 24) & 0xff) * factor_q8) >> 8;
+        let src_a = crate::painter::affine::effective_alpha(val);
+        let a = (src_a * factor_q8) >> 8;
         *p = (a.min(255) << 24) | (val & 0x00ffffff);
     }
 }

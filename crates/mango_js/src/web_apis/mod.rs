@@ -54,8 +54,3 @@ pub const WORKER_WEB_APIS_SHIM: &str = concat!(
     include_str!("js/25_observable.js"),
     include_str!("js/25b_observable_ops.js"),
 );
-
-pub fn build_web_apis_shim(page_url: &str) -> String {
-    let safe_url = page_url.replace('\\', "\\\\").replace('"', "\\\"");
-    WEB_APIS_SHIM_TEMPLATE.replace("__MANGO_PAGE_URL__", &safe_url)
-}

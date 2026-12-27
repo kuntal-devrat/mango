@@ -164,7 +164,7 @@ fn execute_fetch_request(
             status_text: "OK".to_string(),
             headers,
             version: mango_net::http2::HttpVersion::Http11,
-            body,
+            body: body.into(),
         });
     }
 

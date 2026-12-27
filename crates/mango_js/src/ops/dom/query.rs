@@ -144,9 +144,6 @@ pub fn ensure_layout_up_to_date(state: &OpState) {
     if !is_dirty {
         return;
     }
-    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
-        *cs.borrow_mut() = None;
-    }
     let Some(doc) = state.try_borrow::<SharedDocument>() else {
         return;
     };

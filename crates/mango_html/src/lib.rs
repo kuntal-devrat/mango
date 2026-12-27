@@ -31,4 +31,4 @@ pub use entities::{expand_xml_entities, preprocess_xml_underscore_tags};
 pub use incremental::{IncrementalParser, PreloadHint, PreloadHintKind};
 pub use mango_core::Atom;
 pub use tree_builder::parse_html;
-pub use tree_sink::{MangoTreeSink, parse_html5ever};
+pub use tree_sink::{MangoTreeSink, parse_html5ever, parse_html_fragment, parse_xml5ever};

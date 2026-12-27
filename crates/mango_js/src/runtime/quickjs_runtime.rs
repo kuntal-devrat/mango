@@ -751,6 +751,105 @@ impl JsRuntime {
             crate::ops::quickjs_bridge::install_ops(&ctx, op_state.clone())
                 .expect("Failed to install QuickJS ops");
 
+            // Precompile static JS shims once per process into QuickJS bytecode so new
+            // tabs/runtimes deserialize bytecode via JS_ReadObject instead of re-parsing ~1.8 MB.
+            let run_cached_bytecode =
+                |label: &str, code: &str, cache: &std::sync::OnceLock<Vec<u8>>| {
+                    let bytes = cache.get_or_init(|| {
+                        let Ok(compile_rt) = Runtime::new() else {
+                            return Vec::new();
+                        };
+                        let Ok(compile_ctx) = Context::full(&compile_rt) else {
+                            return Vec::new();
+                        };
+                        let Ok(csrc) = std::ffi::CString::new(code) else {
+                            return Vec::new();
+                        };
+                        let Ok(cfile) = std::ffi::CString::new(label) else {
+                            return Vec::new();
+                        };
+                        compile_ctx.with(|cctx| unsafe {
+                            let raw = cctx.as_raw().as_ptr();
+                            let compiled = rquickjs::qjs::JS_Eval(
+                                raw,
+                                csrc.as_ptr(),
+                                csrc.as_bytes().len() as _,
+                                cfile.as_ptr(),
+                                (rquickjs::qjs::JS_EVAL_TYPE_GLOBAL
+                                    | rquickjs::qjs::JS_EVAL_FLAG_COMPILE_ONLY)
+                                    as i32,
+                            );
+                            if rquickjs::qjs::JS_IsException(compiled) {
+                                let exc = rquickjs::qjs::JS_GetException(raw);
+                                rquickjs::qjs::JS_FreeValue(raw, exc);
+                                return Vec::new();
+                            }
+                            let mut size: rquickjs::qjs::size_t = 0;
+                            let ptr = rquickjs::qjs::JS_WriteObject(
+                                raw,
+                                &mut size,
+                                compiled,
+                                rquickjs::qjs::JS_WRITE_OBJ_BYTECODE as i32,
+                            );
+                            rquickjs::qjs::JS_FreeValue(raw, compiled);
+                            if ptr.is_null() || size == 0 {
+                                return Vec::new();
+                            }
+                            let out = std::slice::from_raw_parts(ptr, size as usize).to_vec();
+                            rquickjs::qjs::js_free(raw, ptr.cast());
+                            out
+                        })
+                    });
+
+                    if !bytes.is_empty() {
+                        let res = unsafe {
+                            let raw = ctx.as_raw().as_ptr();
+                            let obj = rquickjs::qjs::JS_ReadObject(
+                                raw,
+                                bytes.as_ptr(),
+                                bytes.len() as _,
+                                rquickjs::qjs::JS_READ_OBJ_BYTECODE as i32,
+                            );
+                            if rquickjs::qjs::JS_IsException(obj) {
+                                Err(rquickjs::CaughtError::from_error(
+                                    &ctx,
+                                    rquickjs::Error::Exception,
+                                ))
+                            } else {
+                                let val = rquickjs::qjs::JS_EvalFunction(raw, obj);
+                                if rquickjs::qjs::JS_IsException(val) {
+                                    let exc_val = rquickjs::Value::from_raw(
+                                        ctx.clone(),
+                                        rquickjs::qjs::JS_GetException(raw),
+                                    );
+                                    Err(rquickjs::CaughtError::Value(exc_val))
+                                } else {
+                                    rquickjs::qjs::JS_FreeValue(raw, val);
+                                    Ok(())
+                                }
+                            }
+                        };
+                        match res {
+                            Ok(()) => return,
+                            Err(e) => {
+                                let msg = format_caught_error(e);
+                                eprintln!("Failed to install {label} (bytecode): {msg}");
+                                panic!("Failed to install {label}: {msg}");
+                            }
+                        }
+                    }
+
+                    let mut opts = EvalOptions::default();
+                    opts.global = true;
+                    opts.strict = false;
+                    opts.filename = Some(label.to_string());
+                    if let Err(e) = ctx.eval_with_options::<(), _>(code, opts).catch(&ctx) {
+                        let msg = format_caught_error(e);
+                        eprintln!("Failed to install {label}: {msg}");
+                        panic!("Failed to install {label}: {msg}");
+                    }
+                };
+
             let run_setup = |label: &str, code: &str| {
                 let mut opts = EvalOptions::default();
                 opts.global = true;
@@ -763,12 +862,22 @@ impl JsRuntime {
                 }
             };
 
-            run_setup("<prelude>", crate::ops::PRELUDE_JS);
-            run_setup("<dom_shim>", crate::dom_bindings::DOM_SHIM);
-            let web_shim = crate::web_apis::build_web_apis_shim(page_url);
-            run_setup("<web_apis>", &web_shim);
+            static PRELUDE_BC: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+            static DOM_SHIM_BC: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+            static WEB_APIS_BC: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
 
+            run_cached_bytecode("<prelude>", crate::ops::PRELUDE_JS, &PRELUDE_BC);
+            run_cached_bytecode("<dom_shim>", crate::dom_bindings::DOM_SHIM, &DOM_SHIM_BC);
             let safe_url = page_url.replace('\\', "\\\\").replace('"', "\\\"");
+            let url_init = format!("globalThis._mangoPageUrl = \"{safe_url}\";");
+            run_setup("<page_url>", &url_init);
+            // Execute the static template directly without cloning/replacing ~1 MB per runtime.
+            run_cached_bytecode(
+                "<web_apis>",
+                crate::web_apis::WEB_APIS_SHIM_TEMPLATE,
+                &WEB_APIS_BC,
+            );
+
             let init_script = format!(
                 r#"if (typeof _mangoSetLocation === 'function') _mangoSetLocation("{safe_url}");
 globalThis.innerWidth = {viewport_width};
@@ -1199,7 +1308,6 @@ if (typeof globalThis.window !== 'undefined') {{
         let dirty = *self.dom_dirty.borrow();
         if dirty {
             *self.dom_dirty.borrow_mut() = false;
-            *self.cached_stylesheets.borrow_mut() = None;
         }
         dirty
     }
@@ -1232,7 +1340,6 @@ if (typeof globalThis.window !== 'undefined') {{
         let dirty = *self.dom_dirty.borrow();
         if dirty {
             *self.dom_dirty.borrow_mut() = false;
-            *self.cached_stylesheets.borrow_mut() = None;
         }
         dirty
     }
@@ -1261,7 +1368,6 @@ if (typeof globalThis.window !== 'undefined') {{
         let dirty = *self.dom_dirty.borrow();
         if dirty {
             *self.dom_dirty.borrow_mut() = false;
-            *self.cached_stylesheets.borrow_mut() = None;
         }
         dirty
     }
@@ -1279,7 +1385,6 @@ if (typeof globalThis.window !== 'undefined') {{
         let dirty = *self.dom_dirty.borrow();
         if dirty {
             *self.dom_dirty.borrow_mut() = false;
-            *self.cached_stylesheets.borrow_mut() = None;
         }
         dirty
     }

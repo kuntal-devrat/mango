@@ -500,9 +500,31 @@ impl CspPolicy {
 
     /// Computes cryptographic hashes of `content` and returns true if any match an allowed hash directive.
     pub fn allows_content_hash(&self, directive: ResourceDirective, content: &[u8]) -> bool {
-        self.allows_hash(directive, SriAlgorithm::Sha256, &sha256(content))
-            || self.allows_hash(directive, SriAlgorithm::Sha384, &sha384(content))
-            || self.allows_hash(directive, SriAlgorithm::Sha512, &sha512(content))
+        let sources = self.sources_for(directive);
+        if sources.is_empty() && self.default_src.is_empty() {
+            return true;
+        }
+        let mut need_256 = false;
+        let mut need_384 = false;
+        let mut need_512 = false;
+        for source in sources {
+            let s = source.trim();
+            if let Some(p) = s.get(..8) {
+                if p.eq_ignore_ascii_case("'sha256-") {
+                    need_256 = true;
+                } else if p.eq_ignore_ascii_case("'sha384-") {
+                    need_384 = true;
+                } else if p.eq_ignore_ascii_case("'sha512-") {
+                    need_512 = true;
+                }
+            }
+        }
+        if !need_256 && !need_384 && !need_512 {
+            return false;
+        }
+        (need_256 && self.allows_hash(directive, SriAlgorithm::Sha256, &sha256(content)))
+            || (need_384 && self.allows_hash(directive, SriAlgorithm::Sha384, &sha384(content)))
+            || (need_512 && self.allows_hash(directive, SriAlgorithm::Sha512, &sha512(content)))
     }
 }
 
