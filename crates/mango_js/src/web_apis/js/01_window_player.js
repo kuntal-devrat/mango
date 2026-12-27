@@ -5,16 +5,155 @@
     globalThis.top    = globalThis;
     globalThis.parent = globalThis;
     globalThis.global = globalThis;
+    globalThis.frameElement = null;
     globalThis.devicePixelRatio = 1;
+
+    globalThis._mangoOriginOfUrl = function(raw, base) {
+        if (!raw) return null;
+        try {
+            var u = base ? new URL(String(raw), String(base)) : new URL(String(raw));
+            if (u.protocol === 'data:' || u.protocol === 'blob:') return { scheme: u.protocol.slice(0, -1), opaque: true };
+            var defPort = u.protocol === 'http:' ? '80' : (u.protocol === 'https:' ? '443' : '');
+            return {
+                scheme: u.protocol.slice(0, -1).toLowerCase(),
+                host: (u.hostname || '').toLowerCase(),
+                port: u.port || defPort,
+                opaque: false
+            };
+        } catch(e) {
+            return null;
+        }
+    };
+
+    globalThis._mangoOriginsEqual = function(a, b) {
+        if (!a || !b || a.opaque || b.opaque) return false;
+        return a.scheme === b.scheme && a.host === b.host && a.port === b.port;
+    };
+
+    globalThis._mangoPolicyAllowsOrigin = function(policyStr, parentUrl, childUrl, isSrcdoc) {
+        if (policyStr === null || policyStr === undefined) return false;
+        var s = String(policyStr).trim();
+        if (!s) return false;
+        var parentOrg = globalThis._mangoOriginOfUrl(parentUrl);
+        var childOrg = isSrcdoc ? parentOrg : globalThis._mangoOriginOfUrl(childUrl, parentUrl);
+        var parts = s.split(';');
+        for (var i = 0; i < parts.length; i++) {
+            var d = parts[i].trim();
+            var eq = d.indexOf('=');
+            if (eq === -1) continue;
+            var k = d.slice(0, eq).trim();
+            var v = d.slice(eq + 1).trim();
+            if (k !== 'allow-origins' || !v) continue;
+            var toks = v.split(/[\s,]+/).filter(Boolean);
+            for (var j = 0; j < toks.length; j++) {
+                var tok = toks[j];
+                var lower = tok.toLowerCase();
+                if (lower === "'none'" || lower === 'none') continue;
+                if (tok === '*') return true;
+                if (lower === "'self'" || lower === 'self') {
+                    if (isSrcdoc) return true;
+                    if (globalThis._mangoOriginsEqual(parentOrg, childOrg)) return true;
+                    continue;
+                }
+                if (!parentOrg || parentOrg.opaque) continue;
+                if (tok.endsWith(':') && tok.indexOf('/') === -1) {
+                    if (parentOrg.scheme === tok.slice(0, -1).toLowerCase()) return true;
+                    continue;
+                }
+                var schemePat = null, rest = tok;
+                var cs = tok.indexOf('://');
+                if (cs !== -1) {
+                    schemePat = tok.slice(0, cs).toLowerCase();
+                    rest = tok.slice(cs + 3);
+                }
+                if (schemePat !== null && parentOrg.scheme !== schemePat) continue;
+                var hp = rest.split(/[/?#]/)[0];
+                var colonIdx = hp.lastIndexOf(':');
+                var hostPat = hp, portPat = null;
+                if (colonIdx !== -1) {
+                    hostPat = hp.slice(0, colonIdx);
+                    portPat = hp.slice(colonIdx + 1);
+                }
+                if (portPat !== null) {
+                    if (portPat !== '*' && parentOrg.port !== portPat) continue;
+                } else if (schemePat !== null) {
+                    var defP = parentOrg.scheme === 'http' ? '80' : (parentOrg.scheme === 'https' ? '443' : '');
+                    if (parentOrg.port !== defP) continue;
+                }
+                var hLow = hostPat.toLowerCase();
+                if (hLow.startsWith('*.')) {
+                    var suf = hLow.slice(2);
+                    if (suf && parentOrg.host.endsWith('.' + suf)) return true;
+                } else if (parentOrg.host === hLow) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return false;
+    };
+
+    globalThis.requestResize = function requestResize() {
+        var ErrCtor = (typeof globalThis.DOMException === 'function') ? globalThis.DOMException : Error;
+        throw new ErrCtor("Failed to execute 'requestResize' on 'Window': Window is not an embedded iframe.", "NotAllowedError");
+    };
+
+    Object.defineProperty(globalThis, 'length', {
+        get: function() {
+            if (typeof document !== 'undefined' && document.querySelectorAll) {
+                return document.querySelectorAll('iframe, frame').length;
+            }
+            return 0;
+        },
+        configurable: true,
+        enumerable: true
+    });
+
+    for (var _fi = 0; _fi < 32; _fi++) {
+        (function(index) {
+            Object.defineProperty(globalThis, index, {
+                get: function() {
+                    if (typeof document !== 'undefined' && document.querySelectorAll) {
+                        var frames = document.querySelectorAll('iframe, frame');
+                        if (frames && index < frames.length) {
+                            return frames[index].contentWindow;
+                        }
+                    }
+                    return undefined;
+                },
+                configurable: true,
+                enumerable: false
+            });
+        })(_fi);
+    }
+
     var _framesProxy = new Proxy(globalThis, {
         get: function(target, prop, receiver) {
-            if (typeof prop === 'string' && /^\d+$/.test(prop)) {
-                var idx = parseInt(prop, 10);
-                if (typeof document !== 'undefined' && document.getElementsByTagName) {
-                    var iframes = document.getElementsByTagName('iframe');
-                    var frameEl = iframes ? (iframes[idx] || (iframes.item && iframes.item(idx))) : null;
-                    if (typeof console !== 'undefined' && console.error) console.error("[DEBUG frames]", "idx:", idx, "iframes len:", iframes ? iframes.length : "null", "frameEl:", frameEl ? frameEl.tagName : "null", "cw:", frameEl ? !!frameEl.contentWindow : "null");
-                    if (frameEl && frameEl.contentWindow) return frameEl.contentWindow;
+            if (typeof prop === 'string') {
+                if (/^\d+$/.test(prop)) {
+                    var idx = parseInt(prop, 10);
+                    if (typeof document !== 'undefined' && document.querySelectorAll) {
+                        var iframes = document.querySelectorAll('iframe, frame');
+                        if (iframes && idx < iframes.length && iframes[idx].contentWindow) {
+                            return iframes[idx].contentWindow;
+                        }
+                    }
+                    return undefined;
+                }
+                if (prop === 'length') {
+                    if (typeof document !== 'undefined' && document.querySelectorAll) {
+                        return document.querySelectorAll('iframe, frame').length;
+                    }
+                    return 0;
+                }
+                if (prop === 'frames' || prop === 'self' || prop === 'window') {
+                    return _framesProxy;
+                }
+                if (typeof document !== 'undefined' && document.querySelector) {
+                    try {
+                        var named = document.querySelector('iframe[name="' + prop + '"], iframe#' + prop + ', frame[name="' + prop + '"], frame#' + prop);
+                        if (named && named.contentWindow) return named.contentWindow;
+                    } catch(e) {}
                 }
             }
             return Reflect.get(target, prop, receiver);
@@ -67,9 +206,12 @@
         };
 
         var DOMException = function DOMException(message, name) {
-            var err = new Error(message || '');
-            this.message = message ? String(message) : '';
-            this.name = name ? String(name) : 'Error';
+            if (!(this instanceof DOMException)) {
+                return new DOMException(message, name);
+            }
+            var err = new Error(message !== undefined ? String(message) : '');
+            this.message = message !== undefined ? String(message) : '';
+            this.name = name !== undefined ? String(name) : 'Error';
             this.code = _DOM_EXCEPTION_CODES[this.name] || 0;
             this.stack = err.stack;
         };
@@ -112,209 +254,6 @@
         globalThis.DOMException = DOMException;
         if (globalThis.window) globalThis.window.DOMException = DOMException;
     }
-
-    // ── 1.1 YouTube / Web Component Player Fallback Defense ──────────────────
-    var _createDummyPlayer = function() {
-        var dp = {
-            addEventListener: function() {},
-            removeEventListener: function() {},
-            getPlayerPromise: function() { return Promise.resolve(dp); },
-            getMainAppPlayerPromise: function() { return Promise.resolve(dp); },
-            getPlayer: function() { return dp; },
-            isReady: function() { return false; },
-            getPlaybackRate: function() { return 1; },
-            setPlaybackRate: function() {},
-            getCurrentTime: function() { return 0; },
-            getDuration: function() { return 0; },
-            getPlayerState: function() { return -1; },
-            getProgressState: function() { return { isAtLiveHead: false }; },
-            getVideoData: function() { return {}; },
-            setSizeStyle: function() {},
-            setSize: function() {},
-            setFauxFullscreen: function() {},
-            updateFullerscreenEduButtonVisibility: function() {},
-            updateFullerscreenEduButtonSubtleModeState: function() {},
-            insertTimelyActionUi: function() {},
-            pauseVideo: function() {},
-            stopVideo: function() {},
-            focusOnPlayer: function() {},
-            syncVolume: function() {},
-            updateShortsPlayerLoop: function() {},
-            movePlayerToVideo: function() {},
-            scrollToVideoThrottle: { fire: function() {} },
-            onPlayerStateChange: function() {},
-            handleGlobalKeyUp: function() {},
-            handleGlobalKeyDown: function() {},
-            loadVideoWithPlayerVars: function() {},
-            loadVideo: function() {},
-            cueVideoByPlayerVars: function() {},
-            sendAbandonmentPing: function() {},
-            mute: function() {},
-            unMute: function() {},
-            toggleSubtitles: function() {},
-            getOption: function() { return null; },
-            seekTo: function() {},
-            stop: function() {},
-            preparePlayer: function() {},
-            play: function() {},
-            pause: function() {},
-            loadVideoWithPlayerResponse: function() {},
-            appendTo: function() {},
-            shouldSendVisibilityState: function() { return false; },
-            getVisibilityState: function() { return 0; },
-            getPresentingPlayerType: function() { return 0; },
-            addCueRange: function() {}
-        };
-        return new Proxy(dp, {
-            get: function(target, prop) {
-                if (prop in target) return target[prop];
-                if (typeof prop === 'string') {
-                    if (prop === 'then') return undefined;
-                    return function() { return dp; };
-                }
-                return undefined;
-            }
-        });
-    };
-    var _dummyPlayer = _createDummyPlayer();
-    var _dummyPlayerPromise = Promise.resolve(_dummyPlayer);
-    _dummyPlayerPromise.getPlayerPromise = function() { return _dummyPlayerPromise; };
-    _dummyPlayerPromise.getMainAppPlayerPromise = function() { return _dummyPlayerPromise; };
-    _dummyPlayerPromise.getPlayer = function() { return _dummyPlayer; };
-    globalThis._dummyPlayer = _dummyPlayer;
-    globalThis._dummyPlayerPromise = _dummyPlayerPromise;
-
-    var _default_kevlar_base = globalThis.default_kevlar_base || {};
-    Object.defineProperty(globalThis, "default_kevlar_base", {
-        configurable: true,
-        enumerable: true,
-        get: function() { return _default_kevlar_base; },
-        set: function(val) {
-            _default_kevlar_base = val;
-            if (val && typeof val === 'object') {
-                var _realX8 = val.X8;
-                Object.defineProperty(val, "X8", {
-                    configurable: true,
-                    enumerable: true,
-                    get: function() { return _realX8; },
-                    set: function(fn) {
-                        _realX8 = function(x) {
-                            try {
-                                var res = fn(x);
-                                return res || _dummyPlayer;
-                            } catch(e) {
-                                return _dummyPlayer;
-                            }
-                        };
-                    }
-                });
-            }
-        }
-    });
-
-    // WeakMap guard against non-object keys (e.g. ShadyDOM ed(null))
-    (function() {
-        if (typeof WeakMap !== 'undefined' && WeakMap.prototype) {
-            var origWeakMapSet = WeakMap.prototype.set;
-            var origWeakMapGet = WeakMap.prototype.get;
-            var origWeakMapHas = WeakMap.prototype.has;
-
-            WeakMap.prototype.set = function(k, v) {
-                if (!k || (typeof k !== 'object' && typeof k !== 'function')) {
-                    return this;
-                }
-                return origWeakMapSet.call(this, k, v);
-            };
-            WeakMap.prototype.get = function(k) {
-                if (!k || (typeof k !== 'object' && typeof k !== 'function')) {
-                    return undefined;
-                }
-                return origWeakMapGet.call(this, k);
-            };
-            WeakMap.prototype.has = function(k) {
-                if (!k || (typeof k !== 'object' && typeof k !== 'function')) {
-                    return false;
-                }
-                return origWeakMapHas.call(this, k);
-            };
-        }
-    })();
-
-    var _origDefineProperty = Object.defineProperty;
-    var _origDefineProperties = Object.defineProperties;
-
-    function _wrapPlayerGetter(prop, desc) {
-        if (!desc) return desc;
-        if (prop === 'showEngagementPanelScrimChanged_' && typeof desc.value === 'function') {
-            var origMethod = desc.value;
-            desc.value = function(x) {
-                try {
-                    return origMethod.call(this, x);
-                } catch(e) {
-                    return;
-                }
-            };
-        }
-        if (prop === 'style' && desc && typeof desc.set === 'function' && !desc.get) {
-            desc.get = function() {
-                return this._style || (this._style = (typeof _createStyleObject === 'function') ? _createStyleObject(this._nodeId) : (typeof globalThis._createStyleObject === 'function') ? globalThis._createStyleObject(this._nodeId) : {});
-            };
-        }
-        if (typeof desc.get !== 'function') return desc;
-        var origGet = desc.get;
-        desc.get = function() {
-            try {
-                var res = origGet.call(this);
-                if ((prop === 'playerApi' || prop === 'mainAppPlayer') && !res) {
-                    return _dummyPlayerPromise;
-                }
-                if ((prop === 'logo' || prop === 'mastheadLogo') && !res) {
-                    return { hidden: true, remove: function(){}, style: {} };
-                }
-                return res;
-            } catch (err) {
-                if (prop === 'playerApi' || prop === 'mainAppPlayer' ||
-                    (err && err.message && (
-                        err.message.indexOf('getPlayerPromise') !== -1 ||
-                        err.message.indexOf('getMainAppPlayerPromise') !== -1
-                    ))) {
-                    return _dummyPlayerPromise;
-                }
-                if (prop === 'logo' || prop === 'mastheadLogo') {
-                    return { hidden: true, remove: function(){}, style: {} };
-                }
-                if (err && err.message && (
-                    err.message.indexOf('reading \'__shady_native_') !== -1 ||
-                    err.message.indexOf('reading "__shady_native_') !== -1
-                )) {
-                    if (prop === 'children' || prop === 'childNodes') return [];
-                    return null;
-                }
-                throw err;
-            }
-        };
-        return desc;
-    }
-
-    Object.defineProperty = function(obj, prop, descriptor) {
-        try {
-            _wrapPlayerGetter(prop, descriptor);
-        } catch(e) {}
-        return _origDefineProperty.call(Object, obj, prop, descriptor);
-    };
-
-    Object.defineProperties = function(obj, props) {
-        if (props && typeof props === 'object') {
-            for (var k in props) {
-                if (Object.prototype.hasOwnProperty.call(props, k)) {
-                    try {
-                        _wrapPlayerGetter(k, props[k]);
-                    } catch(e) {}
-                }
-            }
-        }
-        return _origDefineProperties.call(Object, obj, props);
-    };
 
     // ── 2. location ───────────────────────────────────────────────────────────
     function _parseUrlComponents(urlStr, baseStr) {
@@ -448,6 +387,9 @@
     };
 
     function _updateLocationHref(newHref, triggerNav, isReplace) {
+        if (!newHref || newHref === 'null' || newHref === 'undefined') {
+            return;
+        }
         var parsed = _parseUrlComponents(newHref, _curHref);
         var oldHref = _curHref;
         var oldHash = _locParsed ? _locParsed.hash : '';
@@ -472,11 +414,10 @@
                 var evt = (typeof HashChangeEvent === 'function')
                     ? new HashChangeEvent('hashchange', { oldURL: oldHref, newURL: _curHref })
                     : (typeof Event === 'function' ? new Event('hashchange') : { type: 'hashchange', oldURL: oldHref, newURL: _curHref });
-                if (typeof win.onhashchange === 'function') {
-                    try { win.onhashchange.call(win, evt); } catch(e) {}
-                }
                 if (typeof win.dispatchEvent === 'function') {
                     try { win.dispatchEvent(evt); } catch(e) {}
+                } else if (typeof win.onhashchange === 'function') {
+                    try { win.onhashchange.call(win, evt); } catch(e) {}
                 }
             }
         }
@@ -487,7 +428,9 @@
         constructor: Location,
         get href() { return _locParsed.href; },
         set href(val) {
-            _updateLocationHref(String(val), true, false);
+            if (val !== null && val !== undefined && String(val) !== 'null' && String(val) !== 'undefined') {
+                _updateLocationHref(String(val), true, false);
+            }
         },
         get protocol() { return _locParsed.protocol; },
         set protocol(val) {
@@ -551,10 +494,14 @@
         },
         get origin() { return _locParsed.origin; },
         assign: function(u) {
-            _updateLocationHref(String(u), true, false);
+            if (u !== null && u !== undefined && String(u) !== 'null' && String(u) !== 'undefined') {
+                _updateLocationHref(String(u), true, false);
+            }
         },
         replace: function(u) {
-            _updateLocationHref(String(u), true, true);
+            if (u !== null && u !== undefined && String(u) !== 'null' && String(u) !== 'undefined') {
+                _updateLocationHref(String(u), true, true);
+            }
         },
         reload: function() {
             if (typeof _mangoNavigate === 'function') {

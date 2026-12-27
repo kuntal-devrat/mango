@@ -268,13 +268,23 @@ impl BrowserChrome {
         let final_url = prep.url.clone();
 
         // Check for immediate meta refresh redirect (e.g. <meta http-equiv="refresh" content="0; url=...">)
+        // Guard against infinite self/mutual redirect loops.
+        thread_local! {
+            static META_REFRESH_DEPTH: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+        }
         if let Some((delay, refresh_url)) =
             super::pipeline::check_meta_refresh(&prep.doc, Some(&final_url))
         {
             if delay == 0 && refresh_url != final_url.to_string() {
-                log::info!("Meta refresh redirecting immediately to: {}", refresh_url);
-                self.navigate(&refresh_url);
-                return;
+                let depth = META_REFRESH_DEPTH.with(|d| d.get());
+                if depth < 10 {
+                    META_REFRESH_DEPTH.with(|d| d.set(depth + 1));
+                    log::info!("Meta refresh redirecting immediately to: {}", refresh_url);
+                    self.navigate(&refresh_url);
+                    META_REFRESH_DEPTH.with(|d| d.set(depth));
+                    return;
+                }
+                log::warn!("Meta refresh loop limit (10) reached for: {}", refresh_url);
             }
         }
 
@@ -303,6 +313,8 @@ impl BrowserChrome {
             .clear();
         self.page_display_list = DisplayList::new();
         self.root_box = None;
+        self.pending_image_fetches.clear();
+        mango_layout::containment::clear_containment_state();
         mango_render::trim_transient_caches_after_navigation();
         mango_render::clear_global_svg_symbols();
 
@@ -363,6 +375,39 @@ impl BrowserChrome {
             let final_url_text = final_url.as_str();
             self.apply_async_navigation_state(doc, html, &final_url_text, push_history);
         } else {
+            // Synchronous fallback for headless testing: precache initial <img> sources so
+            // intrinsic dimensions are available before `load` fires.
+            if !image_sources.is_empty() {
+                let precache_start = std::time::Instant::now();
+                let mut seen_imgs = std::collections::HashSet::new();
+                for raw in image_sources.iter().take(16) {
+                    if precache_start.elapsed() > std::time::Duration::from_millis(500) {
+                        break;
+                    }
+                    let src = raw
+                        .trim()
+                        .strip_prefix("url(")
+                        .and_then(|v| v.strip_suffix(')'))
+                        .unwrap_or(raw.trim())
+                        .trim_matches(['\'', '"'])
+                        .trim();
+                    if src.is_empty()
+                        || !seen_imgs.insert(src.to_string())
+                        || mango_render::get_cached_image(src).is_some()
+                    {
+                        continue;
+                    }
+                    if src.starts_with("data:") {
+                        if let Some(decoded) = mango_render::decode_data_uri(src) {
+                            mango_render::cache_image(src, decoded);
+                        }
+                    } else if let Ok(bytes) = self.loader.fetch_image_bytes(&final_url, src)
+                        && let Some(decoded) = mango_render::decode_image_bytes(&bytes)
+                    {
+                        mango_render::cache_image(src, decoded);
+                    }
+                }
+            }
             // Synchronous fallback for headless testing
             self.load_document_internal_with_scripts(
                 doc,

@@ -290,44 +290,22 @@ impl EventLoop {
         self.timers.retain(|_, timer| !timer.cancelled);
     }
 
-    /// Evaluates due tasks and timers on deno_core::JsRuntime.
-    /// Returns `true` if any timer or task fired.
-    pub fn tick_deno(&mut self, runtime: &mut deno_core::JsRuntime) -> bool {
-        // This compatibility entry point must obey the same callback ceiling
-        // as the normal runtime tick; never drain an unbounded task backlog.
-        const MAX_CALLBACKS_PER_TICK: usize = 1;
-        let scripts = self.drain_due_limited(MAX_CALLBACKS_PER_TICK);
-        let mut fired = false;
-        for s in scripts {
-            // This legacy path executes directly on the caller's runtime, so
-            // enforce a per-callback ceiling as well as the batch ceiling.
-            let isolate = runtime.v8_isolate().thread_safe_handle();
-            let (tx, rx) = std::sync::mpsc::channel();
-            let watchdog_isolate = isolate.clone();
-            let watchdog = std::thread::spawn(move || {
-                if rx.recv_timeout(Duration::from_millis(20)).is_err() {
-                    watchdog_isolate.terminate_execution();
-                }
-            });
-            match runtime.execute_script("<event_loop>", s) {
-                Ok(_) => {
-                    fired = true;
-                }
-                Err(e) => {
-                    log::warn!("EventLoop task execution error: {e}");
-                }
-            }
-            let _ = tx.send(());
-            let _ = watchdog.join();
-            isolate.cancel_terminate_execution();
-        }
-        fired
-    }
-
     /// Returns true if there are any pending timers or background tasks.
     pub fn has_pending_timers(&self) -> bool {
         let has_tasks = self.tasks.lock().map(|q| !q.is_empty()).unwrap_or(false);
         has_tasks || self.timers.values().any(|t| !t.cancelled)
+    }
+
+    /// Returns true if any background task is queued or any timer is already due (`fire_at <= now`).
+    pub fn has_due_timers(&self) -> bool {
+        let has_tasks = self.tasks.lock().map(|q| !q.is_empty()).unwrap_or(false);
+        if has_tasks {
+            return true;
+        }
+        let now = Instant::now();
+        self.timers
+            .values()
+            .any(|t| !t.cancelled && t.fire_at <= now)
     }
 
     /// Returns the earliest instant at which a timer or background task needs execution.

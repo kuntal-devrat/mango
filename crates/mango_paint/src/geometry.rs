@@ -123,12 +123,7 @@ pub fn matrix_scale(m: [f32; 6]) -> f32 {
 }
 
 /// Tests whether a point (px, py) lies inside the CSS `clip-path` given the bounding rectangle.
-pub fn is_point_inside_clip_path(
-    clip_path: &ClipPath,
-    bounds: &Rect,
-    px: f32,
-    py: f32,
-) -> bool {
+pub fn is_point_inside_clip_path(clip_path: &ClipPath, bounds: &Rect, px: f32, py: f32) -> bool {
     match clip_path {
         ClipPath::None => true,
         ClipPath::Circle {
@@ -138,7 +133,9 @@ pub fn is_point_inside_clip_path(
         } => {
             let r = match radius {
                 Length::Px(p) => *p,
-                Length::Percent(pct) => (bounds.width().min(bounds.height())) * pct / 100.0,
+                Length::Percent(pct) => {
+                    (bounds.width().hypot(bounds.height()) / std::f32::consts::SQRT_2) * pct / 100.0
+                }
                 _ => 50.0,
             };
             let cx = bounds.x()

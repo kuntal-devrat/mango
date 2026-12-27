@@ -100,6 +100,19 @@ impl AnimationEngine {
         self.active.iter().any(|a| a.node == node && !a.finished)
     }
 
+    /// Checks if `node` has a running OR forwards/both-filled finished animation.
+    #[inline]
+    pub fn has_applied_animation(&self, node: NodeId) -> bool {
+        self.active.iter().any(|a| {
+            a.node == node
+                && (!a.finished
+                    || matches!(
+                        a.spec.fill_mode,
+                        AnimationFillMode::Forwards | AnimationFillMode::Both
+                    ))
+        })
+    }
+
     pub fn set_scroll_timeline(&mut self, timeline: ScrollTimeline) {
         self.scroll_timelines
             .insert(timeline.name.clone(), timeline);
@@ -274,6 +287,26 @@ impl AnimationEngine {
         self.events.extend(new_events);
     }
 
+    /// Computes normalized keyframe progress honoring direction at iteration `iteration_idx`
+    /// and within-iteration fraction `t`.
+    fn directed_progress(iteration_idx: i64, mut t: f32, direction: AnimationDirection) -> f32 {
+        match direction {
+            AnimationDirection::Normal => {}
+            AnimationDirection::Reverse => t = 1.0 - t,
+            AnimationDirection::Alternate => {
+                if iteration_idx % 2 != 0 {
+                    t = 1.0 - t;
+                }
+            }
+            AnimationDirection::AlternateReverse => {
+                if iteration_idx % 2 == 0 {
+                    t = 1.0 - t;
+                }
+            }
+        }
+        t.clamp(0.0, 1.0)
+    }
+
     /// Computes the animation progress for a single active animation, honoring
     /// direction, iteration count, and fill mode. Returns `None` when the
     /// animation contributes nothing at this moment.
@@ -282,10 +315,12 @@ impl AnimationEngine {
         let duration = anim.spec.duration_ms.max(0.0001);
         let elapsed = anim.elapsed_ms;
 
-        // Before the delay elapses, only `backwards`/`both` fill modes apply.
+        // Before the delay elapses, only `backwards`/`both` fill modes apply the first iteration's start.
         if elapsed < delay {
             return match anim.spec.fill_mode {
-                AnimationFillMode::Backwards | AnimationFillMode::Both => Some(0.0),
+                AnimationFillMode::Backwards | AnimationFillMode::Both => {
+                    Some(Self::directed_progress(0, 0.0, anim.spec.direction))
+                }
                 _ => None,
             };
         }
@@ -299,55 +334,33 @@ impl AnimationEngine {
         if finished {
             return match anim.spec.fill_mode {
                 AnimationFillMode::Forwards | AnimationFillMode::Both => {
-                    // Freeze on the final iteration boundary.
-                    let last = match anim.spec.iteration_count {
+                    let count = match anim.spec.iteration_count {
                         AnimationIterationCount::Finite(n) => n.max(0.0),
                         AnimationIterationCount::Infinite => iterations,
                     };
-                    Some(Self::apply_direction(
-                        last.fract() == 0.0 && last > 0.0,
-                        last,
-                        &anim.spec,
-                    ))
+                    if count <= 0.0 {
+                        return Some(Self::directed_progress(0, 0.0, anim.spec.direction));
+                    }
+                    let fract = count.fract();
+                    let (iter_idx, t) = if fract == 0.0 {
+                        ((count as i64) - 1, 1.0)
+                    } else {
+                        (count.floor() as i64, fract)
+                    };
+                    Some(Self::directed_progress(iter_idx, t, anim.spec.direction))
                 }
                 _ => None,
             };
         }
 
-        let complete_iterations = iterations.floor();
-        let mut t = iterations.fract();
-        match anim.spec.direction {
-            AnimationDirection::Normal => {}
-            AnimationDirection::Reverse => t = 1.0 - t,
-            AnimationDirection::Alternate => {
-                if (complete_iterations as i64) % 2 != 0 {
-                    t = 1.0 - t;
-                }
-            }
-            AnimationDirection::AlternateReverse => {
-                if (complete_iterations as i64) % 2 == 0 {
-                    t = 1.0 - t;
-                }
-            }
-        }
+        let complete_iterations = iterations.floor() as i64;
+        let t = iterations.fract();
         let _ = AnimationPlayState::Running;
-        Some(t.clamp(0.0, 1.0))
-    }
-
-    /// Helper that resolves the final progress for fill-forwards at an exact
-    /// iteration boundary (which direction-aware fraction would otherwise erase).
-    fn apply_direction(_at_boundary: bool, iterations: f32, spec: &Animation) -> f32 {
-        match spec.direction {
-            AnimationDirection::Normal | AnimationDirection::Alternate => 1.0,
-            AnimationDirection::Reverse => 0.0,
-            AnimationDirection::AlternateReverse => {
-                if (iterations.max(1.0) as i64) % 2 == 0 {
-                    1.0
-                } else {
-                    0.0
-                }
-            }
-        }
+        Some(Self::directed_progress(
+            complete_iterations,
+            t,
+            anim.spec.direction,
+        ))
     }
 
     /// Applies all animations targeting `node` to `style`, in declaration order.
@@ -481,28 +494,22 @@ impl TransitionEngine {
                 continue;
             }
             let matches_property = |prop: &str| -> bool {
-                if spec.property == "all" || spec.property.eq_ignore_ascii_case(prop) {
+                let sp = spec.property.as_str();
+                if sp.eq_ignore_ascii_case("all") || sp.eq_ignore_ascii_case(prop) {
                     return true;
                 }
-                match spec.property.to_ascii_lowercase().as_str() {
-                    "background" => prop == "background-color",
-                    "border" => {
-                        prop == "border-color" || prop == "border-width" || prop == "border-radius"
-                    }
-                    "border-color" => prop == "border-color",
-                    "border-width" => prop == "border-width",
-                    "border-radius" => prop == "border-radius",
-                    "outline" => {
-                        prop == "outline-width" || prop == "outline-offset" || prop == "color"
-                    }
-                    "margin" => prop == "margin",
-                    "padding" => prop == "padding",
-                    "flex" => prop == "flex-grow" || prop == "flex-shrink" || prop == "flex-basis",
-                    "gap" => prop == "gap",
-                    "inset" => {
-                        prop == "top" || prop == "right" || prop == "bottom" || prop == "left"
-                    }
-                    _ => false,
+                if sp.eq_ignore_ascii_case("background") {
+                    prop == "background-color"
+                } else if sp.eq_ignore_ascii_case("border") {
+                    prop == "border-color" || prop == "border-width" || prop == "border-radius"
+                } else if sp.eq_ignore_ascii_case("outline") {
+                    prop == "outline-width" || prop == "outline-offset" || prop == "color"
+                } else if sp.eq_ignore_ascii_case("flex") {
+                    prop == "flex-grow" || prop == "flex-shrink" || prop == "flex-basis"
+                } else if sp.eq_ignore_ascii_case("inset") {
+                    prop == "top" || prop == "right" || prop == "bottom" || prop == "left"
+                } else {
+                    false
                 }
             };
             for prop in ANIMATABLE_PROPERTIES {
@@ -585,7 +592,11 @@ impl TransitionEngine {
             return base.clone();
         }
         let mut result = base.clone();
-        for t in self.running.iter().filter(|t| t.node == node && !t.finished) {
+        for t in self
+            .running
+            .iter()
+            .filter(|t| t.node == node && !t.finished)
+        {
             result = interpolate_style(&t.from, &t.to, self.blend_factor(t, self.now_ms));
         }
         result
@@ -643,7 +654,23 @@ pub const ANIMATABLE_PROPERTIES: &[&str] = &[
     "outline-width",
     "outline-offset",
     "aspect-ratio",
+    "contain-intrinsic-size",
+    "contain-intrinsic-width",
+    "contain-intrinsic-height",
+    "contain-intrinsic-inline-size",
+    "contain-intrinsic-block-size",
 ];
+
+/// Snapshot of an active CSS `@keyframes` animation for DOM/WAAPI reflection.
+#[derive(Debug, Clone)]
+pub struct CssAnimationSnapshot {
+    pub node_id: u32,
+    pub name: String,
+    pub duration_ms: f32,
+    pub delay_ms: f32,
+    pub elapsed_ms: f32,
+    pub finished: bool,
+}
 
 /// The set of `@keyframes` names plus the transition/animation engines, ready to
 /// be driven by a render loop.
@@ -668,8 +695,16 @@ impl AnimationState {
         self.animations.set_keyframes(collect_keyframes(sheets));
     }
 
-    /// Starts any animations declared by `style` that are not already running.
+    /// Starts any animations declared by `style` that are not already tracked, and prunes removed ones.
     pub fn sync_animations(&mut self, node: NodeId, style: &ComputedStyle) -> bool {
+        self.animations.active.retain(|a| {
+            a.node != node
+                || style.animations().iter().any(|s| {
+                    !s.name.is_empty()
+                        && !s.name.eq_ignore_ascii_case("none")
+                        && s.name == a.spec.name
+                })
+        });
         let mut started = false;
         for spec in style.animations() {
             if spec.name.is_empty() || spec.name.eq_ignore_ascii_case("none") {
@@ -679,7 +714,7 @@ impl AnimationState {
                 .animations
                 .active
                 .iter()
-                .any(|a| a.node == node && a.spec.name == spec.name && !a.finished)
+                .any(|a| a.node == node && a.spec.name == spec.name)
             {
                 continue;
             }
@@ -735,5 +770,72 @@ impl AnimationState {
     #[inline]
     pub fn has_active_work(&self, node: NodeId) -> bool {
         self.animations.has_active_animation(node) || self.transitions.has_active_transition(node)
+    }
+
+    /// Returns true if `node` has any active or forwards-filled animation or transition.
+    #[inline]
+    pub fn has_applied_work(&self, node: NodeId) -> bool {
+        self.animations.has_applied_animation(node) || self.transitions.has_active_transition(node)
+    }
+
+    /// Returns a snapshot of tracked CSS `@keyframes` animations for DOM `getAnimations()`.
+    pub fn snapshot_animations(&self) -> Vec<CssAnimationSnapshot> {
+        self.animations
+            .active
+            .iter()
+            .map(|a| CssAnimationSnapshot {
+                node_id: a.node.raw(),
+                name: a.spec.name.clone(),
+                duration_ms: a.spec.duration_ms,
+                delay_ms: a.spec.delay_ms,
+                elapsed_ms: a.elapsed_ms,
+                finished: a.finished,
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_animation_forwards_and_backwards_direction_progress() {
+        let mk_anim = |dir: AnimationDirection, iter: f32, elapsed: f32| ActiveAnimation {
+            node: NodeId::from_raw(1),
+            spec: Animation {
+                name: "a".to_string(),
+                duration_ms: 100.0,
+                delay_ms: 50.0,
+                iteration_count: AnimationIterationCount::Finite(iter),
+                direction: dir,
+                fill_mode: AnimationFillMode::Both,
+                ..Default::default()
+            },
+            frames: Keyframes {
+                name: "a".to_string(),
+                frames: Vec::new(),
+            },
+            elapsed_ms: elapsed,
+            iterations_done: 0.0,
+            started: false,
+            finished: false,
+        };
+
+        // Even alternate iterations must end at 0.0 (returning to initial frame).
+        assert_eq!(
+            AnimationEngine::progress_for(&mk_anim(AnimationDirection::Alternate, 2.0, 300.0)),
+            Some(0.0)
+        );
+        // Backwards fill with reverse direction starts at 1.0 during delay.
+        assert_eq!(
+            AnimationEngine::progress_for(&mk_anim(AnimationDirection::Reverse, 1.0, 10.0)),
+            Some(1.0)
+        );
+        // Fractional reverse iteration freezes at 1.0 - 0.25 = 0.75.
+        assert_eq!(
+            AnimationEngine::progress_for(&mk_anim(AnimationDirection::Reverse, 0.25, 300.0)),
+            Some(0.75)
+        );
     }
 }

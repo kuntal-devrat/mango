@@ -70,14 +70,22 @@ pub fn build_replaced_element_with_maps(
             .map(|(_, v)| v.as_str())
     };
 
-    // Parse explicit width/height: prefer CSS style if px, otherwise HTML attributes
+    // Presentational `width`/`height` attributes are applied at `Origin::PresentationalHint`
+    // during CSS cascade so `width: revert` / `width: auto` overrides them naturally.
+    // Fall back to attribute parsing only for synthetic nodes (`node_id.is_none()`) built outside DOM cascade.
     let explicit_w: Option<f32> = match styled_node.style.width {
         Length::Px(px) if px > 0.0 => Some(px),
-        _ => get_attr("width").and_then(parse_dimension_attr),
+        _ if styled_node.node_id.is_none() => {
+            get_attr("width").and_then(|s| s.trim().trim_end_matches("px").parse::<f32>().ok())
+        }
+        _ => None,
     };
     let explicit_h: Option<f32> = match styled_node.style.height {
         Length::Px(px) if px > 0.0 => Some(px),
-        _ => get_attr("height").and_then(parse_dimension_attr),
+        _ if styled_node.node_id.is_none() => {
+            get_attr("height").and_then(|s| s.trim().trim_end_matches("px").parse::<f32>().ok())
+        }
+        _ => None,
     };
 
     // Helper to try decoding data URI or getting from cache (including with https: prefix)
@@ -151,8 +159,7 @@ pub fn build_replaced_element_with_maps(
                 .or_else(|| rest.strip_prefix(";utf8,"))
                 .unwrap_or(rest);
             if let Some(b64) = data.strip_prefix(";base64,") {
-                mango_image::base64_decode(b64)
-                    .and_then(|bytes| String::from_utf8(bytes).ok())
+                mango_image::base64_decode(b64).and_then(|bytes| String::from_utf8(bytes).ok())
             } else {
                 Some(mango_image::percent_decode(data))
             }
@@ -564,10 +571,6 @@ pub fn build_svg_replaced_element(styled_node: &StyledNode) -> LayoutBox {
             }
         } else if explicit_h.is_some() && aspect_ratio.is_some() {
             style.width = Length::Px(w);
-        } else {
-            // SVG 1.1 §5.1.2: If the 'width' attribute is not specified,
-            // the effect is as if a value of '100%' were specified.
-            style.width = Length::Percent(100.0);
         }
     }
     if style.height == Length::Auto {
@@ -583,16 +586,7 @@ pub fn build_svg_replaced_element(styled_node: &StyledNode) -> LayoutBox {
         } else if explicit_w.is_some() && aspect_ratio.is_some() {
             style.height = Length::Px(h);
         } else if aspect_ratio.is_some() {
-            // Keep the height auto so the replaced-element sizing algorithm
-            // can derive it from the used width and the SVG viewBox ratio.
-            // A percentage height has no definite basis in the common case
-            // where the containing block's height is auto, and collapses or
-            // loses the intrinsic ratio for responsive inline SVGs.
             style.height = Length::Auto;
-        } else {
-            // SVG 1.1 §5.1.2: If the 'height' attribute is not specified,
-            // the effect is as if a value of '100%' were specified.
-            style.height = Length::Percent(100.0);
         }
     }
 

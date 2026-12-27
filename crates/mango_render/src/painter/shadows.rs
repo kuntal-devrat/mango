@@ -6,7 +6,50 @@ use crate::font::{FontFamily, FontStyle, FontWeight, font_manager};
 use crate::painter::blend::blend_pixel_mode;
 use crate::painter::shapes::{fill_rounded_rect_clipped, intersect_rect, sdf_rounded_rect};
 
-/// Paints a blurred or crisp text shadow using multi-sample proxy blurring.
+/// Performs an in-place separable box blur over an `alpha` mask (`w * h` bytes).
+/// Running 3 passes approximates a Gaussian blur with σ ≈ radius at O(w * h) cost.
+fn box_blur_alpha_3pass(alpha: &mut [u8], w: usize, h: usize, radius: usize) {
+    if w == 0 || h == 0 || radius == 0 || alpha.len() < w.saturating_mul(h) {
+        return;
+    }
+    let mut tmp = vec![0u8; w * h];
+    let window = (radius * 2 + 1) as u32;
+
+    for _ in 0..3 {
+        // Horizontal pass: alpha -> tmp
+        for y in 0..h {
+            let row = y * w;
+            let mut sum = alpha[row] as u32 * (radius as u32 + 1);
+            for dx in 1..=radius {
+                let x = dx.min(w - 1);
+                sum += alpha[row + x] as u32;
+            }
+            for x in 0..w {
+                tmp[row + x] = ((sum + window / 2) / window).min(255) as u8;
+                let add_x = (x + radius + 1).min(w - 1);
+                let sub_x = x.saturating_sub(radius);
+                sum = sum + alpha[row + add_x] as u32 - alpha[row + sub_x] as u32;
+            }
+        }
+        // Vertical pass: tmp -> alpha
+        for x in 0..w {
+            let mut sum = tmp[x] as u32 * (radius as u32 + 1);
+            for dy in 1..=radius {
+                let y = dy.min(h - 1);
+                sum += tmp[y * w + x] as u32;
+            }
+            for y in 0..h {
+                alpha[y * w + x] = ((sum + window / 2) / window).min(255) as u8;
+                let add_y = (y + radius + 1).min(h - 1);
+                let sub_y = y.saturating_sub(radius);
+                sum = sum + tmp[add_y * w + x] as u32 - tmp[sub_y * w + x] as u32;
+            }
+        }
+    }
+}
+
+/// Paints a blurred or crisp text shadow by rasterizing the text once into an alpha mask
+/// and applying a 3-pass separable box blur (Gaussian approximation).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_text_shadow(
     buffer: &mut [u32],
@@ -24,7 +67,7 @@ pub(crate) fn paint_text_shadow(
     letter_spacing: f32,
     active_clip: Rect,
 ) {
-    if color.a == 0 || font_size <= 0.5 || text.is_empty() {
+    if color.a == 0 || font_size <= 0.5 || text.is_empty() || buf_width == 0 || buf_height == 0 {
         return;
     }
     let fm = font_manager();
@@ -45,34 +88,129 @@ pub(crate) fn paint_text_shadow(
             letter_spacing,
             active_clip,
         );
+        return;
+    }
+
+    let box_radius = (blur * 0.5).round().clamp(1.0, 24.0) as usize;
+    let pad = (box_radius as f32 * 3.0).ceil();
+    let (tw, th) = fm.measure_text_with_spacing(text, font_size, weight, family, letter_spacing);
+    let (ascent, descent, _) = fm.font_metrics(family, weight, font_size);
+    let est_h = (ascent + descent).max(th).max(font_size * 1.2);
+    let italic_pad = if matches!(style, FontStyle::Italic | FontStyle::Oblique) {
+        font_size * 0.35
     } else {
-        let radius = (blur * 0.5).clamp(1.0, 6.0);
-        let steps = radius.ceil() as i32;
-        let samples = ((steps * 2 + 1) * (steps * 2 + 1)) as f32;
-        let base_alpha = color.a as f32;
-        let step_alpha = (base_alpha * 1.6 / samples).clamp(4.0, 255.0) as u8;
-        let faded = Color::rgba(color.r, color.g, color.b, step_alpha);
-        for dy in -steps..=steps {
-            for dx in -steps..=steps {
-                let dist = ((dx * dx + dy * dy) as f32).sqrt();
-                if dist > radius + 0.5 {
-                    continue;
-                }
-                fm.rasterize_text_clipped(
-                    buffer,
-                    buf_width,
-                    buf_height,
-                    x as i32 + dx,
-                    y as i32 + dy,
-                    text,
-                    faded,
-                    font_size,
-                    weight,
-                    family,
-                    style,
-                    letter_spacing,
-                    active_clip,
-                );
+        0.0
+    };
+    let text_min_x = x - 4.0 - pad;
+    let text_min_y = y - 4.0 - pad;
+    let text_max_x = x + tw.max(font_size) + italic_pad + 6.0 + pad;
+    let text_max_y = y + est_h + 6.0 + pad;
+
+    // Restrict offscreen mask to the visible clip expanded by blur pad.
+    let clip_x1 = active_clip.x().max(0.0);
+    let clip_y1 = active_clip.y().max(0.0);
+    let clip_x2 = (active_clip.x() + active_clip.width()).min(buf_width as f32);
+    let clip_y2 = (active_clip.y() + active_clip.height()).min(buf_height as f32);
+    if clip_x2 <= clip_x1 || clip_y2 <= clip_y1 {
+        return;
+    }
+
+    let min_x = text_min_x.max(clip_x1 - pad).floor() as i32;
+    let min_y = text_min_y.max(clip_y1 - pad).floor() as i32;
+    let max_x = text_max_x.min(clip_x2 + pad).ceil() as i32;
+    let max_y = text_max_y.min(clip_y2 + pad).ceil() as i32;
+    if max_x <= min_x || max_y <= min_y {
+        return;
+    }
+
+    let mask_w = (max_x - min_x) as usize;
+    let mask_h = (max_y - min_y) as usize;
+    const MAX_MASK_PIXELS: usize = 4 * 1024 * 1024;
+    if mask_w == 0 || mask_h == 0 || mask_w.saturating_mul(mask_h) > MAX_MASK_PIXELS {
+        fm.rasterize_text_clipped(
+            buffer,
+            buf_width,
+            buf_height,
+            x.round() as i32,
+            y.round() as i32,
+            text,
+            color,
+            font_size,
+            weight,
+            family,
+            style,
+            letter_spacing,
+            active_clip,
+        );
+        return;
+    }
+
+    let mut mask_buf = vec![0u32; mask_w * mask_h];
+    let mask_clip = Rect::new(0.0, 0.0, mask_w as f32, mask_h as f32);
+    fm.rasterize_text_rgba_clipped(
+        &mut mask_buf,
+        mask_w as u32,
+        mask_h as u32,
+        x.round() as i32 - min_x,
+        y.round() as i32 - min_y,
+        text,
+        Color::rgba(color.r, color.g, color.b, 255),
+        font_size,
+        weight,
+        family,
+        style,
+        letter_spacing,
+        mask_clip,
+    );
+
+    let mut alpha: Vec<u8> = mask_buf.into_iter().map(|px| (px >> 24) as u8).collect();
+    box_blur_alpha_3pass(&mut alpha, mask_w, mask_h, box_radius);
+
+    let cx1 = clip_x1.floor() as i32;
+    let cy1 = clip_y1.floor() as i32;
+    let cx2 = clip_x2.ceil() as i32;
+    let cy2 = clip_y2.ceil() as i32;
+    let base_a = color.a as u32;
+    let sr = color.r as u32;
+    let sg = color.g as u32;
+    let sb = color.b as u32;
+
+    for my in 0..mask_h {
+        let py = min_y + my as i32;
+        if py < cy1 || py >= cy2 || py < 0 || py >= buf_height as i32 {
+            continue;
+        }
+        let row_dst = (py as u32 * buf_width) as usize;
+        let row_src = my * mask_w;
+        for mx in 0..mask_w {
+            let a = alpha[row_src + mx] as u32;
+            if a == 0 {
+                continue;
+            }
+            let px = min_x + mx as i32;
+            if px < cx1 || px >= cx2 || px < 0 || px >= buf_width as i32 {
+                continue;
+            }
+            let eff_a = (a * base_a + 127) / 255;
+            if eff_a == 0 {
+                continue;
+            }
+            let idx = row_dst + px as usize;
+            if idx >= buffer.len() {
+                continue;
+            }
+            if eff_a == 255 {
+                buffer[idx] = color.to_rgb_u32();
+            } else {
+                let inv_a = 255 - eff_a;
+                let bg = buffer[idx];
+                let bg_r = (bg >> 16) & 0xFF;
+                let bg_g = (bg >> 8) & 0xFF;
+                let bg_b = bg & 0xFF;
+                let r = ((sr * eff_a + bg_r * inv_a + 127) / 255).min(255);
+                let g = ((sg * eff_a + bg_g * inv_a + 127) / 255).min(255);
+                let b = ((sb * eff_a + bg_b * inv_a + 127) / 255).min(255);
+                buffer[idx] = (r << 16) | (g << 8) | b;
             }
         }
     }

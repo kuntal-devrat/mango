@@ -28,7 +28,10 @@ pub fn track_min_size(
             container_height,
         ),
         GridTrackSize::Fr(_) => 0.0,
-        GridTrackSize::Auto | GridTrackSize::MinContent | GridTrackSize::MaxContent => 0.0,
+        GridTrackSize::Auto
+        | GridTrackSize::MinContent
+        | GridTrackSize::MaxContent
+        | GridTrackSize::FitContent(_) => 0.0,
         GridTrackSize::Subgrid => 0.0,
         GridTrackSize::RepeatAutoFill(inner) => track_min_size(
             inner,
@@ -207,11 +210,7 @@ pub fn child_intrinsic_width(child: &LayoutBox, font_size: f32, is_min: bool) ->
                 let ls = s.letter_spacing().to_px(s.font_size, s.root_font_size, 0.0);
                 (w, f, ls)
             } else {
-                (
-                    FontWeight::Regular,
-                    FontFamily::SansSerif,
-                    0.0,
-                )
+                (FontWeight::Regular, FontFamily::SansSerif, 0.0)
             };
             if is_min {
                 // Min-content: longest single word

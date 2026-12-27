@@ -338,7 +338,8 @@
         port.postMessage = function(data, transfer) {
             if (this._closed) return;
             if (typeof _mangoSharedWorkerPost === 'function') {
-                _mangoSharedWorkerPost(portId, JSON.stringify(data));
+                var payload = JSON.stringify(data);
+                _mangoSharedWorkerPost(portId, payload === undefined ? 'null' : payload);
             } else {
                 origPostMessage.call(port, data, transfer);
             }

@@ -581,12 +581,15 @@ fn test_import_stylesheet_chaining_and_inline_style() {
 
     browser.navigate("https://example.com/app/index.html");
 
-    // Verify both imported stylesheets (base.css and theme.css) were fetched into cached_stylesheets
+    // Verify both imported stylesheets (base.css and theme.css) were fetched into imported_stylesheet_texts
+    let imported = &browser.active_document().imported_stylesheet_texts;
     assert_eq!(
-        browser.cached_stylesheets().len(),
+        imported.len(),
         2,
         "Should have loaded base.css and theme.css via @import chain"
     );
+    assert!(imported.contains_key("https://example.com/app/css/theme.css"));
+    assert!(imported.contains_key("https://example.com/app/css/base.css"));
 
     let dl = browser.build_display_list((1024, 768));
     let has_card_bg = dl.iter().any(|cmd| match cmd {

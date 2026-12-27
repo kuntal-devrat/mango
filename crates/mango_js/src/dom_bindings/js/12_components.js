@@ -166,8 +166,14 @@
         return child;
     };
     document.removeChild = function(child) {
+        if (typeof _defaultRemoveChild === 'function') {
+            return _defaultRemoveChild(document, child);
+        }
         var childId = (typeof child === 'object' && child !== null && child._nodeId !== undefined) ? child._nodeId : child;
         var childObj = _wrapElement(childId);
+        if (childObj && typeof globalThis !== 'undefined' && typeof globalThis._notifyNodeIteratorsPreRemove === 'function') {
+            globalThis._notifyNodeIteratorsPreRemove(childObj);
+        }
         _removeChild(0, childId);
         if (childObj) {
             _invokeDisconnectedCallback(childObj);
@@ -443,9 +449,9 @@
         if (target._childNodes) target._childNodes = [];
         if (isDocument) {
             target._documentElement = null;
-            target.documentElement = null;
             target._doctype = null;
-            target.doctype = null;
+            try { delete target.documentElement; } catch(e) {}
+            try { delete target.doctype; } catch(e) {}
         }
 
         // 7. Insert new children into target
@@ -467,12 +473,12 @@
                 target._childNodes.push(newKid);
             }
             if (isDocument) {
-                if (newKid.nodeType === 1 && !target.documentElement) {
+                try { delete target.documentElement; } catch(e) {}
+                try { delete target.doctype; } catch(e) {}
+                if (newKid.nodeType === 1 && !target._documentElement) {
                     target._documentElement = newKid;
-                    target.documentElement = newKid;
-                } else if (newKid.nodeType === 10 && !target.doctype) {
+                } else if (newKid.nodeType === 10 && !target._doctype) {
                     target._doctype = newKid;
-                    target.doctype = newKid;
                 }
             }
             if (newKid.isConnected) {

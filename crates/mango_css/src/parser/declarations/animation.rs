@@ -111,11 +111,12 @@ pub fn parse_transition_animation_property(
             let trimmed = group_str.trim();
             if let Some(tf) = crate::values::parse_timing_function(trimmed) {
                 timings.push(Value::TimingFunction(tf));
-            } else if trimmed.starts_with("linear(") && trimmed.ends_with(')') {
-                timings.push(Value::Keyword(trimmed.to_string()));
-            } else if (trimmed.starts_with("cubic-bezier(") || trimmed.starts_with("steps("))
-                && trimmed.ends_with(')')
-                && (trimmed.contains("calc(") || trimmed.contains("sign(") || trimmed.contains("sibling-"))
+            } else if trimmed.ends_with(')')
+                && (trimmed.starts_with("linear(")
+                    || ((trimmed.starts_with("cubic-bezier(") || trimmed.starts_with("steps("))
+                        && (trimmed.contains("calc(")
+                            || trimmed.contains("sign(")
+                            || trimmed.contains("sibling-"))))
             {
                 timings.push(Value::Keyword(trimmed.to_string()));
             } else {

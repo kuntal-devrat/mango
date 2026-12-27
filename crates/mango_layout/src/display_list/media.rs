@@ -113,28 +113,20 @@ pub(crate) fn paint_media(
             }
             if let Some(img) = mango_image::decode_data_uri(trimmed) {
                 return Some(
-                    mango_image::get_or_resize_cached(
-                        trimmed, &img, target_w, target_h,
-                    )
-                    .pixels,
+                    mango_image::get_or_resize_cached(trimmed, &img, target_w, target_h).pixels,
                 );
             }
             if let Some(img) = mango_image::get_cached_image(trimmed) {
                 return Some(
-                    mango_image::get_or_resize_cached(
-                        trimmed, &img, target_w, target_h,
-                    )
-                    .pixels,
+                    mango_image::get_or_resize_cached(trimmed, &img, target_w, target_h).pixels,
                 );
             }
             if trimmed.starts_with("//") {
                 let https_url = format!("https:{trimmed}");
                 if let Some(img) = mango_image::get_cached_image(&https_url) {
                     return Some(
-                        mango_image::get_or_resize_cached(
-                            &https_url, &img, target_w, target_h,
-                        )
-                        .pixels,
+                        mango_image::get_or_resize_cached(&https_url, &img, target_w, target_h)
+                            .pixels,
                     );
                 }
             }
@@ -170,10 +162,7 @@ pub(crate) fn paint_media(
             };
             let cache_key = box_node.get_attribute("src").unwrap_or("");
             if !cache_key.is_empty() {
-                mango_image::get_or_resize_cached(
-                    cache_key, &img, target_w, target_h,
-                )
-                .pixels
+                mango_image::get_or_resize_cached(cache_key, &img, target_w, target_h).pixels
             } else {
                 img.resize(target_w, target_h).pixels
             }

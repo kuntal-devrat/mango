@@ -153,6 +153,13 @@ pub trait CascadePropertyMap {
 pub struct CascadedDeclarations<'a> {
     pub entries: smallvec::SmallVec<[(smol_str::SmolStr, Cow<'a, Value>); 24]>,
     pub important: smallvec::SmallVec<[smol_str::SmolStr; 4]>,
+    pub preshint: smallvec::SmallVec<[smol_str::SmolStr; 4]>,
+}
+
+impl<'a> Default for CascadedDeclarations<'a> {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl<'a> CascadedDeclarations<'a> {
@@ -161,6 +168,7 @@ impl<'a> CascadedDeclarations<'a> {
         Self {
             entries: smallvec::SmallVec::new(),
             important: smallvec::SmallVec::new(),
+            preshint: smallvec::SmallVec::new(),
         }
     }
 
@@ -185,6 +193,13 @@ impl<'a> CascadedDeclarations<'a> {
     #[inline]
     pub fn is_important(&self, name: &str) -> bool {
         self.important
+            .iter()
+            .any(|k| k.as_str().eq_ignore_ascii_case(name))
+    }
+
+    #[inline]
+    pub fn is_preshint(&self, name: &str) -> bool {
+        self.preshint
             .iter()
             .any(|k| k.as_str().eq_ignore_ascii_case(name))
     }
@@ -265,6 +280,16 @@ pub struct IndexedRule<'a> {
     pub layer_path: Arc<[u32]>,
     pub scope_chain: Arc<[ScopeDef<'a>]>,
     pub expanded_declarations: Arc<[Declaration]>,
+    /// 64-bit ancestor bitmask for single-instruction candidate rule rejection (Chromium parity).
+    pub ancestor_bloom_mask: u64,
+}
+
+/// Maps a 32-bit identifier hash to a 64-bit Bloom filter mask with two set bits.
+#[inline]
+pub fn bloom_mask_u64(hash: u32) -> u64 {
+    let bit1 = 1u64 << (hash & 63);
+    let bit2 = 1u64 << ((hash >> 6) & 63);
+    bit1 | bit2
 }
 
 /// A registered CSS property declaration (from `@property`).
@@ -298,6 +323,7 @@ pub struct IndexedContainerRule<'a> {
     pub expanded_declarations: Arc<[Declaration]>,
     pub layer_path: Arc<[u32]>,
     pub scope_chain: Arc<[ScopeDef<'a>]>,
+    pub ancestor_bloom_mask: u64,
 }
 
 /// A candidate key selector extracted from compound or :is()/:where() selectors.

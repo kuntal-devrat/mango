@@ -18,6 +18,169 @@ pub use font::{FontFamily, FontStyle, FontWeight, TextDecoration};
 pub use geometry::*;
 pub use layer::LayerPromotionReason;
 
+/// Shared geometry descriptor for border painting, `corner-shape`, `border-shape`,
+/// and `background-clip: border-area`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BorderClipGeometry {
+    pub border_box: Rect,
+    pub padding_box: Rect,
+    pub content_box: Rect,
+    pub margin_box: Rect,
+    pub widths: BorderWidths,
+    pub radii: [f32; 4],
+    pub styles: [mango_css::values::BorderStyle; 4],
+    pub corner_shapes: [mango_css::values::CornerShape; 4],
+    pub border_shape: Option<mango_css::values::BorderShape>,
+}
+
+impl BorderClipGeometry {
+    /// Resolves a CSS `<geometry-box>` to its `Rect` on this element.
+    pub fn resolve_geometry_box(&self, gb: mango_css::values::GeometryBox) -> Rect {
+        use mango_css::values::GeometryBox;
+        match gb {
+            GeometryBox::BorderBox => self.border_box,
+            GeometryBox::PaddingBox => self.padding_box,
+            GeometryBox::ContentBox => self.content_box,
+            GeometryBox::MarginBox => self.margin_box,
+            GeometryBox::HalfBorderBox => Rect::new(
+                (self.border_box.x() + self.padding_box.x()) * 0.5,
+                (self.border_box.y() + self.padding_box.y()) * 0.5,
+                (self.border_box.width() + self.padding_box.width()) * 0.5,
+                (self.border_box.height() + self.padding_box.height()) * 0.5,
+            ),
+        }
+    }
+
+    /// Computes average active stroke width used by single-shape `border-shape`.
+    pub fn border_shape_stroke_width(&self) -> f32 {
+        use mango_css::values::BorderStyle;
+        let sides = [
+            (self.widths.top, self.styles[0]),
+            (self.widths.right, self.styles[1]),
+            (self.widths.bottom, self.styles[2]),
+            (self.widths.left, self.styles[3]),
+        ];
+        let mut sum = 0.0f32;
+        let mut count = 0usize;
+        for (w, st) in sides {
+            if w > 0.0 && !matches!(st, BorderStyle::None | BorderStyle::Hidden) {
+                sum += w;
+                count += 1;
+            }
+        }
+        if count > 0 { sum / count as f32 } else { 0.0 }
+    }
+
+    /// Computes conservative bounding rect covering `border-box` and any `border-shape` overflow.
+    pub fn mask_bounds(&self) -> Rect {
+        use mango_css::values::{ClipPath, Length};
+        let Some(bs) = &self.border_shape else {
+            return self.border_box;
+        };
+        let mut min_x = self.border_box.x();
+        let mut min_y = self.border_box.y();
+        let mut max_x = self.border_box.right();
+        let mut max_y = self.border_box.bottom();
+        let stroke_pad = if bs.inner.is_none() {
+            self.border_shape_stroke_width() * 0.5 + 2.0
+        } else {
+            2.0
+        };
+        let resolve_axis = |len: Length, axis: f32| -> f32 {
+            match len {
+                Length::Percent(p) => (p / 100.0) * axis,
+                _ => len.to_px_with_viewport(16.0, 16.0, axis, axis),
+            }
+        };
+        let mut expand_shape = |shape: &ClipPath, r: Rect| match shape {
+            ClipPath::Polygon(pts) => {
+                for (lx, ly) in pts {
+                    let x = r.x() + resolve_axis(*lx, r.width());
+                    let y = r.y() + resolve_axis(*ly, r.height());
+                    min_x = min_x.min(x - stroke_pad);
+                    max_x = max_x.max(x + stroke_pad);
+                    min_y = min_y.min(y - stroke_pad);
+                    max_y = max_y.max(y + stroke_pad);
+                }
+            }
+            ClipPath::Circle {
+                radius,
+                center_x,
+                center_y,
+            } => {
+                let cx = r.x() + resolve_axis(*center_x, r.width());
+                let cy = r.y() + resolve_axis(*center_y, r.height());
+                let rad = match *radius {
+                    Length::Percent(p) => {
+                        (p / 100.0) * (r.width().hypot(r.height()) / std::f32::consts::SQRT_2)
+                    }
+                    other => other.to_px_with_viewport(16.0, 16.0, r.width(), r.height()),
+                } + stroke_pad;
+                min_x = min_x.min(cx - rad);
+                max_x = max_x.max(cx + rad);
+                min_y = min_y.min(cy - rad);
+                max_y = max_y.max(cy + rad);
+            }
+            ClipPath::Ellipse {
+                radius_x,
+                radius_y,
+                center_x,
+                center_y,
+            } => {
+                let cx = r.x() + resolve_axis(*center_x, r.width());
+                let cy = r.y() + resolve_axis(*center_y, r.height());
+                let rx = resolve_axis(*radius_x, r.width()) + stroke_pad;
+                let ry = resolve_axis(*radius_y, r.height()) + stroke_pad;
+                min_x = min_x.min(cx - rx);
+                max_x = max_x.max(cx + rx);
+                min_y = min_y.min(cy - ry);
+                max_y = max_y.max(cy + ry);
+            }
+            ClipPath::Inset { .. } => {
+                min_x = min_x.min(r.x() - stroke_pad);
+                max_x = max_x.max(r.right() + stroke_pad);
+                min_y = min_y.min(r.y() - stroke_pad);
+                max_y = max_y.max(r.bottom() + stroke_pad);
+            }
+            ClipPath::None | ClipPath::Url(_) => {}
+        };
+        expand_shape(&bs.outer, self.resolve_geometry_box(bs.outer_box));
+        if let Some(inner) = &bs.inner {
+            expand_shape(inner, self.resolve_geometry_box(bs.inner_box));
+        }
+        Rect::new(
+            min_x,
+            min_y,
+            (max_x - min_x).max(0.0),
+            (max_y - min_y).max(0.0),
+        )
+    }
+}
+
+/// Text run geometry rasterized into a `ShapeMaskMode::BorderAreaUnionText` glyph mask.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClipTextRun {
+    pub text: Atom,
+    pub x: f32,
+    pub y: f32,
+    pub font_size: f32,
+    pub weight: FontWeight,
+    pub family: FontFamily,
+    pub style: FontStyle,
+    pub letter_spacing: f32,
+}
+
+/// Which region [`DisplayCommand::PushShapeMask`] clips against.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ShapeMaskMode {
+    BorderBox,
+    PaddingBox,
+    ContentBox,
+    BorderArea,
+    BorderAreaUnionText { runs: Vec<ClipTextRun> },
+    BorderShapeOuter,
+}
+
 /// A single paint command in the display list.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DisplayCommand {
@@ -163,6 +326,22 @@ pub enum DisplayCommand {
     /// Pop the top clip path.
     PopClipPath,
 
+    /// Draw a styled border supporting non-solid border styles, `corner-shape`, and `border-shape`.
+    DrawStyledBorder {
+        geometry: Box<BorderClipGeometry>,
+        color: Color,
+        side_colors: [Color; 4],
+    },
+
+    /// Push a superellipse / border-area / border-shape / union-text mask layer.
+    PushShapeMask {
+        geometry: Box<BorderClipGeometry>,
+        mode: ShapeMaskMode,
+    },
+
+    /// Pop and composite the active shape mask layer.
+    PopShapeMask,
+
     /// Draw a 9-slice scaled border image around a rectangle.
     DrawBorderImage {
         rect: Rect,
@@ -190,6 +369,22 @@ pub enum DisplayCommand {
         y: f32,
         gradient: Box<mango_css::values::Gradient>,
         gradient_rect: Rect,
+        font_size: f32,
+        weight: FontWeight,
+        family: FontFamily,
+        style: FontStyle,
+        decoration: TextDecoration,
+        letter_spacing: f32,
+    },
+
+    /// Draw text clipped to layered/blended/image background commands (used for `background-clip: text`).
+    DrawTextClipped {
+        text: Atom,
+        x: f32,
+        y: f32,
+        bg_rect: Rect,
+        bg_commands: Box<Vec<DisplayCommand>>,
+        fg_color: Color,
         font_size: f32,
         weight: FontWeight,
         family: FontFamily,
@@ -353,24 +548,38 @@ impl DisplayCommand {
                 font_size,
                 letter_spacing,
                 ..
+            }
+            | DisplayCommand::DrawTextClipped {
+                text,
+                x,
+                y,
+                font_size,
+                letter_spacing,
+                ..
             } => {
                 let glyphs = text.chars().count() as f32;
-                let approx_w = glyphs * *font_size * 0.6 + glyphs * *letter_spacing;
-                Some(Rect::new(*x, *y, approx_w, *font_size * 1.2))
+                // Wide glyphs (CJK, emoji, bold 'W'/'M') can reach ~1.3x font_size.
+                let approx_w = glyphs * (*font_size * 1.3 + letter_spacing.max(0.0));
+                Some(Rect::new(*x, *y, approx_w, *font_size * 1.4))
             }
-            DisplayCommand::PushClip { rect }
-            | DisplayCommand::PushClipRoundedRect { rect, .. }
-            | DisplayCommand::PushFilter { rect, .. }
-            | DisplayCommand::PushBackdropFilter { rect, .. }
-            | DisplayCommand::PushClipPath { rect, .. } => Some(*rect),
-            DisplayCommand::PopClip
+            // Never return culling bounds for Push* state commands so off-clip culling
+            // cannot skip a Push* without skipping its matching Pop*.
+            DisplayCommand::PushClip { .. }
+            | DisplayCommand::PushClipRoundedRect { .. }
+            | DisplayCommand::PushFilter { .. }
+            | DisplayCommand::PushBackdropFilter { .. }
+            | DisplayCommand::PushClipPath { .. }
+            | DisplayCommand::PopClip
             | DisplayCommand::PushTransform { .. }
             | DisplayCommand::PopTransform
             | DisplayCommand::PopFilter
             | DisplayCommand::PopBackdropFilter
             | DisplayCommand::PushBlendMode { .. }
             | DisplayCommand::PopBlendMode
-            | DisplayCommand::PopClipPath => None,
+            | DisplayCommand::PopClipPath
+            | DisplayCommand::PushShapeMask { .. }
+            | DisplayCommand::PopShapeMask => None,
+            DisplayCommand::DrawStyledBorder { geometry, .. } => Some(geometry.mask_bounds()),
         }
     }
 }
@@ -454,12 +663,13 @@ impl DisplayListDiff {
         let mut damage: Option<Rect> = None;
         let mut union_damage = |rect_opt: Option<Rect>| {
             if let Some(r) = rect_opt
-                && !r.is_empty() {
-                    damage = match damage {
-                        None => Some(r),
-                        Some(cur) => Some(cur.union_non_empty(&r)),
-                    };
-                }
+                && !r.is_empty()
+            {
+                damage = match damage {
+                    None => Some(r),
+                    Some(cur) => Some(cur.union_non_empty(&r)),
+                };
+            }
         };
 
         // Old commands that were removed/replaced contribute to damage
@@ -519,6 +729,17 @@ impl DisplayList {
         Self {
             commands: Vec::new(),
         }
+    }
+
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            commands: Vec::with_capacity(capacity),
+        }
+    }
+
+    /// Reserves capacity for at least `additional` more commands.
+    pub fn reserve(&mut self, additional: usize) {
+        self.commands.reserve(additional);
     }
 
     /// Adds a command to the display list.

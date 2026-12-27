@@ -37,11 +37,6 @@ impl BrowserChrome {
         self.style_index_cache = None;
         self.style_index_version = u64::MAX;
         self.style_index_viewport = (0, 0);
-        self.styled_tree_cache = None;
-        self.styled_tree_dom_version = u64::MAX;
-        self.styled_tree_structure_version = u64::MAX;
-        self.styled_tree_style_version = u64::MAX;
-        self.styled_tree_viewport = (0, 0);
         if let Some(ref renderer) = self.renderer_actor {
             renderer.set_visibility(false);
         }

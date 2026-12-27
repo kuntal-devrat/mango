@@ -3,8 +3,8 @@
 use super::super::*;
 use super::{attr, hit_control};
 use mango_html::dom::NodeId;
-use mango_platform::input::{KeyEvent, KeyState, MangoKey, MouseButton};
 use mango_paint::DisplayCommand;
+use mango_platform::input::{KeyEvent, KeyState, MangoKey, MouseButton};
 use mango_render::get_cached_image;
 
 #[test]
@@ -696,29 +696,51 @@ fn test_bfcache_instant_restoration() {
 
 #[test]
 fn test_github_avatar_fetch_and_caching() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind local test server");
+    let addr = listener.local_addr().unwrap();
+    let png_bytes: &'static [u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8,
+        0xCF, 0xC0, 0xF0, 0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0x00, 0x00,
+        0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let server = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                png_bytes.len()
+            );
+            let _ = stream.write_all(header.as_bytes());
+            let _ = stream.write_all(png_bytes);
+            let _ = stream.flush();
+        }
+    });
+
     let mut browser = BrowserChrome::new(1024, 768);
-    let avatar_url = "https://avatars.githubusercontent.com/u/5430905?s=60&v=4";
-    if get_cached_image(avatar_url).is_some() {
-        return;
-    }
-    let base = Url::parse("https://github.com/rust-lang/rust").unwrap();
-    browser.queue_image_backlog(vec![avatar_url.to_string()], base);
+    let avatar_url = format!("http://{}/avatar.png", addr);
+    let base = Url::parse(&format!("http://{}/", addr)).unwrap();
+    browser.queue_image_backlog(vec![avatar_url.clone()], base);
     assert!(browser.has_pending_image_fetches());
 
     let mut drained = false;
-    for _ in 0..200 {
-        if browser.drain_pending_images() {
+    for _ in 0..100 {
+        if browser.drain_pending_images() && get_cached_image(&avatar_url).is_some() {
             drained = true;
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    if drained {
-        assert!(
-            get_cached_image(avatar_url).is_some(),
-            "avatar image must be present in image cache"
-        );
-    }
+    let _ = server.join();
+    assert!(
+        drained && get_cached_image(&avatar_url).is_some(),
+        "avatar image must be fetched from local HTTP server and cached"
+    );
 }
 
 #[test]

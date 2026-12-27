@@ -194,13 +194,25 @@ impl HistoryStore {
                 .map_err(|e| format!("Failed to create history directory: {e}"))?;
         }
 
-        let temp_path = PathBuf::from(format!("{}.tmp", path.to_string_lossy()));
+        let temp_path = PathBuf::from(format!(
+            "{}.{}.tmp",
+            path.to_string_lossy(),
+            std::process::id()
+        ));
         {
             let file = File::create(&temp_path)
                 .map_err(|e| format!("Failed to create temp history file: {e}"))?;
-            let writer = BufWriter::new(file);
-            serde_json::to_writer_pretty(writer, self)
+            let mut writer = BufWriter::new(file);
+            serde_json::to_writer_pretty(&mut writer, self)
                 .map_err(|e| format!("Failed to serialize history: {e}"))?;
+            use std::io::Write;
+            writer
+                .flush()
+                .map_err(|e| format!("Failed to flush history file: {e}"))?;
+            writer
+                .get_ref()
+                .sync_all()
+                .map_err(|e| format!("Failed to sync history file: {e}"))?;
         }
 
         fs::rename(&temp_path, path).map_err(|e| format!("Failed to persist history file: {e}"))?;

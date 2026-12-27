@@ -9,7 +9,7 @@ pub mod timeline;
 #[cfg(test)]
 mod tests;
 
-pub use engine::{AnimationEngine, AnimationState, TransitionEngine};
+pub use engine::{AnimationEngine, AnimationState, CssAnimationSnapshot, TransitionEngine};
 pub use events::{AnimationEvent, AnimationEventKind, TransitionEvent};
 pub use interpolation::{
     interpolate_color, interpolate_gradient, interpolate_length, interpolate_style,

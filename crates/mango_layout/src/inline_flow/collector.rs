@@ -9,11 +9,7 @@ use crate::dimensions::Dimensions;
 use crate::float::FloatContext;
 
 use super::atom::{InlineAtom, InlineAtomKind};
-use super::metrics::measure_text_width_with_style_and_spacing;
-use super::shaping::{
-    font_family_for, font_weight_for, is_cjk_char, is_cjk_closing_punct, is_cjk_opening_punct,
-    is_combining_mark, used_line_height,
-};
+use super::shaping::{font_family_for, font_weight_for, used_line_height};
 
 fn reset_box_for_layout(b: &mut LayoutBox) {
     b.dimensions.content.origin = Point::ZERO;
@@ -41,10 +37,12 @@ pub(crate) fn collect_inline_atoms(
         container_height,
         None,
         None,
+        None,
         active_bidi_override,
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_inline_atoms_internal(
     box_node: &LayoutBox,
     out: &mut Vec<InlineAtom>,
@@ -54,6 +52,7 @@ fn collect_inline_atoms_internal(
     container_height: f32,
     owner_inline_id: Option<mango_html::dom::NodeId>,
     positioned_inline_style: Option<&Arc<ComputedStyle>>,
+    clip_text_style: Option<&Arc<ComputedStyle>>,
     active_bidi_override: Option<mango_css::values::UnicodeBidi>,
 ) {
     let next_owner_id = if box_node.box_type == BoxType::InlineNode {
@@ -71,6 +70,27 @@ fn collect_inline_atoms_internal(
         box_node.style.as_ref()
     } else {
         positioned_inline_style
+    };
+    let next_clip_style = if box_node.is_out_of_flow() {
+        None
+    } else if box_node.box_type == BoxType::InlineNode
+        && box_node.style.as_ref().is_some_and(|s| {
+            s.is_visible()
+                && (s.background_clip == mango_css::values::BackgroundClip::Text
+                    || s.background_layers
+                        .iter()
+                        .any(|l| l.clip == mango_css::values::BackgroundClip::Text))
+                && (s.background_color.a > 0
+                    || s.background_image.is_some()
+                    || s.background_gradient().is_some()
+                    || s.background_layers
+                        .iter()
+                        .any(|l| l.gradient.is_some() || l.image.is_some()))
+        })
+    {
+        box_node.style.as_ref()
+    } else {
+        clip_text_style
     };
 
     let mut style = box_node
@@ -113,6 +133,28 @@ fn collect_inline_atoms_internal(
             merged.unicode_bidi = bidi_override;
             style = Arc::new(merged);
         }
+    }
+    if matches!(box_node.box_type, BoxType::TextNode(_))
+        && let Some(clip_st) = next_clip_style
+    {
+        let mut merged = (*style).clone();
+        merged.background_clip = clip_st.background_clip;
+        merged.background_color = clip_st.background_color;
+        merged.background_image = clip_st.background_image.clone();
+        if !clip_st.background_layers.is_empty() {
+            merged.background_layers = clip_st.background_layers.clone();
+        }
+        if let Some(grad) = clip_st.background_gradient() {
+            merged.rare_box_mut().background_gradient = Some(grad.clone());
+        }
+        if clip_st.background_blend_mode() != mango_css::values::BlendMode::Normal {
+            merged.rare_box_mut().background_blend_mode = clip_st.background_blend_mode();
+        }
+        if !clip_st.background_blend_modes().is_empty() {
+            merged.rare_box_mut().background_blend_modes =
+                clip_st.background_blend_modes().to_vec();
+        }
+        style = Arc::new(merged);
     }
     if style.float != mango_css::values::Float::None {
         let box_clone = box_node.clone();
@@ -186,309 +228,15 @@ fn collect_inline_atoms_internal(
 
     match &box_node.box_type {
         BoxType::TextNode(raw_text) => {
-            let font_size = style.font_size;
-            let weight = font_weight_for(&style);
-            let family = font_family_for(&style);
-            let line_height = used_line_height(&style, family, weight);
-
-            // Most page text uses `text-transform: none`. Keep that path
-            // borrowed; allocating a String per DOM text node adds up on
-            // documents with thousands of small inline runs.
-            let transformed_text = match style.text_transform {
-                mango_css::values::TextTransform::None => {
-                    std::borrow::Cow::Borrowed(raw_text.as_str())
-                }
-                _ => std::borrow::Cow::Owned(style.text_transform.apply(raw_text)),
-            };
-            let shaped_text = if transformed_text
-                .chars()
-                .any(crate::shaping::is_complex_char)
-            {
-                std::borrow::Cow::Owned(crate::shaping::shape_complex_script(&transformed_text))
-            } else {
-                transformed_text
-            };
-            let text = &shaped_text;
-            let ws = style.white_space;
-            let preserve_spaces = matches!(
-                ws,
-                mango_css::values::WhiteSpace::Pre
-                    | mango_css::values::WhiteSpace::PreWrap
-                    | mango_css::values::WhiteSpace::BreakSpaces
+            super::text_atoms::collect_text_atoms(
+                raw_text.as_str(),
+                &style,
+                out,
+                container_width,
+                &current_link_smol,
+                &current_frame_smol,
+                next_owner_id,
             );
-            let preserve_newlines = matches!(
-                ws,
-                mango_css::values::WhiteSpace::Pre
-                    | mango_css::values::WhiteSpace::PreWrap
-                    | mango_css::values::WhiteSpace::PreLine
-                    | mango_css::values::WhiteSpace::BreakSpaces
-            );
-            let letter_spacing_px = style
-                .letter_spacing()
-                .to_px(font_size, 16.0, container_width);
-            let word_spacing_px = style.word_spacing().to_px(font_size, 16.0, container_width);
-
-            let push_word = |word: String, out: &mut Vec<InlineAtom>| {
-                if word.is_empty() {
-                    return;
-                }
-                if style.word_break() == mango_css::values::WordBreak::BreakAll {
-                    for g in unicode_segmentation::UnicodeSegmentation::graphemes(word.as_str(), true) {
-                        let w = measure_text_width_with_style_and_spacing(
-                            g,
-                            font_size,
-                            weight,
-                            family,
-                            letter_spacing_px,
-                        );
-                        out.push(InlineAtom {
-                            kind: InlineAtomKind::Text {
-                                text: g.into(),
-                                is_space: false,
-                            },
-                            style: style.clone(),
-                            width: w,
-                            height: line_height,
-                            link_target: current_link_smol.clone(),
-                            link_frame: current_frame_smol.clone(),
-                            owner_inline_id: next_owner_id,
-                        });
-                    }
-                } else {
-                    let w = measure_text_width_with_style_and_spacing(
-                        &word,
-                        font_size,
-                        weight,
-                        family,
-                        letter_spacing_px,
-                    );
-                    out.push(InlineAtom {
-                        kind: InlineAtomKind::Text {
-                            text: word.into(),
-                            is_space: false,
-                        },
-                        style: style.clone(),
-                        width: w,
-                        height: line_height,
-                        link_target: current_link_smol.clone(),
-                        link_frame: current_frame_smol.clone(),
-                        owner_inline_id: next_owner_id,
-                    });
-                }
-            };
-
-            let mut current_word = String::new();
-            for ch in text.chars() {
-                if ch == '\u{00AD}' {
-                    if style.hyphens() != mango_css::values::Hyphens::None {
-                        push_word(std::mem::take(&mut current_word), out);
-                        out.push(InlineAtom {
-                            kind: InlineAtomKind::SoftHyphen,
-                            style: style.clone(),
-                            width: 0.0,
-                            height: 0.0,
-                            link_target: current_link_smol.clone(),
-                            link_frame: current_frame_smol.clone(),
-                            owner_inline_id: next_owner_id,
-                        });
-                    }
-                    continue;
-                } else if ch == '\u{200B}' {
-                    push_word(std::mem::take(&mut current_word), out);
-                    out.push(InlineAtom {
-                        kind: InlineAtomKind::WordBreakOpportunity,
-                        style: style.clone(),
-                        width: 0.0,
-                        height: 0.0,
-                        link_target: current_link_smol.clone(),
-                        link_frame: current_frame_smol.clone(),
-                        owner_inline_id: next_owner_id,
-                    });
-                } else if ch == '\n' {
-                    push_word(std::mem::take(&mut current_word), out);
-                    if preserve_newlines {
-                        out.push(InlineAtom {
-                            kind: InlineAtomKind::LineBreak { is_br: false },
-                            style: style.clone(),
-                            width: 0.0,
-                            height: line_height,
-                            link_target: current_link_smol.clone(),
-                            link_frame: current_frame_smol.clone(),
-                            owner_inline_id: next_owner_id,
-                        });
-                    } else if out
-                        .iter()
-                        .rev()
-                        .find(|a| !matches!(a.kind, InlineAtomKind::OutOfFlow(_)))
-                        .map(|a| !a.is_space())
-                        .unwrap_or(true)
-                    {
-                        let space_w = (measure_text_width_with_style_and_spacing(
-                            " ",
-                            font_size,
-                            weight,
-                            family,
-                            letter_spacing_px,
-                        ) + word_spacing_px)
-                            .max(0.0);
-                        out.push(InlineAtom {
-                            kind: InlineAtomKind::Text {
-                                text: " ".into(),
-                                is_space: true,
-                            },
-                            style: style.clone(),
-                            width: space_w,
-                            height: line_height,
-                            link_target: current_link_smol.clone(),
-                            link_frame: current_frame_smol.clone(),
-                            owner_inline_id: next_owner_id,
-                        });
-                    }
-                } else if ch.is_ascii_whitespace() {
-                    push_word(std::mem::take(&mut current_word), out);
-                    if ws == mango_css::values::WhiteSpace::BreakSpaces {
-                        let space_char = if ch == '\t' { "    " } else { " " };
-                        let space_w = (measure_text_width_with_style_and_spacing(
-                            space_char,
-                            font_size,
-                            weight,
-                            family,
-                            letter_spacing_px,
-                        ) + word_spacing_px)
-                            .max(0.0);
-                        out.push(InlineAtom {
-                            kind: InlineAtomKind::Text {
-                                text: space_char.into(),
-                                is_space: true,
-                            },
-                            style: style.clone(),
-                            width: space_w,
-                            height: line_height,
-                            link_target: current_link_smol.clone(),
-                            link_frame: current_frame_smol.clone(),
-                            owner_inline_id: next_owner_id,
-                        });
-                    } else if preserve_spaces
-                        || out
-                            .iter()
-                            .rev()
-                            .find(|a| !matches!(a.kind, InlineAtomKind::OutOfFlow(_)))
-                            .map(|a| {
-                                !a.is_space() && !matches!(a.kind, InlineAtomKind::LineBreak { .. })
-                            })
-                            .unwrap_or(false)
-                    {
-                        let space_char = if ch == '\t' { "    " } else { " " };
-                        let space_w = (measure_text_width_with_style_and_spacing(
-                            space_char,
-                            font_size,
-                            weight,
-                            family,
-                            letter_spacing_px,
-                        ) + word_spacing_px)
-                            .max(0.0);
-                        out.push(InlineAtom {
-                            kind: InlineAtomKind::Text {
-                                text: space_char.into(),
-                                is_space: true,
-                            },
-                            style: style.clone(),
-                            width: space_w,
-                            height: line_height,
-                            link_target: current_link_smol.clone(),
-                            link_frame: current_frame_smol.clone(),
-                            owner_inline_id: next_owner_id,
-                        });
-                    }
-                } else if is_cjk_closing_punct(ch)
-                    && style.word_break() != mango_css::values::WordBreak::BreakAll
-                {
-                    // CJK closing punctuation cannot begin a line. Attach to current word or previous atom if possible.
-                    if !current_word.is_empty() {
-                        current_word.push(ch);
-                        push_word(std::mem::take(&mut current_word), out);
-                    } else if let Some(last_atom) = out.last_mut() {
-                        if let InlineAtomKind::Text { text, is_space } = &mut last_atom.kind {
-                            if !*is_space {
-                                *text = format!("{}{}", text, ch).into();
-                                last_atom.width = measure_text_width_with_style_and_spacing(
-                                    text,
-                                    font_size,
-                                    weight,
-                                    family,
-                                    letter_spacing_px,
-                                );
-                            } else {
-                                current_word.push(ch);
-                            }
-                        } else {
-                            current_word.push(ch);
-                        }
-                    } else {
-                        current_word.push(ch);
-                    }
-                } else if is_cjk_opening_punct(ch)
-                    && style.word_break() != mango_css::values::WordBreak::BreakAll
-                {
-                    // CJK opening punctuation cannot end a line. It must attach to the following character.
-                    if !current_word.is_empty() && !current_word.chars().all(is_cjk_opening_punct) {
-                        push_word(std::mem::take(&mut current_word), out);
-                    }
-                    current_word.push(ch);
-                } else if is_cjk_char(ch)
-                    && style.word_break() != mango_css::values::WordBreak::KeepAll
-                    && style.word_break() != mango_css::values::WordBreak::BreakAll
-                {
-                    // In CJK scripts (Chinese, Japanese, Korean), characters break across lines freely.
-                    if !current_word.is_empty() && !current_word.chars().all(is_cjk_opening_punct) {
-                        push_word(std::mem::take(&mut current_word), out);
-                    }
-                    current_word.push(ch);
-                    push_word(std::mem::take(&mut current_word), out);
-                } else if crate::shaping::is_thai_char(ch)
-                    && style.word_break() != mango_css::values::WordBreak::KeepAll
-                {
-                    let is_syllable_boundary = if let Some(prev) = current_word.chars().last() {
-                        matches!(ch, '\u{0E40}'..='\u{0E44}')
-                            || (matches!(ch, '\u{0E01}'..='\u{0E2E}')
-                                && (matches!(prev, '\u{0E30}'..='\u{0E3A}' | '\u{0E47}'..='\u{0E4E}')))
-                    } else {
-                        false
-                    };
-                    if is_syllable_boundary {
-                        push_word(std::mem::take(&mut current_word), out);
-                    }
-                    current_word.push(ch);
-                } else if is_combining_mark(ch) {
-                    // Combining marks must attach to the current word or previous atom
-                    if !current_word.is_empty() {
-                        current_word.push(ch);
-                    } else if let Some(last_atom) = out.last_mut() {
-                        if let InlineAtomKind::Text { text, is_space } = &mut last_atom.kind {
-                            if !*is_space {
-                                *text = format!("{}{}", text, ch).into();
-                                last_atom.width = measure_text_width_with_style_and_spacing(
-                                    text,
-                                    font_size,
-                                    weight,
-                                    family,
-                                    letter_spacing_px,
-                                );
-                            } else {
-                                current_word.push(ch);
-                            }
-                        } else {
-                            current_word.push(ch);
-                        }
-                    } else {
-                        current_word.push(ch);
-                    }
-                } else {
-                    current_word.push(ch);
-                }
-            }
-
-            push_word(current_word, out);
         }
 
         BoxType::InlineNode
@@ -545,6 +293,7 @@ fn collect_inline_atoms_internal(
                     container_height,
                     next_owner_id,
                     next_pos_style,
+                    next_clip_style,
                     current_bidi_override,
                 );
             }
@@ -568,7 +317,8 @@ fn collect_inline_atoms_internal(
                     link_frame: current_frame_smol.clone(),
                     owner_inline_id: next_owner_id,
                 });
-            } else if box_node.children.is_empty() && lead_spacing <= 0.0 && next_owner_id.is_some() {
+            } else if box_node.children.is_empty() && lead_spacing <= 0.0 && next_owner_id.is_some()
+            {
                 let mut empty_box = box_node.clone();
                 empty_box.dimensions.content.size.width = 0.0;
                 empty_box.dimensions.content.size.height = 0.0;

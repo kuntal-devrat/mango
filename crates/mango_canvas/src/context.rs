@@ -5,6 +5,8 @@ use tiny_skia::{Color as SkiaColor, LineCap, LineJoin, PathBuilder, Pixmap, Tran
 
 use super::state::{CanvasState, parse_canvas_font};
 
+const MAX_CANVAS_PIXELS: usize = 16 * 1024 * 1024;
+
 /// Backing store for an HTML5 `<canvas>` 2D rendering context.
 pub struct Canvas2D {
     pub(crate) width: u32,
@@ -22,6 +24,10 @@ impl Canvas2D {
     pub fn new(width: u32, height: u32) -> Option<Self> {
         let w = width.max(1);
         let h = height.max(1);
+        let pixel_count = (w as usize).checked_mul(h as usize)?;
+        if pixel_count > MAX_CANVAS_PIXELS || pixel_count.checked_mul(4).is_none() {
+            return None;
+        }
         let mut pixmap = Pixmap::new(w, h)?;
         pixmap.fill(SkiaColor::TRANSPARENT);
         Some(Self {
@@ -52,6 +58,12 @@ impl Canvas2D {
     pub fn resize(&mut self, width: u32, height: u32) {
         let w = width.max(1);
         let h = height.max(1);
+        let Some(pixel_count) = (w as usize).checked_mul(h as usize) else {
+            return;
+        };
+        if pixel_count > MAX_CANVAS_PIXELS || pixel_count.checked_mul(4).is_none() {
+            return;
+        }
         if let Some(mut new_pm) = Pixmap::new(w, h) {
             new_pm.fill(SkiaColor::TRANSPARENT);
             self.pixmap = new_pm;

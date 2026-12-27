@@ -1,5 +1,56 @@
     if (globalThis.HTMLAnchorElement) _setupHyperlinkUtils(globalThis.HTMLAnchorElement.prototype);
     if (globalThis.HTMLAreaElement) _setupHyperlinkUtils(globalThis.HTMLAreaElement.prototype);
+    function _defineAttrTokenListProp(proto, propName, attrName, cacheKey) {
+        if (!proto) return;
+        Object.defineProperty(proto, propName, {
+            get: function() {
+                if (!this[cacheKey]) {
+                    this[cacheKey] = (typeof globalThis._createAttrDOMTokenList === 'function')
+                        ? globalThis._createAttrDOMTokenList(this, attrName)
+                        : null;
+                }
+                return this[cacheKey];
+            },
+            set: function(v) {
+                var list = this[propName];
+                if (list) list.value = v;
+            },
+            configurable: true
+        });
+    }
+    globalThis._defineAttrTokenListProp = _defineAttrTokenListProp;
+    if (globalThis.HTMLAnchorElement) _defineAttrTokenListProp(globalThis.HTMLAnchorElement.prototype, 'relList', 'rel', '_relList');
+    if (globalThis.HTMLAreaElement) _defineAttrTokenListProp(globalThis.HTMLAreaElement.prototype, 'relList', 'rel', '_relList');
+    if (globalThis.HTMLLinkElement) {
+        _defineAttrTokenListProp(globalThis.HTMLLinkElement.prototype, 'relList', 'rel', '_relList');
+        _defineAttrTokenListProp(globalThis.HTMLLinkElement.prototype, 'sizes', 'sizes', '_sizes');
+    }
+    if (globalThis.SVGAElement) _defineAttrTokenListProp(globalThis.SVGAElement.prototype, 'relList', 'rel', '_relList');
+    if (globalThis.MathMLElement) {
+        Object.defineProperty(globalThis.MathMLElement.prototype, 'relList', {
+            get: function() {
+                if ((this.localName || '').toLowerCase() !== 'a') return undefined;
+                if (!this._relList) {
+                    this._relList = (typeof globalThis._createAttrDOMTokenList === 'function')
+                        ? globalThis._createAttrDOMTokenList(this, 'rel')
+                        : null;
+                }
+                return this._relList;
+            },
+            set: function(v) {
+                var list = this.relList;
+                if (list) list.value = v;
+            },
+            configurable: true
+        });
+    }
+    if (globalThis.HTMLLabelElement) {
+        Object.defineProperty(globalThis.HTMLLabelElement.prototype, 'htmlFor', {
+            get: function() { return this.getAttribute ? (this.getAttribute('for') || '') : ''; },
+            set: function(v) { if (this.setAttribute) this.setAttribute('for', String(v)); },
+            configurable: true
+        });
+    }
 
     // HTMLSelectElement prototype surface
     globalThis.HTMLSelectElement.prototype.checkValidity = function() {
@@ -121,7 +172,7 @@
                 else if (this.removeAttribute) this.removeAttribute("checked");
             }
             if (val && (this.type || '').toLowerCase() === 'radio' && this.name) {
-                var doc = this.ownerDocument || (typeof document !== 'undefined' ? document : null);
+                var doc = (this.getRootNode ? this.getRootNode() : null) || this.ownerDocument || (typeof document !== 'undefined' ? document : null);
                 if (doc && doc.querySelectorAll) {
                     var group = doc.querySelectorAll('input[type="radio"][name="' + this.name + '"]');
                     for (var gi = 0; gi < group.length; gi++) {
@@ -395,6 +446,9 @@
     };
     globalThis.HTMLFormElement.prototype.submit = function() {
         var action = this.action || ((typeof location !== 'undefined') ? location.href : '');
+        if (action === 'null' || action === 'undefined') {
+            action = (typeof location !== 'undefined') ? location.href : '';
+        }
         var method = (this.method || 'get').toLowerCase();
         if (method === 'get' && action) {
             try {
@@ -407,13 +461,13 @@
                         }
                     }
                 }
-                if (typeof globalThis._mangoNavigate === 'function') {
+                if (typeof globalThis._mangoNavigate === 'function' && url.href && url.href !== 'null' && url.href !== 'undefined') {
                     globalThis._mangoNavigate(url.href);
                 } else if (typeof location !== 'undefined') {
                     location.href = url.href;
                 }
             } catch(e) {
-                if (typeof location !== 'undefined') location.href = action;
+                if (typeof location !== 'undefined' && action && action !== 'null' && action !== 'undefined') location.href = action;
             }
         } else if (this.dispatchEvent) {
             this.dispatchEvent({ type: 'submit', target: this });
@@ -576,11 +630,7 @@
         set: function(v) { if (this.setAttribute) this.setAttribute('name', String(v)); },
         configurable: true
     });
-    Object.defineProperty(globalThis.HTMLOutputElement.prototype, 'htmlFor', {
-        get: function() { return this.getAttribute ? (this.getAttribute('for') || '') : ''; },
-        set: function(v) { if (this.setAttribute) this.setAttribute('for', String(v)); },
-        configurable: true
-    });
+    _defineAttrTokenListProp(globalThis.HTMLOutputElement.prototype, 'htmlFor', 'for', '_htmlFor');
 
     // HTMLDataListElement prototype surface
     Object.defineProperty(globalThis.HTMLDataListElement.prototype, 'options', {

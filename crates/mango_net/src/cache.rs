@@ -1,6 +1,6 @@
 //! In-memory resource cache for HTTP responses (HTML, CSS, images).
 //!
-//! Provides a 20MB byte-limited LRU memory cache with conditional ETag /
+//! Provides a 128MB byte-limited LRU memory cache with conditional ETag /
 //! If-Modified-Since revalidation support.
 
 use std::collections::HashMap;
@@ -22,6 +22,7 @@ static CACHE_ACCESS_TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::Atom
 #[derive(Debug, Clone)]
 pub struct CachedResource {
     pub url: String,
+    pub final_url: Option<String>,
     pub content_type: String,
     pub status: u16,
     pub headers: HashMap<String, String>,
@@ -39,23 +40,42 @@ impl CachedResource {
     }
 
     /// Returns `true` if this cache entry requires origin server revalidation before use
-    /// (e.g. `Cache-Control: no-cache` or `must-revalidate` when expired) per RFC 9111.
+    /// (e.g. `Cache-Control: no-cache`, incompatible `Vary`, or expired) per RFC 9111.
     pub fn requires_revalidation(&self) -> bool {
-        if let Some(cc) = self.headers.get("cache-control") {
-            let cc_lower = cc.to_ascii_lowercase();
-            if cc_lower.contains("no-cache") {
-                return true;
-            }
-            if cc_lower.contains("must-revalidate") && self.is_expired() {
-                return true;
-            }
+        if let Some((_, cc)) = self
+            .headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("cache-control"))
+            && contains_ascii_ignore_case(cc, b"no-cache")
+        {
+            return true;
+        }
+        if let Some((_, vary)) = self
+            .headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("vary"))
+            && vary.split(',').any(|tok| {
+                let h = tok.trim();
+                h == "*"
+                    || h.eq_ignore_ascii_case("cookie")
+                    || h.eq_ignore_ascii_case("authorization")
+                    || h.eq_ignore_ascii_case("origin")
+                    || h.eq_ignore_ascii_case("referer")
+                    || h.eq_ignore_ascii_case("accept-language")
+            })
+        {
+            return true;
         }
         self.is_expired()
     }
 
     /// Approximate memory consumption in bytes for this cache entry.
     pub fn byte_size(&self) -> usize {
-        self.body.len() + self.url.len() + self.content_type.len() + 256
+        self.body.len()
+            + self.url.len()
+            + self.final_url.as_ref().map_or(0, String::len)
+            + self.content_type.len()
+            + 256
     }
 
     /// Returns the ETag header value if present.
@@ -67,6 +87,15 @@ impl CachedResource {
     pub fn last_modified(&self) -> Option<&str> {
         self.headers.get("last-modified").map(|s| s.as_str())
     }
+}
+
+/// Zero-allocation case-insensitive ASCII substring search.
+#[inline]
+fn contains_ascii_ignore_case(haystack: &str, needle_lower: &[u8]) -> bool {
+    let bytes = haystack.as_bytes();
+    bytes
+        .windows(needle_lower.len())
+        .any(|w| w.eq_ignore_ascii_case(needle_lower))
 }
 
 /// Normalizes cache lookup keys by removing any URL fragment.
@@ -94,8 +123,29 @@ impl Default for ResourceCache {
     }
 }
 
+fn parse_max_age(cc: &str) -> Option<Duration> {
+    for part in cc.split(',') {
+        let trimmed = part.trim();
+        if let Some(rest) = trimmed
+            .split_once('=')
+            .and_then(|(k, v)| k.trim().eq_ignore_ascii_case("max-age").then_some(v))
+        {
+            let num_str = rest
+                .trim()
+                .trim_matches('"')
+                .split([';', ' ', '\t'])
+                .next()
+                .unwrap_or("");
+            if let Ok(secs) = num_str.parse::<u64>() {
+                return Some(Duration::from_secs(secs));
+            }
+        }
+    }
+    None
+}
+
 impl ResourceCache {
-    /// Creates a new resource cache with standard 20MB and 1000-entry defaults.
+    /// Creates a new resource cache with standard 128MB and 1000-entry defaults.
     pub fn new() -> Self {
         Self::with_limits(DEFAULT_MAX_CACHE_BYTES, MAX_CACHE_ENTRIES)
     }
@@ -122,7 +172,7 @@ impl ResourceCache {
         let key = normalize_cache_key(url);
         let inner = self.inner.read().ok()?;
         let res = inner.entries.get(key)?;
-        if res.is_expired() || res.requires_revalidation() {
+        if res.requires_revalidation() {
             return None;
         }
         res.access_seq.store(
@@ -172,13 +222,12 @@ impl ResourceCache {
             std::sync::atomic::Ordering::Relaxed,
         );
 
-        if let Some(cc) = new_headers.get("cache-control") {
-            let cc_lower = cc.to_ascii_lowercase();
-            if let Some(pos) = cc_lower.find("max-age=") {
-                let val_str = cc_lower[pos + 8..].split(',').next().unwrap_or("").trim();
-                if let Ok(secs) = val_str.parse::<u64>() {
-                    res.ttl = Duration::from_secs(secs);
-                }
+        if let Some((_, cc)) = new_headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("cache-control"))
+        {
+            if let Some(d) = parse_max_age(cc) {
+                res.ttl = d;
             }
         }
 
@@ -195,17 +244,68 @@ impl ResourceCache {
         body: impl Into<Bytes>,
         custom_ttl: Option<Duration>,
     ) {
-        // Honor Cache-Control: no-store
-        if let Some(cc) = headers.get("cache-control") {
+        self.insert_entry(
+            url,
+            None,
+            content_type,
+            status,
+            headers,
+            body.into(),
+            custom_ttl,
+        );
+    }
+
+    /// Inserts or updates a cached resource while recording its final post-redirect URL.
+    pub fn insert_with_final_url(
+        &self,
+        url: &str,
+        final_url: &str,
+        content_type: &str,
+        status: u16,
+        headers: HashMap<String, String>,
+        body: impl Into<Bytes>,
+    ) {
+        self.insert_entry(
+            url,
+            Some(final_url),
+            content_type,
+            status,
+            headers,
+            body.into(),
+            None,
+        );
+    }
+
+    fn insert_entry(
+        &self,
+        url: &str,
+        final_url: Option<&str>,
+        content_type: &str,
+        status: u16,
+        headers: HashMap<String, String>,
+        body: Bytes,
+        custom_ttl: Option<Duration>,
+    ) {
+        // RFC 9111 §4.1: `Vary: *` can never match a subsequent request.
+        if let Some((_, vary)) = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("vary"))
+            && vary.split(',').any(|tok| tok.trim() == "*")
+        {
+            return;
+        }
+
+        // Honor Cache-Control: no-store (case-insensitive header name)
+        let cc_opt = headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("cache-control"))
+            .map(|(_, v)| v.as_str());
+        if let Some(cc) = cc_opt {
             let cc_lower = cc.to_ascii_lowercase();
             if cc_lower.contains("no-store") {
                 return;
             }
         }
 
-        let has_explicit_max_age = headers
-            .get("cache-control")
-            .map_or(false, |cc| cc.to_ascii_lowercase().contains("max-age="));
+        let has_explicit_max_age = cc_opt.and_then(parse_max_age).is_some();
 
         // RFC 9111: Do not cache 4xx/5xx responses unless explicit Cache-Control max-age is present
         if status >= 400 && !has_explicit_max_age && custom_ttl.is_none() {
@@ -214,18 +314,8 @@ impl ResourceCache {
 
         let ttl = if let Some(custom) = custom_ttl {
             custom
-        } else if let Some(cc) = headers.get("cache-control") {
-            let cc_lower = cc.to_ascii_lowercase();
-            if let Some(pos) = cc_lower.find("max-age=") {
-                let val_str = cc_lower[pos + 8..].split(',').next().unwrap_or("").trim();
-                if let Ok(secs) = val_str.parse::<u64>() {
-                    Duration::from_secs(secs)
-                } else {
-                    self.default_ttl
-                }
-            } else {
-                self.default_ttl
-            }
+        } else if let Some(d) = cc_opt.and_then(parse_max_age) {
+            d
         } else {
             self.default_ttl
         };
@@ -234,10 +324,11 @@ impl ResourceCache {
         let now = Instant::now();
         let resource = CachedResource {
             url: key.clone(),
+            final_url: final_url.map(|u| normalize_cache_key(u).to_string()),
             content_type: content_type.to_string(),
             status,
             headers,
-            body: body.into(),
+            body,
             inserted_at: now,
             last_accessed: now,
             ttl,

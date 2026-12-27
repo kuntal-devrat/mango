@@ -483,4 +483,3 @@ pub(crate) fn box_blur_rect(
         }
     }
 }
-

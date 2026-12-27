@@ -295,6 +295,9 @@ impl SvgNode {
                 state,
                 transform: grp_transform,
             } => {
+                if depth > 64 {
+                    return;
+                }
                 let effective = compose_state(state, parent_state);
                 let mut cur_tf = transform;
                 if let Some(gt) = grp_transform {
@@ -310,7 +313,7 @@ impl SvgNode {
                         gradients,
                         clip_paths,
                         effective_clip,
-                        depth,
+                        depth + 1,
                     );
                 }
             }
@@ -475,9 +478,11 @@ pub(crate) fn draw_path_with_state(
                         && let Some(shader) =
                             build_svg_shader(grad, b, transform, total_opacity, current_color)
                     {
-                        let mut paint = Paint::default();
-                        paint.shader = shader;
-                        paint.anti_alias = true;
+                        let paint = Paint {
+                            shader,
+                            anti_alias: true,
+                            ..Default::default()
+                        };
                         pixmap.fill_path(path, &paint, state.fill_rule, transform, clip_mask);
                     }
                 }
@@ -519,9 +524,11 @@ pub(crate) fn draw_path_with_state(
                         && let Some(shader) =
                             build_svg_shader(grad, b, transform, total_opacity, current_color)
                     {
-                        let mut paint = Paint::default();
-                        paint.shader = shader;
-                        paint.anti_alias = true;
+                        let paint = Paint {
+                            shader,
+                            anti_alias: true,
+                            ..Default::default()
+                        };
                         pixmap.stroke_path(path, &paint, &stroke, transform, clip_mask);
                     }
                 }

@@ -4,12 +4,16 @@ use mango_paint::{DisplayCommand, DisplayList};
 use crate::box_model::BoxType;
 use crate::box_tree::LayoutBox;
 
+use std::sync::Arc;
+
 use super::background::paint_background;
 use super::borders::paint_borders;
 use super::forms::render_form_control;
 use super::media::paint_media;
-use super::stacking::{StickyContainingBlock, paint_children_and_scrollbars};
-use super::text::paint_text;
+use super::stacking::{
+    StickyContainingBlock, StickyScrollViewports, paint_children_and_scrollbars,
+};
+use super::text::{ClipTextPaint, extract_clip_text_paint, paint_text};
 use super::types::{mul_matrix, resolve_origin};
 
 /// Generates a [`DisplayList`] from a laid-out box tree.
@@ -30,7 +34,19 @@ pub fn build_display_list_with_scroll_xy(
     scroll_x: f32,
     scroll_y: f32,
 ) -> DisplayList {
-    let mut list = DisplayList::new();
+    let mut list = DisplayList::with_capacity(64);
+    build_display_list_with_scroll_into(root, scroll_x, scroll_y, &mut list);
+    list
+}
+
+/// Populates an existing [`DisplayList`] (clearing it first while retaining its backing capacity).
+pub fn build_display_list_with_scroll_into(
+    root: &LayoutBox,
+    scroll_x: f32,
+    scroll_y: f32,
+    list: &mut DisplayList,
+) {
+    list.clear();
 
     // CSS 2.1 §14.2 & CSS Backgrounds 3 §2.11: The Canvas Background
     // The background of the root element (<html>) becomes the background of the canvas.
@@ -78,39 +94,90 @@ pub fn build_display_list_with_scroll_xy(
     let mut skip_html_bg = false;
     let mut skip_body_bg = false;
 
+    let uses_border_area = |b: &LayoutBox| -> bool {
+        b.style.as_ref().is_some_and(|s| {
+            matches!(
+                s.background_clip,
+                mango_css::values::BackgroundClip::BorderArea
+                    | mango_css::values::BackgroundClip::BorderAreaText
+            ) || (!s.background_layers.is_empty()
+                && s.background_layers.iter().all(|l| {
+                    matches!(
+                        l.clip,
+                        mango_css::values::BackgroundClip::BorderArea
+                            | mango_css::values::BackgroundClip::BorderAreaText
+                    )
+                }))
+        })
+    };
+
     if let Some(h) = html_box.filter(|h| has_visible_bg(h)) {
-        let (vw, vh) = mango_css::get_current_viewport();
-        let canvas_w = vw.max(root.dimensions.border_box().width()).max(10_000.0);
-        let canvas_h = vh.max(root.dimensions.border_box().height()).max(10_000.0);
-        let canvas_rect = Rect::new(0.0, 0.0, canvas_w, canvas_h);
-        paint_background(
-            h,
-            h.style.as_deref(),
-            canvas_rect,
-            canvas_rect,
-            canvas_rect,
-            1.0,
-            scroll_x,
-            scroll_y,
-            &mut list,
-        );
+        if uses_border_area(h) {
+            paint_background(
+                h,
+                h.style.as_deref(),
+                h.dimensions.border_box(),
+                h.dimensions.padding_box(),
+                h.dimensions.content,
+                1.0,
+                scroll_x,
+                scroll_y,
+                false,
+                &mut *list,
+            );
+        } else {
+            let (vw, vh) = mango_css::get_current_viewport();
+            let canvas_w = vw.max(root.dimensions.border_box().width()).max(10_000.0);
+            let canvas_h = vh.max(root.dimensions.border_box().height()).max(10_000.0);
+            let canvas_rect = Rect::new(0.0, 0.0, canvas_w, canvas_h);
+            paint_background(
+                h,
+                h.style.as_deref(),
+                canvas_rect,
+                canvas_rect,
+                canvas_rect,
+                1.0,
+                scroll_x,
+                scroll_y,
+                true,
+                list,
+            );
+        }
         skip_html_bg = true;
     } else if let Some(b) = body_box.filter(|b| has_visible_bg(b)) {
-        let (vw, vh) = mango_css::get_current_viewport();
-        let canvas_w = vw.max(root.dimensions.border_box().width()).max(10_000.0);
-        let canvas_h = vh.max(root.dimensions.border_box().height()).max(10_000.0);
-        let canvas_rect = Rect::new(0.0, 0.0, canvas_w, canvas_h);
-        paint_background(
-            b,
-            b.style.as_deref(),
-            canvas_rect,
-            canvas_rect,
-            canvas_rect,
-            1.0,
-            scroll_x,
-            scroll_y,
-            &mut list,
-        );
+        if uses_border_area(b) {
+            if let Some(h) = html_box {
+                paint_background(
+                    h,
+                    b.style.as_deref(),
+                    h.dimensions.border_box(),
+                    h.dimensions.padding_box(),
+                    h.dimensions.content,
+                    1.0,
+                    scroll_x,
+                    scroll_y,
+                    false,
+                    list,
+                );
+            }
+        } else {
+            let (vw, vh) = mango_css::get_current_viewport();
+            let canvas_w = vw.max(root.dimensions.border_box().width()).max(10_000.0);
+            let canvas_h = vh.max(root.dimensions.border_box().height()).max(10_000.0);
+            let canvas_rect = Rect::new(0.0, 0.0, canvas_w, canvas_h);
+            paint_background(
+                b,
+                b.style.as_deref(),
+                canvas_rect,
+                canvas_rect,
+                canvas_rect,
+                1.0,
+                scroll_x,
+                scroll_y,
+                true,
+                list,
+            );
+        }
         skip_body_bg = true;
     }
 
@@ -126,13 +193,16 @@ pub fn build_display_list_with_scroll_xy(
     let viewport = Rect::new(scroll_x, scroll_y, viewport_width, viewport_height);
     render_layout_box(
         root,
-        &mut list,
+        list,
         1.0,
         init_offset_x,
         init_offset_y,
         scroll_x,
         scroll_y,
-        Some(viewport),
+        StickyScrollViewports {
+            x: Some(viewport),
+            y: Some(viewport),
+        },
         None,
         0.0,
         0.0,
@@ -140,12 +210,13 @@ pub fn build_display_list_with_scroll_xy(
         skip_html_bg,
         skip_body_bg,
         true,
+        None,
     );
-    list
 }
 
 /// Wraps [`render_layout_box_inner`] to apply CSS visual effects (`mix-blend-mode`, `transform`,
 /// `clip-path`, `filter`, and `backdrop-filter`) to the element's whole painted subtree.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_layout_box(
     box_node: &LayoutBox,
     list: &mut DisplayList,
@@ -154,7 +225,7 @@ pub(crate) fn render_layout_box(
     offset_y: f32,
     scroll_x: f32,
     scroll_y: f32,
-    scroll_viewport: Option<Rect>,
+    scroll_viewport: StickyScrollViewports,
     table_rect: Option<Rect>,
     escaped_scroll_x: f32,
     escaped_scroll_y: f32,
@@ -162,6 +233,7 @@ pub(crate) fn render_layout_box(
     skip_html_bg: bool,
     skip_body_bg: bool,
     is_stacking_context: bool,
+    parent_clip_text: Option<&Arc<ClipTextPaint>>,
 ) {
     let s_ref = box_node.style.as_ref();
 
@@ -216,6 +288,13 @@ pub(crate) fn render_layout_box(
 
     let push_clip_path =
         s_ref.is_some_and(|st| *st.clip_path() != mango_css::values::ClipPath::None);
+    let clip_path_uses_shape_mask = s_ref.is_some_and(|st| {
+        st.clip_path_box() != mango_css::values::GeometryBox::BorderBox
+            && !matches!(
+                st.clip_path(),
+                mango_css::values::ClipPath::None | mango_css::values::ClipPath::Url(_)
+            )
+    });
     let push_filter = s_ref.is_some_and(|st| !st.filter().is_empty());
     let push_backdrop = s_ref.is_some_and(|st| !st.backdrop_filter().is_empty());
 
@@ -273,10 +352,46 @@ pub(crate) fn render_layout_box(
         }
 
         if push_clip_path {
-            list.push(DisplayCommand::PushClipPath {
-                clip_path: Box::new(st.clip_path().clone()),
-                rect: elem_rect,
-            });
+            let pb = box_node.dimensions.padding_box();
+            let cb = box_node.dimensions.content;
+            let shift_r =
+                |r: Rect| Rect::new(r.x() + offset_x, r.y() + offset_y, r.width(), r.height());
+            let pad_r = shift_r(pb);
+            let content_r = shift_r(cb);
+            if clip_path_uses_shape_mask {
+                let mut geom = super::borders::build_border_clip_geometry(
+                    box_node, st, elem_rect, pad_r, content_r,
+                );
+                geom.border_shape = Some(mango_css::values::BorderShape {
+                    outer: st.clip_path().clone(),
+                    outer_box: st.clip_path_box(),
+                    inner: None,
+                    inner_box: mango_css::values::GeometryBox::BorderBox,
+                });
+                list.push(DisplayCommand::PushShapeMask {
+                    geometry: Box::new(geom),
+                    mode: mango_paint::ShapeMaskMode::BorderShapeOuter,
+                });
+            } else {
+                let cp_rect = match st.clip_path_box() {
+                    mango_css::values::GeometryBox::PaddingBox => pad_r,
+                    mango_css::values::GeometryBox::ContentBox => content_r,
+                    mango_css::values::GeometryBox::MarginBox => {
+                        shift_r(box_node.dimensions.margin_box())
+                    }
+                    mango_css::values::GeometryBox::HalfBorderBox => Rect::new(
+                        (elem_rect.x() + pad_r.x()) * 0.5,
+                        (elem_rect.y() + pad_r.y()) * 0.5,
+                        (elem_rect.width() + pad_r.width()) * 0.5,
+                        (elem_rect.height() + pad_r.height()) * 0.5,
+                    ),
+                    mango_css::values::GeometryBox::BorderBox => elem_rect,
+                };
+                list.push(DisplayCommand::PushClipPath {
+                    clip_path: Box::new(st.clip_path().clone()),
+                    rect: cp_rect,
+                });
+            }
         }
 
         if push_filter {
@@ -310,6 +425,7 @@ pub(crate) fn render_layout_box(
         skip_html_bg,
         skip_body_bg,
         is_stacking_context,
+        parent_clip_text,
     );
 
     if push_backdrop {
@@ -319,7 +435,11 @@ pub(crate) fn render_layout_box(
         list.push(DisplayCommand::PopFilter);
     }
     if push_clip_path {
-        list.push(DisplayCommand::PopClipPath);
+        if clip_path_uses_shape_mask {
+            list.push(DisplayCommand::PopShapeMask);
+        } else {
+            list.push(DisplayCommand::PopClipPath);
+        }
     }
     if pushed_clip_cmd {
         list.push(DisplayCommand::PopClip);
@@ -332,6 +452,7 @@ pub(crate) fn render_layout_box(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_layout_box_inner(
     box_node: &LayoutBox,
     list: &mut DisplayList,
@@ -340,7 +461,7 @@ fn render_layout_box_inner(
     offset_y: f32,
     scroll_x: f32,
     scroll_y: f32,
-    scroll_viewport: Option<Rect>,
+    scroll_viewport: StickyScrollViewports,
     table_rect: Option<Rect>,
     escaped_scroll_x: f32,
     escaped_scroll_y: f32,
@@ -348,6 +469,7 @@ fn render_layout_box_inner(
     skip_html_bg: bool,
     skip_body_bg: bool,
     is_stacking_context: bool,
+    parent_clip_text: Option<&Arc<ClipTextPaint>>,
 ) {
     let style = box_node.style.as_deref();
     let is_visible = style.is_none_or(|s| s.is_visible());
@@ -389,7 +511,9 @@ fn render_layout_box_inner(
     let is_auto_popover = box_node.get_attribute("data-mango-popover-open") == Some("true")
         || box_node.get_attribute(":popover-open") == Some("true");
 
+    let _table_part_guard = super::table_parts::enter_table_if_needed(box_node);
     let is_text_node = matches!(box_node.box_type, BoxType::TextNode(_));
+    let mut own_clip_text: Option<Arc<ClipTextPaint>> = None;
     if !is_text_node && (is_visible || is_modal_dialog || is_auto_popover) {
         let is_html = box_node
             .tag_name
@@ -399,7 +523,22 @@ fn render_layout_box_inner(
             .tag_name
             .as_deref()
             .is_some_and(|t| t.eq_ignore_ascii_case("body"));
-        let skip_this_bg = (skip_html_bg && is_html) || (skip_body_bg && is_body);
+        let skip_this_bg = (skip_html_bg && is_html)
+            || (skip_body_bg && is_body)
+            || super::table_parts::is_suppressed_table_part(box_node);
+        super::table_parts::paint_cell_table_part_backgrounds(
+            box_node,
+            style,
+            border_box,
+            pad_box,
+            content_box,
+            offset_x,
+            offset_y,
+            opacity,
+            scroll_x,
+            scroll_y,
+            list,
+        );
         if !skip_this_bg {
             paint_background(
                 box_node,
@@ -410,17 +549,29 @@ fn render_layout_box_inner(
                 opacity,
                 scroll_x,
                 scroll_y,
+                false,
                 list,
             );
+            if is_visible && let Some(s) = style {
+                own_clip_text = extract_clip_text_paint(s, border_box, opacity).map(Arc::new);
+            }
         }
         if is_visible {
             paint_borders(box_node, style, border_box, opacity, list);
         }
     }
+    let active_clip_text = own_clip_text.as_ref().or(parent_clip_text);
 
     if is_visible {
         paint_text(
-            box_node, style, border_box, content_x, content_y, opacity, list,
+            box_node,
+            style,
+            border_box,
+            content_x,
+            content_y,
+            opacity,
+            active_clip_text.map(Arc::as_ref),
+            list,
         );
         paint_media(
             box_node, style, border_box, content_x, content_y, opacity, list,
@@ -486,5 +637,6 @@ fn render_layout_box_inner(
         skip_html_bg,
         skip_body_bg,
         is_stacking_context,
+        active_clip_text,
     );
 }

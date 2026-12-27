@@ -59,7 +59,8 @@ fn test_csp_none_and_wildcards() {
         "https://sub.example.com/a.js",
         "https://example.com"
     ));
-    assert!(wildcard.allows(
+    // Per CSP3 §6.7.2.3, `*.example.com` matches subdomains only, not bare `example.com`.
+    assert!(!wildcard.allows(
         ResourceDirective::Script,
         "https://example.com/a.js",
         "https://example.com"

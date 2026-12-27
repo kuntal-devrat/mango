@@ -1,8 +1,8 @@
 //! # mango_js
 //!
-//! JavaScript runtime for the Mango browser, powered by Google V8 (via `deno_core`).
+//! JavaScript runtime for the Mango browser, powered by QuickJS (via `rquickjs`).
 //!
-//! Pipeline: Page Load → Extract `<script>` → V8 Isolate + DOM Bindings → Execute
+//! Pipeline: Page Load → Extract `<script>` → QuickJS Runtime + DOM Bindings → Execute
 //!
 //! The runtime provides:
 //! - **DOM bindings**: `document.getElementById()`, `querySelector()`, `createElement()`, etc.
@@ -22,6 +22,7 @@ pub mod broadcast_channel;
 pub mod console;
 pub mod dom_bindings;
 pub mod event_loop;
+pub mod op_compat;
 pub mod ops;
 pub mod runtime;
 pub mod shared_worker;

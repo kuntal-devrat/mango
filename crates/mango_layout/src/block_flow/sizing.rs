@@ -1,13 +1,14 @@
 use crate::box_tree::LayoutBox;
 use crate::dimensions::Dimensions;
 use mango_core::EdgeSizes;
-use mango_css::values::{BoxSizing, Direction, Float, Length, Position, WritingMode};
+use mango_css::values::{BoxSizing, Direction, Float, JustifySelf, Length, Position, WritingMode};
 use mango_paint::{FontFamily, FontWeight};
 
 use super::bfc::establishes_bfc;
 use super::intrinsic::calculate_shrink_to_fit_width;
 
 pub(crate) fn calculate_block_width(box_node: &mut LayoutBox, containing_block: &Dimensions) {
+    crate::containment::sync_auto_remembered_state(box_node);
     let style = box_node.style_arc();
     let container_width = containing_block.content.width();
     let container_height = containing_block.content.height().max(0.0);
@@ -75,7 +76,8 @@ pub(crate) fn calculate_block_width(box_node: &mut LayoutBox, containing_block: 
 
     let is_width_auto = style.width == Length::Auto;
     let is_margin_left_auto = !box_node.trimmed_margins.left && style.margin_left == Length::Auto;
-    let is_margin_right_auto = !box_node.trimmed_margins.right && style.margin_right == Length::Auto;
+    let is_margin_right_auto =
+        !box_node.trimmed_margins.right && style.margin_right == Length::Auto;
 
     let mut margin_left = if box_node.trimmed_margins.left {
         0.0
@@ -115,22 +117,9 @@ pub(crate) fn calculate_block_width(box_node: &mut LayoutBox, containing_block: 
                     | crate::box_model::BoxType::Canvas { .. }
             ));
 
+    let is_width_contained = crate::containment::is_width_contained(box_node);
     let tentative_width = if is_width_auto {
-        if (style.contain().contains_size() || style.contain().contains_inline_size())
-            && let Some(contain_iw) = style.contain_intrinsic_width()
-        {
-            let raw_iw = contain_iw.to_px_with_viewport(
-                font_size,
-                root_font_size,
-                container_width,
-                container_height,
-            );
-            if style.box_sizing == BoxSizing::BorderBox {
-                (raw_iw - total_non_content_h).max(0.0)
-            } else {
-                raw_iw.max(0.0)
-            }
-        } else if let crate::box_model::BoxType::ReplacedElement {
+        if let crate::box_model::BoxType::ReplacedElement {
             intrinsic_width,
             intrinsic_height,
             ..
@@ -156,21 +145,34 @@ pub(crate) fn calculate_block_width(box_node: &mut LayoutBox, containing_block: 
             ..
         } = &box_node.box_type
         {
-            if style.height != Length::Auto && *intrinsic_height > 0.0 {
-                let ratio = if let Some(r) = style.aspect_ratio()
-                    && r > 0.0
-                {
-                    r
+            if let Some(contained_iw) = crate::containment::resolve_contained_intrinsic_width(
+                box_node,
+                container_width,
+                container_height,
+            ) {
+                contained_iw.unwrap_or(0.0)
+            } else if style.height != Length::Auto
+                && *intrinsic_height > 0.0
+                && !is_width_contained
+                && !crate::containment::is_height_contained(box_node)
+            {
+                let explicit_ar = style.aspect_ratio().filter(|&r| r > 0.0);
+                let natural_ar = if !box_node.is_iframe() {
+                    Some(*intrinsic_width / *intrinsic_height)
                 } else {
-                    *intrinsic_width / *intrinsic_height
+                    None
                 };
-                let raw_h = style.height.to_px_with_viewport(
-                    font_size,
-                    root_font_size,
-                    container_height,
-                    container_height,
-                );
-                (raw_h * ratio).max(1.0)
+                if let Some(ratio) = explicit_ar.or(natural_ar) {
+                    let raw_h = style.height.to_px_with_viewport(
+                        font_size,
+                        root_font_size,
+                        container_height,
+                        container_height,
+                    );
+                    (raw_h * ratio).max(1.0)
+                } else {
+                    *intrinsic_width
+                }
             } else {
                 *intrinsic_width
             }
@@ -181,7 +183,8 @@ pub(crate) fn calculate_block_width(box_node: &mut LayoutBox, containing_block: 
                 && box_node.tag_name.as_deref() != Some("html")
                 && box_node.tag_name.as_deref() != Some("body"))
         {
-            if let Some(ratio) = style.aspect_ratio()
+            if !is_width_contained
+                && let Some(ratio) = style.aspect_ratio()
                 && ratio > 0.0
                 && style.height != Length::Auto
             {
@@ -232,7 +235,8 @@ pub(crate) fn calculate_block_width(box_node: &mut LayoutBox, containing_block: 
             };
             (effective_h * ratio).max(1.0)
         } else if containing_block.writing_mode.is_vertical() {
-            if style.overflow_y == mango_css::values::Overflow::Scroll
+            if !is_width_contained
+                && style.overflow_y == mango_css::values::Overflow::Scroll
                 && box_node.children.is_empty()
             {
                 6.0
@@ -247,6 +251,16 @@ pub(crate) fn calculate_block_width(box_node: &mut LayoutBox, containing_block: 
                 );
                 (max_w - total_non_content_h).max(0.0)
             }
+        } else if !matches!(
+            style.justify_self(),
+            JustifySelf::Auto | JustifySelf::Normal | JustifySelf::Stretch
+        ) && box_node.tag_name.as_deref() != Some("html")
+            && box_node.tag_name.as_deref() != Some("body")
+        {
+            calculate_shrink_to_fit_width(
+                box_node,
+                (container_width - total_non_content_h).max(0.0),
+            )
         } else {
             (container_width - total_non_content_h - margin_left - margin_right).max(0.0)
         }
@@ -393,7 +407,13 @@ pub(crate) fn calculate_block_width(box_node: &mut LayoutBox, containing_block: 
             margin_left = underflow.max(0.0);
         } else if is_margin_right_auto {
             margin_right = underflow.max(0.0);
-        } else if (is_width_auto || style.width.is_content()) && clamped_w == tentative_width {
+        } else if (is_width_auto || style.width.is_content())
+            && clamped_w == tentative_width
+            && matches!(
+                style.justify_self(),
+                JustifySelf::Auto | JustifySelf::Normal | JustifySelf::Stretch
+            )
+        {
             // Normal in-flow block with auto/content width, margin-right absorbs 0
         } else {
             let cb_wm = containing_block.writing_mode;
@@ -402,22 +422,147 @@ pub(crate) fn calculate_block_width(box_node: &mut LayoutBox, containing_block: 
             let is_left_end = matches!(cb_wm, WritingMode::VerticalRl | WritingMode::SidewaysRl)
                 || (cb_wm == WritingMode::HorizontalTb && is_rtl);
 
-            if is_left_end {
-                // Over-constrained where start is right and end is left: margin-left absorbs underflow (CSS 2.1 §10.3.3 & CSS Writing Modes 3 §7.1)
-                margin_left = (margin_left + underflow).max(0.0);
+            enum BlockJustifyTarget {
+                DefaultOverconstrained,
+                Left,
+                Right,
+                Center,
+            }
+            let (justify_target, is_safe) = match style.justify_self() {
+                JustifySelf::Auto | JustifySelf::Normal | JustifySelf::Stretch => {
+                    (BlockJustifyTarget::DefaultOverconstrained, false)
+                }
+                JustifySelf::Left | JustifySelf::UnsafeLeft => (BlockJustifyTarget::Left, false),
+                JustifySelf::SafeLeft => (BlockJustifyTarget::Left, true),
+                JustifySelf::Right | JustifySelf::UnsafeRight => (BlockJustifyTarget::Right, false),
+                JustifySelf::SafeRight => (BlockJustifyTarget::Right, true),
+                JustifySelf::Center | JustifySelf::UnsafeCenter => {
+                    (BlockJustifyTarget::Center, false)
+                }
+                JustifySelf::SafeCenter => (BlockJustifyTarget::Center, true),
+                JustifySelf::Start
+                | JustifySelf::FlexStart
+                | JustifySelf::UnsafeStart
+                | JustifySelf::UnsafeFlexStart => (
+                    if is_rtl {
+                        BlockJustifyTarget::Right
+                    } else {
+                        BlockJustifyTarget::Left
+                    },
+                    false,
+                ),
+                JustifySelf::SafeStart | JustifySelf::SafeFlexStart => (
+                    if is_rtl {
+                        BlockJustifyTarget::Right
+                    } else {
+                        BlockJustifyTarget::Left
+                    },
+                    true,
+                ),
+                JustifySelf::End
+                | JustifySelf::FlexEnd
+                | JustifySelf::UnsafeEnd
+                | JustifySelf::UnsafeFlexEnd => (
+                    if is_rtl {
+                        BlockJustifyTarget::Left
+                    } else {
+                        BlockJustifyTarget::Right
+                    },
+                    false,
+                ),
+                JustifySelf::SafeEnd | JustifySelf::SafeFlexEnd => (
+                    if is_rtl {
+                        BlockJustifyTarget::Left
+                    } else {
+                        BlockJustifyTarget::Right
+                    },
+                    true,
+                ),
+                JustifySelf::SelfStart | JustifySelf::UnsafeSelfStart => (
+                    if style.direction == Direction::Rtl {
+                        BlockJustifyTarget::Right
+                    } else {
+                        BlockJustifyTarget::Left
+                    },
+                    false,
+                ),
+                JustifySelf::SafeSelfStart => (
+                    if style.direction == Direction::Rtl {
+                        BlockJustifyTarget::Right
+                    } else {
+                        BlockJustifyTarget::Left
+                    },
+                    true,
+                ),
+                JustifySelf::SelfEnd | JustifySelf::UnsafeSelfEnd => (
+                    if style.direction == Direction::Rtl {
+                        BlockJustifyTarget::Left
+                    } else {
+                        BlockJustifyTarget::Right
+                    },
+                    false,
+                ),
+                JustifySelf::SafeSelfEnd => (
+                    if style.direction == Direction::Rtl {
+                        BlockJustifyTarget::Left
+                    } else {
+                        BlockJustifyTarget::Right
+                    },
+                    true,
+                ),
+                JustifySelf::Baseline | JustifySelf::LastBaseline => {
+                    (BlockJustifyTarget::DefaultOverconstrained, false)
+                }
+            };
+
+            let eff_underflow = if is_safe {
+                underflow.max(0.0)
             } else {
-                // Over-constrained where start is left and end is right: margin-right absorbs underflow (CSS 2.1 §10.3.3 & CSS Writing Modes 3 §7.1)
-                margin_right = (margin_right + underflow).max(0.0);
+                underflow
+            };
+            match justify_target {
+                BlockJustifyTarget::Center => {
+                    margin_left += eff_underflow / 2.0;
+                    margin_right += eff_underflow / 2.0;
+                }
+                BlockJustifyTarget::Left => {
+                    margin_right += eff_underflow;
+                }
+                BlockJustifyTarget::Right => {
+                    margin_left += eff_underflow;
+                }
+                BlockJustifyTarget::DefaultOverconstrained => {
+                    if is_left_end {
+                        margin_left = (margin_left + underflow).max(0.0);
+                    } else {
+                        margin_right = (margin_right + underflow).max(0.0);
+                    }
+                }
             }
         }
     }
 
-    let final_top = if box_node.trimmed_margins.top { 0.0 } else { margin_top };
-    let final_right = if box_node.trimmed_margins.right { 0.0 } else { margin_right };
-    let final_bottom = if box_node.trimmed_margins.bottom { 0.0 } else { margin_bottom };
-    let final_left = if box_node.trimmed_margins.left { 0.0 } else { margin_left };
-    box_node.dimensions.margin =
-        EdgeSizes::new(final_top, final_right, final_bottom, final_left);
+    let final_top = if box_node.trimmed_margins.top {
+        0.0
+    } else {
+        margin_top
+    };
+    let final_right = if box_node.trimmed_margins.right {
+        0.0
+    } else {
+        margin_right
+    };
+    let final_bottom = if box_node.trimmed_margins.bottom {
+        0.0
+    } else {
+        margin_bottom
+    };
+    let final_left = if box_node.trimmed_margins.left {
+        0.0
+    } else {
+        margin_left
+    };
+    box_node.dimensions.margin = EdgeSizes::new(final_top, final_right, final_bottom, final_left);
     box_node.dimensions.content.size.width = clamped_w;
 }
 
@@ -471,7 +616,37 @@ pub(crate) fn calculate_block_height(box_node: &mut LayoutBox, containing_block:
         && !matches!(style.position, Position::Absolute | Position::Fixed);
 
     // 1. Determine tentative content height
-    if let crate::box_model::BoxType::ReplacedElement {
+    let is_height_contained = crate::containment::is_height_contained(box_node);
+    let is_intrinsic_or_auto_height = matches!(
+        style.height,
+        Length::Auto
+            | Length::MinContent
+            | Length::MaxContent
+            | Length::FitContent
+            | Length::Content
+    );
+    let handled_contained_height = if is_intrinsic_or_auto_height
+        && let Some(contained_ih) = crate::containment::resolve_contained_intrinsic_height(
+            box_node,
+            containing_block.content.width().max(0.0),
+            container_h,
+        ) {
+        if let Some(intrinsic_h) = contained_ih {
+            box_node.dimensions.content.size.height = intrinsic_h;
+            true
+        } else if !crate::containment::is_single_select(box_node) {
+            box_node.dimensions.content.size.height = 0.0;
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+
+    if handled_contained_height {
+        // Height fixed by size containment / contain-intrinsic-height / last remembered size.
+    } else if let crate::box_model::BoxType::ReplacedElement {
         intrinsic_width,
         intrinsic_height,
         ..
@@ -497,7 +672,9 @@ pub(crate) fn calculate_block_height(box_node: &mut LayoutBox, containing_block:
         ..
     } = &box_node.box_type
     {
-        if box_node.dimensions.content.size.width <= 0.0 {
+        if box_node.dimensions.content.size.width <= 0.0
+            && !crate::containment::is_width_contained(box_node)
+        {
             box_node.dimensions.content.size.width = *intrinsic_width;
         }
         if style.height != Length::Auto {
@@ -509,7 +686,12 @@ pub(crate) fn calculate_block_height(box_node: &mut LayoutBox, containing_block:
                         .height
                         .to_px_with_viewport(font_size, root_font_size, container_h, vp_h);
                 box_node.dimensions.content.size.height = h;
-            } else if *intrinsic_width > 0.0 && box_node.dimensions.content.size.width > 0.0 {
+            } else if style.width != Length::Auto
+                && !is_height_contained
+                && !crate::containment::is_width_contained(box_node)
+                && *intrinsic_width > 0.0
+                && box_node.dimensions.content.size.width > 0.0
+            {
                 let ratio = if let Some(r) = style.aspect_ratio()
                     && r > 0.0
                 {
@@ -522,19 +704,37 @@ pub(crate) fn calculate_block_height(box_node: &mut LayoutBox, containing_block:
             } else {
                 box_node.dimensions.content.size.height = *intrinsic_height;
             }
-        } else if *intrinsic_width > 0.0 && box_node.dimensions.content.size.width > 0.0 {
-            let ratio = if let Some(r) = style.aspect_ratio()
-                && r > 0.0
-            {
-                r
+        } else if style.width != Length::Auto
+            && !is_height_contained
+            && !crate::containment::is_width_contained(box_node)
+            && *intrinsic_width > 0.0
+            && box_node.dimensions.content.size.width > 0.0
+        {
+            let explicit_ar = style.aspect_ratio().filter(|&r| r > 0.0);
+            let natural_ar = if !box_node.is_iframe() {
+                Some(*intrinsic_width / *intrinsic_height)
             } else {
-                *intrinsic_width / *intrinsic_height
+                None
             };
-            box_node.dimensions.content.size.height =
-                (box_node.dimensions.content.size.width / ratio).max(1.0);
+            if let Some(ratio) = explicit_ar.or(natural_ar) {
+                box_node.dimensions.content.size.height =
+                    (box_node.dimensions.content.size.width / ratio).max(1.0);
+            } else {
+                box_node.dimensions.content.size.height = *intrinsic_height;
+            }
         } else {
             box_node.dimensions.content.size.height = *intrinsic_height;
         }
+    } else if is_percent_indefinite
+        && containing_block.in_table_first_pass
+        && matches!(
+            style.overflow_y,
+            mango_css::values::Overflow::Auto | mango_css::values::Overflow::Scroll
+        )
+    {
+        // CSS Tables 3 §3.5: in the table cell first pass, scrollable containers
+        // with unresolvable percentage height resolve to 0px (clamped by min-height).
+        box_node.dimensions.content.size.height = 0.0;
     } else if !is_percent_indefinite
         && !matches!(
             style.height,
@@ -560,20 +760,6 @@ pub(crate) fn calculate_block_height(box_node: &mut LayoutBox, containing_block:
             box_node.dimensions.content.size.height = (h - non_content_v).max(0.0);
         } else {
             box_node.dimensions.content.size.height = h.max(0.0);
-        }
-    } else if style.contain().contains_size()
-        || style.content_visibility() == mango_css::values::ContentVisibility::Hidden
-    {
-        if let Some(intrinsic_h) = style.contain_intrinsic_height() {
-            let raw_ih =
-                intrinsic_h.to_px_with_viewport(font_size, root_font_size, container_h, vp_h);
-            if style.box_sizing == BoxSizing::BorderBox {
-                box_node.dimensions.content.size.height = (raw_ih - non_content_v).max(0.0);
-            } else {
-                box_node.dimensions.content.size.height = raw_ih.max(0.0);
-            }
-        } else {
-            box_node.dimensions.content.size.height = 0.0;
         }
     } else if let Some(tag) = box_node.tag_name.as_deref() {
         match tag {
@@ -606,7 +792,11 @@ pub(crate) fn calculate_block_height(box_node: &mut LayoutBox, containing_block:
                 box_node.dimensions.content.size.height = 64.0;
             }
             _ => {
-                if containing_block.writing_mode.is_vertical()
+                if style.height == Length::Auto
+                    && !style.display.is_inline_level()
+                    && (containing_block.writing_mode.is_vertical()
+                        || (box_node.tag_name.as_deref() == Some("html")
+                            && style.writing_mode.is_vertical()))
                     && !matches!(style.position, Position::Absolute | Position::Fixed)
                     && style.float == Float::None
                     && containing_block.content.height() > 0.0
@@ -619,7 +809,9 @@ pub(crate) fn calculate_block_height(box_node: &mut LayoutBox, containing_block:
                 }
             }
         }
-    } else if containing_block.writing_mode.is_vertical()
+    } else if style.height == Length::Auto
+        && !style.display.is_inline_level()
+        && containing_block.writing_mode.is_vertical()
         && !matches!(style.position, Position::Absolute | Position::Fixed)
         && style.float == Float::None
         && containing_block.content.height() > 0.0
@@ -632,12 +824,15 @@ pub(crate) fn calculate_block_height(box_node: &mut LayoutBox, containing_block:
             (bottom - box_node.dimensions.content.y()).max(0.0);
     }
 
-    if style.overflow_x == mango_css::values::Overflow::Scroll && style.height == Length::Auto {
+    if style.overflow_x == mango_css::values::Overflow::Scroll
+        && style.height == Length::Auto
+        && !crate::containment::is_height_contained(box_node)
+    {
         box_node.dimensions.content.size.height += 6.0;
     }
 
     // In CSS 2.1 §10.6.7: Auto heights for BFC roots must enclose all floating descendants
-    if establishes_bfc(box_node) && style.height == Length::Auto {
+    if establishes_bfc(box_node) && style.height == Length::Auto && !is_height_contained {
         fn find_deep_floats_bottom(node: &LayoutBox, current_max: &mut f32) {
             for child in &node.children {
                 if child.style.as_ref().is_some_and(|s| s.float != Float::None) {
@@ -657,6 +852,7 @@ pub(crate) fn calculate_block_height(box_node: &mut LayoutBox, containing_block:
 
     // 1b. Apply aspect-ratio if height is auto and aspect_ratio is defined
     if style.height == Length::Auto
+        && !is_height_contained
         && let Some(ratio) = style.aspect_ratio()
         && ratio > 0.0
         && box_node.dimensions.content.size.width > 0.0
@@ -700,6 +896,9 @@ pub(crate) fn calculate_block_height(box_node: &mut LayoutBox, containing_block:
     //    After max-height / min-height clamping may have changed the height,
     //    re-derive width from the final height to preserve the aspect ratio.
     if style.width == Length::Auto
+        && !box_node.is_iframe()
+        && !crate::containment::is_width_contained(box_node)
+        && !crate::containment::is_height_contained(box_node)
         && let crate::box_model::BoxType::ReplacedElement {
             intrinsic_width,
             intrinsic_height,

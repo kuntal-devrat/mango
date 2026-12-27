@@ -79,16 +79,12 @@ impl CssParser {
                             );
                             let mut media_rules = Vec::new();
                             if !nested_decls.is_empty() {
-                                media_rules.push(StyleRule {
+                                media_rules.push(Rule::Style(StyleRule {
                                     selectors: parent_sel.clone(),
                                     declarations: nested_decls,
-                                });
+                                }));
                             }
-                            for r in inner_rules {
-                                if let Rule::Style(sr) = r {
-                                    media_rules.push(sr);
-                                }
-                            }
+                            media_rules.extend(inner_rules);
                             if let Some(out) = out_rules.as_deref_mut() {
                                 out.push(Rule::Media(MediaRule {
                                     query: query.trim().to_string(),

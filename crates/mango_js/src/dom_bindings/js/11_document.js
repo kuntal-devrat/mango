@@ -22,7 +22,10 @@
                         (function(targetId) {
                             try {
                                 Object.defineProperty(globalThis, targetId, {
-                                    get: function() { return document.getElementById(targetId); },
+                                    get: function() {
+                                        var found = document.getElementById(targetId);
+                                        return found ? found : undefined;
+                                    },
                                     set: function(v) {
                                         Object.defineProperty(globalThis, targetId, {
                                             value: v,
@@ -291,6 +294,30 @@
         enumerable: true
     });
     if (globalThis.Document && globalThis.Document.prototype) {
+        Object.defineProperty(globalThis.Document.prototype, 'documentElement', {
+            get: function() {
+                var kids = this._childNodes || this.childNodes || [];
+                for (var i = 0; i < kids.length; i++) {
+                    var k = kids[i];
+                    if (k && k.nodeType === 1) {
+                        return k;
+                    }
+                }
+                if (this._documentElement !== undefined && this._documentElement !== null) {
+                    return this._documentElement;
+                }
+                if (this.firstElementChild) {
+                    return this.firstElementChild;
+                }
+                if (this === document && typeof document !== 'undefined') {
+                    var el = (typeof document.querySelector === 'function') ? document.querySelector('html') : null;
+                    if (el) return el;
+                }
+                return null;
+            },
+            configurable: true,
+            enumerable: true
+        });
         Object.defineProperty(globalThis.Document.prototype, 'body', {
             get: function() {
                 var de = this.documentElement;
@@ -405,6 +432,7 @@
 
     function _adoptSubtree(node, doc) {
         if (!node || typeof node !== 'object') return;
+        if (node._ownerDocument === doc && node.ownerDocument === doc) return;
         node._ownerDocument = doc;
         node.ownerDocument = doc;
         if (node._attrNodes) {
@@ -612,6 +640,17 @@
     };
 
     if (globalThis.Document && globalThis.Document.prototype) {
+        globalThis.Document.prototype.createRange = function() {
+            var r = new (globalThis.Range || Range)();
+            r.startContainer = this;
+            r.startOffset = 0;
+            r.endContainer = this;
+            r.endOffset = 0;
+            r.collapsed = true;
+            r.commonAncestorContainer = this;
+            if (typeof _updateRangeRoot === 'function') _updateRangeRoot(r);
+            return r;
+        };
         globalThis.Document.prototype.open = document.open;
         globalThis.Document.prototype.close = document.close;
         globalThis.Document.prototype.write = document.write;

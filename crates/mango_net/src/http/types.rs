@@ -215,7 +215,7 @@ pub fn read_body_streaming<F: FnMut(&[u8]) -> bool>(
                 }
                 accumulated.extend_from_slice(chunk);
                 if !on_chunk(chunk) {
-                    break;
+                    return Err(NetworkError::Other("Streaming request aborted".to_string()));
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -290,6 +290,7 @@ pub(crate) fn map_ureq_error(e: ureq::Error, url: &Url) -> NetworkError {
 pub(crate) fn create_pooled_agent(timeout: Duration) -> std::sync::Arc<ureq::Agent> {
     let config = ureq::config::Config::builder()
         .http_status_as_error(false)
+        .max_redirects(0)
         .no_delay(true)
         .max_idle_connections(64)
         .max_idle_connections_per_host(8)

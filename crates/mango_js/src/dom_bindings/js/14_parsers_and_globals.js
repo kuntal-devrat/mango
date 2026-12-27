@@ -102,10 +102,28 @@
             enumerable: false,
             configurable: true
         });
+        function _parseHTMLUnsafe(html) {
+            if (arguments.length === 0) throw new TypeError("Failed to execute 'parseHTMLUnsafe' on 'Document': 1 argument required, but only 0 present.");
+            return new DOMParser().parseFromString(String(html), 'text/html');
+        }
+        globalThis.__mangoParseHTMLUnsafe = _parseHTMLUnsafe;
+        if (typeof globalThis.Document === 'function') {
+            globalThis.Document.parseHTMLUnsafe = _parseHTMLUnsafe;
+        }
+        if (typeof document !== 'undefined' && document && typeof document.constructor === 'function' && document.constructor !== Object && document.constructor !== globalThis.Document) {
+            document.constructor.parseHTMLUnsafe = _parseHTMLUnsafe;
+        }
     })();
 
     document.createRange = function() {
-        return new Range();
+        var r = new Range();
+        r._startContainer = this;
+        r._startOffset = 0;
+        r._endContainer = this;
+        r._endOffset = 0;
+        r.commonAncestorContainer = this;
+        if (typeof _updateRangeRoot === 'function') _updateRangeRoot(r);
+        return r;
     };
     document.getSelection = function() {
         if (!document._selection) {
@@ -153,7 +171,8 @@
             throw new DomEx("The provided event type ('" + type + "') is not supported.", "NotSupportedError");
         }
         var evt = new ctor("");
-        evt.isTrusted = false;
+        evt._isTrusted = false;
+        evt._initialized = false;
         return evt;
     }
     document.createEvent = _domCreateEvent;
@@ -253,7 +272,17 @@
             var isXmlDoc = this._isXml || (this.contentType && this.contentType !== 'text/html' && this.contentType !== 'application/xhtml+xml');
             if (isXmlDoc) return _createElementXML(this, tag);
             var el = (typeof document !== 'undefined' && document.createElement) ? document.createElement(tag) : (typeof _origCE === 'function' ? _wrapElement(_origCE(tag)) : null);
-            if (el) { el._ownerDocument = this; el.ownerDocument = this; }
+            if (el) {
+                el._ownerDocument = this; el.ownerDocument = this;
+                var realm = this._creationRealm || this.defaultView || null;
+                if (realm && realm !== globalThis && realm !== globalThis.window) {
+                    el._creationRealm = realm;
+                    if (typeof globalThis._setNodeCreationRealm === 'function') globalThis._setNodeCreationRealm(el._nodeId, realm);
+                    if (typeof globalThis._ensureWrapperPrototype === 'function') {
+                        try { Object.setPrototypeOf(el, Object.prototype); globalThis._ensureWrapperPrototype(el); } catch(e) {}
+                    }
+                }
+            }
             return el;
         };
     }
@@ -314,15 +343,7 @@
         };
     }
 
-    Object.defineProperty(document, 'body', {
-        get: function() { return document.querySelector('body'); }
-    });
-    Object.defineProperty(document, 'head', {
-        get: function() { return document.querySelector('head'); }
-    });
-    Object.defineProperty(document, 'documentElement', {
-        get: function() { return document.querySelector('html') || document.body; }
-    });
+    // body, head, documentElement are defined on Document.prototype (in 11_document.js)
     if (globalThis.Document && globalThis.Document.prototype) {
         Object.defineProperty(globalThis.Document.prototype, 'title', {
             get: function() {
@@ -653,6 +674,7 @@
         try { Object.setPrototypeOf(document, globalThis.Document.prototype); } catch(e) {}
     }
     globalThis._createStyleObject = _createStyleObject; globalThis._addDOMEventListener = _addDOMEventListener;
+    globalThis._reportException = _reportException;
     globalThis._removeDOMEventListener = _removeDOMEventListener; globalThis._dispatchDOMEvent = _dispatchDOMEvent;
     globalThis._createElementXML = _createElementXML; globalThis._createElementNS = _createElementNS;
     globalThis._dispatchInternalEvent = function(nodeId, type, dict) {
@@ -744,5 +766,6 @@
             ctor = globalThis.SubmitEvent;
         }
         var evt = new ctor(type, dict);
+        evt._isTrusted = true;
         return _dispatchDOMEvent(target, evt);
     };

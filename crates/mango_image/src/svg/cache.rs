@@ -142,16 +142,17 @@ impl SvgDocStore {
     }
 }
 
+type SvgRenderKey = (String, u32, u32, u32);
+type SvgRenderCacheStore = RwLock<BoundedSvgRenderStore<SvgRenderKey>>;
+
 static SVG_DOC_CACHE: OnceLock<RwLock<SvgDocStore>> = OnceLock::new();
-static SVG_RENDER_CACHE: OnceLock<RwLock<BoundedSvgRenderStore<(String, u32, u32, u32)>>> =
-    OnceLock::new();
+static SVG_RENDER_CACHE: OnceLock<SvgRenderCacheStore> = OnceLock::new();
 
 pub(crate) fn svg_doc_cache() -> &'static RwLock<SvgDocStore> {
     SVG_DOC_CACHE.get_or_init(|| RwLock::new(SvgDocStore::new()))
 }
 
-pub(crate) fn svg_render_cache() -> &'static RwLock<BoundedSvgRenderStore<(String, u32, u32, u32)>>
-{
+pub(crate) fn svg_render_cache() -> &'static SvgRenderCacheStore {
     SVG_RENDER_CACHE.get_or_init(|| RwLock::new(BoundedSvgRenderStore::new(16 * 1024 * 1024)))
 }
 
@@ -212,11 +213,6 @@ pub fn render_svg(
     {
         if let Ok(mut cache) = svg_render_cache().write() {
             cache.insert(cache_key, decoded.clone());
-        }
-        if let Some(parsed) = SvgDocument::parse(svg_xml) {
-            if let Ok(mut cache) = svg_doc_cache().write() {
-                cache.insert(svg_xml.to_string(), std::sync::Arc::new(parsed));
-            }
         }
         return Some(decoded);
     }
@@ -307,18 +303,7 @@ pub fn render_svg(
 
     doc.render(&mut pixmap, transform, &initial_state, current_color);
 
-    // Convert pixmap to DecodedImage
-    let pixels: std::sync::Arc<[u32]> = pixmap
-        .data()
-        .as_chunks::<4>().0.iter()
-        .map(|c| ((c[3] as u32) << 24) | ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | (c[2] as u32))
-        .collect();
-
-    let decoded = DecodedImage {
-        width: target_w,
-        height: target_h,
-        pixels,
-    };
+    let decoded = pixmap_to_decoded_image(&pixmap);
 
     // Store in render cache
     if let Ok(mut cache) = svg_render_cache().write() {
@@ -328,15 +313,83 @@ pub fn render_svg(
     Some(decoded)
 }
 
+/// Converts a premultiplied RGBA `tiny_skia::Pixmap` to straight-alpha `0xAARRGGBB` `DecodedImage`.
+pub(crate) fn pixmap_to_decoded_image(pixmap: &Pixmap) -> DecodedImage {
+    let pixels: std::sync::Arc<[u32]> = pixmap
+        .data()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| {
+            let a = c[3] as u32;
+            match a {
+                0 => 0,
+                255 => 0xFF00_0000 | ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | (c[2] as u32),
+                _ => {
+                    let half = a / 2;
+                    let r = ((c[0] as u32 * 255 + half) / a).min(255);
+                    let g = ((c[1] as u32 * 255 + half) / a).min(255);
+                    let b = ((c[2] as u32 * 255 + half) / a).min(255);
+                    (a << 24) | (r << 16) | (g << 8) | b
+                }
+            }
+        })
+        .collect();
+
+    DecodedImage {
+        width: pixmap.width(),
+        height: pixmap.height(),
+        pixels,
+    }
+}
+
+const MAX_GLOBAL_SVG_SYMBOLS: usize = 256;
+const MAX_GLOBAL_SVG_RAW_SYMBOL_BYTES: usize = 64 * 1024;
+const MAX_GLOBAL_SVG_RAW_TOTAL_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Default)]
+struct BoundedRawSymbolStore {
+    entries: HashMap<String, String>,
+    total_bytes: usize,
+}
+
+impl BoundedRawSymbolStore {
+    fn insert(&mut self, id: String, raw: String) {
+        if id.is_empty() || raw.len() > MAX_GLOBAL_SVG_RAW_SYMBOL_BYTES {
+            return;
+        }
+        if let Some(old) = self.entries.remove(&id) {
+            self.total_bytes = self.total_bytes.saturating_sub(old.len());
+        }
+        while (self.entries.len() >= MAX_GLOBAL_SVG_SYMBOLS
+            || self.total_bytes + raw.len() > MAX_GLOBAL_SVG_RAW_TOTAL_BYTES)
+            && !self.entries.is_empty()
+        {
+            if let Some(evict_key) = self.entries.keys().next().cloned()
+                && let Some(evicted) = self.entries.remove(&evict_key)
+            {
+                self.total_bytes = self.total_bytes.saturating_sub(evicted.len());
+            }
+        }
+        self.total_bytes += raw.len();
+        self.entries.insert(id, raw);
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.total_bytes = 0;
+    }
+}
+
 static GLOBAL_SVG_SYMBOLS: OnceLock<RwLock<HashMap<String, SvgSymbol>>> = OnceLock::new();
-static GLOBAL_SVG_RAW_SYMBOLS: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
+static GLOBAL_SVG_RAW_SYMBOLS: OnceLock<RwLock<BoundedRawSymbolStore>> = OnceLock::new();
 
 fn global_svg_symbols() -> &'static RwLock<HashMap<String, SvgSymbol>> {
     GLOBAL_SVG_SYMBOLS.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
-fn global_svg_raw_symbols() -> &'static RwLock<HashMap<String, String>> {
-    GLOBAL_SVG_RAW_SYMBOLS.get_or_init(|| RwLock::new(HashMap::new()))
+fn global_svg_raw_symbols() -> &'static RwLock<BoundedRawSymbolStore> {
+    GLOBAL_SVG_RAW_SYMBOLS.get_or_init(|| RwLock::new(BoundedRawSymbolStore::default()))
 }
 
 /// Registers an SVG symbol in the global cross-SVG symbol registry.
@@ -344,6 +397,12 @@ pub fn register_global_svg_symbol(id: String, symbol: SvgSymbol) {
     if !id.is_empty()
         && let Ok(mut lock) = global_svg_symbols().write()
     {
+        if !lock.contains_key(&id)
+            && lock.len() >= MAX_GLOBAL_SVG_SYMBOLS
+            && let Some(evict_key) = lock.keys().next().cloned()
+        {
+            lock.remove(&evict_key);
+        }
         lock.insert(id, symbol);
     }
 }
@@ -397,7 +456,7 @@ pub fn resolve_and_inject_symbols(svg_xml: &str) -> std::borrow::Cow<'_, str> {
     }
     let mut injected_defs = String::new();
     if let Ok(sym_map) = global_svg_raw_symbols().read() {
-        for (id, sym_xml) in sym_map.iter() {
+        for (id, sym_xml) in sym_map.entries.iter() {
             let pattern1 = format!("#{id}\"");
             let pattern2 = format!("#{id}'");
             if (svg_xml.contains(&pattern1) || svg_xml.contains(&pattern2))
@@ -501,12 +560,11 @@ pub fn get_svg_intrinsic_dimensions(svg_xml: &str) -> (Option<f32>, Option<f32>)
             }
         }
     }
-    if (svg_xml.contains("width") || svg_xml.contains("height"))
+    if (svg_xml.contains(" width=") || svg_xml.contains(" height="))
         && (svg_xml.contains("<svg") || svg_xml.contains("<symbol"))
+        && let Some((w, h)) = super::resvg_adapter::get_svg_intrinsic_dimensions_resvg(svg_xml)
     {
-        if let Some((w, h)) = super::resvg_adapter::get_svg_intrinsic_dimensions_resvg(svg_xml) {
-            return (Some(w), Some(h));
-        }
+        return (Some(w), Some(h));
     }
     (None, None)
 }
@@ -534,15 +592,17 @@ pub fn get_svg_aspect_ratio(svg_xml: &str) -> Option<f32> {
         }
     };
 
-    if let Some((_, _, vb_w, vb_h)) = doc.view_box {
-        if vb_h > 0.0 && vb_w > 0.0 {
-            return Some(vb_w / vb_h);
-        }
+    if let Some((_, _, vb_w, vb_h)) = doc.view_box
+        && vb_h > 0.0
+        && vb_w > 0.0
+    {
+        return Some(vb_w / vb_h);
     }
-    if let (Some(w), Some(h)) = (doc.width, doc.height) {
-        if h > 0.0 && w > 0.0 {
-            return Some(w / h);
-        }
+    if let (Some(w), Some(h)) = (doc.width, doc.height)
+        && h > 0.0
+        && w > 0.0
+    {
+        return Some(w / h);
     }
     for child in &doc.children {
         if let SvgNode::Use { href, .. } = child {
@@ -552,10 +612,11 @@ pub fn get_svg_aspect_ratio(svg_xml: &str) -> Option<f32> {
                 .get(sym_id)
                 .cloned()
                 .or_else(|| get_global_svg_symbol(sym_id));
-            if let Some((_, _, vb_w, vb_h)) = sym.and_then(|s| s.view_box) {
-                if vb_h > 0.0 && vb_w > 0.0 {
-                    return Some(vb_w / vb_h);
-                }
+            if let Some((_, _, vb_w, vb_h)) = sym.and_then(|s| s.view_box)
+                && vb_h > 0.0
+                && vb_w > 0.0
+            {
+                return Some(vb_w / vb_h);
             }
         }
     }

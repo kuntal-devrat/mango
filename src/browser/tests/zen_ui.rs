@@ -117,9 +117,7 @@ fn test_zen_floating_status_pill_rendering() {
 
     let dl = browser.build_chrome_display_list((1024, 768));
     let has_status_text = dl.as_slice().iter().any(|cmd| match cmd {
-        DisplayCommand::DrawText { text, .. } => {
-            text.contains("Zen Minimalist Engine Ready")
-        }
+        DisplayCommand::DrawText { text, .. } => text.contains("Zen Minimalist Engine Ready"),
         _ => false,
     });
     assert!(
@@ -171,9 +169,7 @@ fn test_zen_expanded_sidebar_display_list() {
 
     // Must emit +  New Tab button text
     let has_new_tab = dl.as_slice().iter().any(|cmd| match cmd {
-        DisplayCommand::DrawText { text, .. } => {
-            text.contains("New Tab")
-        }
+        DisplayCommand::DrawText { text, .. } => text.contains("New Tab"),
         _ => false,
     });
     assert!(has_new_tab, "Sidebar must render New Tab action text");

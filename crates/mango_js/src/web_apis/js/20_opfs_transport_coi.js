@@ -499,43 +499,21 @@
 
     // ── Multi-Threading, Shared Memory & Cross-Origin Isolation ─────
     (function() {
-        var _coi = false;
-        var _coopHeader = "";
-        var _coepHeader = "";
-
-        function evaluateCoi() {
-            var coopOk = (_coopHeader === 'same-origin');
-            var coepOk = (_coepHeader === 'require-corp' || _coepHeader === 'credentialless');
-            _coi = coopOk && coepOk;
-            return _coi;
-        }
-
-        Object.defineProperty(globalThis, 'crossOriginIsolated', {
-            get: function() { return _coi; },
-            set: function(val) { _coi = !!val; },
-            configurable: true,
+        var desc = {
+            get: function() {
+                return typeof globalThis._mangoGetCrossOriginIsolated === 'function'
+                    ? !!globalThis._mangoGetCrossOriginIsolated()
+                    : false;
+            },
+            configurable: false,
             enumerable: true
-        });
+        };
 
-        if (typeof window !== 'undefined') {
-            Object.defineProperty(window, 'crossOriginIsolated', {
-                get: function() { return _coi; },
-                set: function(val) { _coi = !!val; },
-                configurable: true,
-                enumerable: true
-            });
+        Object.defineProperty(globalThis, 'crossOriginIsolated', desc);
+
+        if (typeof window !== 'undefined' && window !== globalThis) {
+            Object.defineProperty(window, 'crossOriginIsolated', desc);
         }
-
-        globalThis.__setCrossOriginIsolationHeaders = function(coop, coep) {
-            _coopHeader = (coop || "").trim();
-            _coepHeader = (coep || "").trim();
-            return evaluateCoi();
-        };
-
-        globalThis.__setCrossOriginIsolated = function(val) {
-            _coi = !!val;
-            return _coi;
-        };
     })();
 
 })();

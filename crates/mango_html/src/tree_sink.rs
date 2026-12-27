@@ -305,10 +305,7 @@ impl TreeSink for MangoTreeSink {
             }
         }
         if let Some(id_str) = id_to_add {
-            doc.elements_by_id
-                .entry(id_str)
-                .or_default()
-                .push(*target);
+            doc.elements_by_id.entry(id_str).or_default().push(*target);
         }
     }
 

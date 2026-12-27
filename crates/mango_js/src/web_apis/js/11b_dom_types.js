@@ -1,5 +1,10 @@
     // ── 24. Other DOM types ───────────────────────────────────────────────────
-    globalThis.DocumentFragment = function() {};
+    globalThis.DocumentFragment = function DocumentFragment() {
+        if (!new.target) throw new TypeError("Failed to construct 'DocumentFragment': Please use the 'new' operator.");
+        if (new.target === globalThis.DocumentFragment && typeof document !== 'undefined' && typeof document.createDocumentFragment === 'function') {
+            return document.createDocumentFragment();
+        }
+    };
     globalThis.DocumentFragment.prototype = Object.create(globalThis.Node.prototype);
     globalThis.DocumentFragment.prototype.append = globalThis.Element.prototype.append;
     globalThis.DocumentFragment.prototype.prepend = globalThis.Element.prototype.prepend;
@@ -71,6 +76,25 @@
 
     var _shadowRootCtor = function ShadowRoot() {};
     _shadowRootCtor.prototype = Object.create(globalThis.DocumentFragment.prototype);
+    _shadowRootCtor.prototype.setHTMLUnsafe = function(html) {
+        if (arguments.length === 0) throw new TypeError("Failed to execute 'setHTMLUnsafe' on 'ShadowRoot': 1 argument required, but only 0 present.");
+        this.innerHTML = String(html);
+    };
+    Object.defineProperty(_shadowRootCtor.prototype, 'adoptedStyleSheets', {
+        get: function() {
+            if (!this._adoptedStyleSheets) this._adoptedStyleSheets = [];
+            return this._adoptedStyleSheets;
+        },
+        set: function(sheets) {
+            if (typeof globalThis._setAdoptedForTarget === 'function') {
+                globalThis._setAdoptedForTarget(this, sheets);
+            } else {
+                this._adoptedStyleSheets = Array.isArray(sheets) ? sheets.slice() : [];
+            }
+        },
+        configurable: true,
+        enumerable: true
+    });
 
     Object.defineProperty(globalThis, 'ShadowRoot', {
         get: function() { return _shadowRootCtor; },
@@ -156,6 +180,9 @@
         var str = this.data || '', uOffset = offset >>> 0, uCount = count >>> 0;
         if (uOffset > str.length) throw new ((globalThis && globalThis.DOMException) ? globalThis.DOMException : (typeof DOMException !== 'undefined' ? DOMException : Error))("The index is not in the allowed range.", "IndexSizeError");
         if (uOffset + uCount > str.length) uCount = str.length - uOffset;
+        if (typeof _adjustRangesForReplaceData === 'function') {
+            _adjustRangesForReplaceData(this, uOffset, uCount);
+        }
         this.data = str.substring(0, uOffset) + String(data) + str.substring(uOffset + uCount);
     };
     globalThis.Text = function(data) {
@@ -187,9 +214,16 @@
         var tail = str.substring(uOffset);
         this.data = head;
         var doc = this.ownerDocument || (typeof document !== 'undefined' ? document : null);
-        var newNode = (doc && typeof doc.createTextNode === 'function')
-            ? doc.createTextNode(tail)
-            : new globalThis.Text(tail);
+        var newNode;
+        if (this.nodeType === 4 && doc) {
+            newNode = (typeof _makeCDATASectionNode === 'function')
+                ? _makeCDATASectionNode(doc, tail)
+                : doc.createCDATASection(tail);
+        } else {
+            newNode = (doc && typeof doc.createTextNode === 'function')
+                ? doc.createTextNode(tail)
+                : new globalThis.Text(tail);
+        }
         var parent = this.parentNode || this._parentNode;
         if (parent && typeof parent.insertBefore === 'function') {
             parent.insertBefore(newNode, this.nextSibling);
@@ -566,6 +600,16 @@
     };
     globalThis.HTMLCollection.prototype = Object.create(Object.prototype);
     globalThis.HTMLCollection.prototype.constructor = globalThis.HTMLCollection;
+    Object.defineProperty(globalThis.HTMLCollection.prototype, 'length', {
+        get: function() {
+            if (!globalThis._htmlCollectionInstances || !globalThis._htmlCollectionInstances.has(this)) {
+                throw new TypeError("Failed to read the 'length' property from 'HTMLCollection': Illegal invocation");
+            }
+            return this.length;
+        },
+        enumerable: true,
+        configurable: true
+    });
     Object.defineProperty(globalThis.HTMLCollection.prototype, 'item', {
         value: function(index) {
             var i = index >>> 0;

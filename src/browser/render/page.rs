@@ -39,6 +39,7 @@ impl BrowserChrome {
         } else {
             &self.page_display_list
         };
+        dl.reserve(page_dl.len() + 2);
 
         // The page may only paint inside the content viewport. A single clip around
         // the translated page commands keeps page overflow (wide tables, transformed
@@ -363,6 +364,61 @@ impl BrowserChrome {
                 DisplayCommand::PopClipPath => {
                     dl.push(DisplayCommand::PopClipPath);
                 }
+                DisplayCommand::DrawStyledBorder {
+                    geometry,
+                    color,
+                    side_colors,
+                } => {
+                    let mut g = geometry.clone();
+                    let dx = content_x;
+                    let dy = content_y - self.scroll_y;
+                    let shift = |r: &mango_core::Rect| {
+                        mango_core::Rect::new(r.x() + dx, r.y() + dy, r.width(), r.height())
+                    };
+                    g.border_box = shift(&g.border_box);
+                    g.padding_box = shift(&g.padding_box);
+                    g.content_box = shift(&g.content_box);
+                    g.margin_box = shift(&g.margin_box);
+                    dl.push(DisplayCommand::DrawStyledBorder {
+                        geometry: g,
+                        color: *color,
+                        side_colors: *side_colors,
+                    });
+                }
+                DisplayCommand::PushShapeMask { geometry, mode } => {
+                    let mut g = geometry.clone();
+                    let dx = content_x;
+                    let dy = content_y - self.scroll_y;
+                    let shift = |r: &mango_core::Rect| {
+                        mango_core::Rect::new(r.x() + dx, r.y() + dy, r.width(), r.height())
+                    };
+                    g.border_box = shift(&g.border_box);
+                    g.padding_box = shift(&g.padding_box);
+                    g.content_box = shift(&g.content_box);
+                    g.margin_box = shift(&g.margin_box);
+                    let shifted_mode = match mode {
+                        mango_paint::ShapeMaskMode::BorderAreaUnionText { runs } => {
+                            let shifted_runs = runs
+                                .iter()
+                                .map(|r| {
+                                    let mut r2 = r.clone();
+                                    r2.x += dx;
+                                    r2.y += dy;
+                                    r2
+                                })
+                                .collect();
+                            mango_paint::ShapeMaskMode::BorderAreaUnionText { runs: shifted_runs }
+                        }
+                        other => other.clone(),
+                    };
+                    dl.push(DisplayCommand::PushShapeMask {
+                        geometry: g,
+                        mode: shifted_mode,
+                    });
+                }
+                DisplayCommand::PopShapeMask => {
+                    dl.push(DisplayCommand::PopShapeMask);
+                }
                 DisplayCommand::DrawBorderImage {
                     rect,
                     pixels,
@@ -431,6 +487,101 @@ impl BrowserChrome {
                                 gradient_rect.width(),
                                 gradient_rect.height(),
                             ),
+                        });
+                    }
+                }
+                DisplayCommand::DrawTextClipped {
+                    text,
+                    x,
+                    y,
+                    bg_rect,
+                    bg_commands,
+                    fg_color,
+                    font_size,
+                    weight,
+                    family,
+                    style,
+                    decoration,
+                    letter_spacing,
+                } => {
+                    let translated_y = y + content_y - self.scroll_y;
+                    let translated_rect_y = bg_rect.y() + content_y - self.scroll_y;
+                    if translated_y + font_size * 0.3 >= content_y
+                        && translated_y - font_size * 1.2 <= content_y + content_h
+                    {
+                        let shift_bg_cmd = |cmd: &DisplayCommand| -> DisplayCommand {
+                            match cmd {
+                                DisplayCommand::FillRect { rect, color } => {
+                                    DisplayCommand::FillRect {
+                                        rect: Rect::new(
+                                            rect.x() + content_x,
+                                            rect.y() + content_y - self.scroll_y,
+                                            rect.width(),
+                                            rect.height(),
+                                        ),
+                                        color: *color,
+                                    }
+                                }
+                                DisplayCommand::FillGradient {
+                                    rect,
+                                    gradient,
+                                    radii,
+                                    opacity,
+                                } => DisplayCommand::FillGradient {
+                                    rect: Rect::new(
+                                        rect.x() + content_x,
+                                        rect.y() + content_y - self.scroll_y,
+                                        rect.width(),
+                                        rect.height(),
+                                    ),
+                                    gradient: gradient.clone(),
+                                    radii: *radii,
+                                    opacity: *opacity,
+                                },
+                                DisplayCommand::DrawImage {
+                                    x: ix,
+                                    y: iy,
+                                    width,
+                                    height,
+                                    pixels,
+                                } => DisplayCommand::DrawImage {
+                                    x: ix + content_x,
+                                    y: iy + content_y - self.scroll_y,
+                                    width: *width,
+                                    height: *height,
+                                    pixels: pixels.clone(),
+                                },
+                                DisplayCommand::PushClip { rect } => DisplayCommand::PushClip {
+                                    rect: Rect::new(
+                                        rect.x() + content_x,
+                                        rect.y() + content_y - self.scroll_y,
+                                        rect.width(),
+                                        rect.height(),
+                                    ),
+                                },
+                                other => other.clone(),
+                            }
+                        };
+                        let shifted_cmds: Vec<DisplayCommand> =
+                            bg_commands.iter().map(shift_bg_cmd).collect();
+                        dl.push(DisplayCommand::DrawTextClipped {
+                            text: text.clone(),
+                            x: x + content_x,
+                            y: translated_y,
+                            bg_rect: Rect::new(
+                                bg_rect.x() + content_x,
+                                translated_rect_y,
+                                bg_rect.width(),
+                                bg_rect.height(),
+                            ),
+                            bg_commands: Box::new(shifted_cmds),
+                            fg_color: *fg_color,
+                            font_size: *font_size,
+                            weight: *weight,
+                            family: *family,
+                            style: *style,
+                            decoration: *decoration,
+                            letter_spacing: *letter_spacing,
                         });
                     }
                 }

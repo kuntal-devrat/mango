@@ -126,9 +126,10 @@ impl DownloadManager {
             item.last_chunk_time = Instant::now();
 
             if let Some(total) = item.total_bytes
-                && item.received_bytes >= total {
-                    item.state = DownloadState::Completed;
-                }
+                && item.received_bytes >= total
+            {
+                item.state = DownloadState::Completed;
+            }
         }
     }
 
@@ -149,31 +150,34 @@ impl DownloadManager {
     /// Pauses an active download.
     pub fn pause(&mut self, id: u64) -> bool {
         if let Some(item) = self.downloads.get_mut(&id)
-            && item.state == DownloadState::InProgress {
-                item.state = DownloadState::Paused;
-                return true;
-            }
+            && item.state == DownloadState::InProgress
+        {
+            item.state = DownloadState::Paused;
+            return true;
+        }
         false
     }
 
     /// Resumes a paused download.
     pub fn resume(&mut self, id: u64) -> bool {
         if let Some(item) = self.downloads.get_mut(&id)
-            && item.state == DownloadState::Paused {
-                item.state = DownloadState::InProgress;
-                item.last_chunk_time = Instant::now();
-                return true;
-            }
+            && item.state == DownloadState::Paused
+        {
+            item.state = DownloadState::InProgress;
+            item.last_chunk_time = Instant::now();
+            return true;
+        }
         false
     }
 
     /// Cancels a download.
     pub fn cancel(&mut self, id: u64) -> bool {
         if let Some(item) = self.downloads.get_mut(&id)
-            && (item.is_active() || item.state == DownloadState::Paused) {
-                item.state = DownloadState::Cancelled;
-                return true;
-            }
+            && (item.is_active() || item.state == DownloadState::Paused)
+        {
+            item.state = DownloadState::Cancelled;
+            return true;
+        }
         false
     }
 

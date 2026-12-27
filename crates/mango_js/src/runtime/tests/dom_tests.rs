@@ -742,7 +742,8 @@ fn test_document_ref_avoids_cloning() {
 
 #[test]
 fn test_window_named_elements() {
-    let doc = parse_html(r#"<html><body><div id="flex"><div id="last">Last</div></div></body></html>"#);
+    let doc =
+        parse_html(r#"<html><body><div id="flex"><div id="last">Last</div></div></body></html>"#);
     let mut rt = JsRuntime::new(doc, 800.0, 600.0);
     let script = r#"
         if (typeof window.flex === 'undefined') throw new Error("window.flex undefined");

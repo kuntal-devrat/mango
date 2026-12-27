@@ -34,6 +34,7 @@ pub enum Value {
     FontWeight(FontWeight),
     FontStyle(FontStyle),
     BoxSizing(BoxSizing),
+    FrameSizing(FrameSizing),
     TextDecoration(TextDecoration),
     TextDecorationStyle(TextDecorationStyle),
     TextTransform(TextTransform),
@@ -91,6 +92,12 @@ pub enum Value {
     Clip(ClipRect),
     /// CSS clip-path shape.
     ClipPath(ClipPath),
+    /// CSS corner-shape.
+    CornerShape(CornerShape),
+    /// CSS border-shape.
+    BorderShape(Box<BorderShape>),
+    /// CSS box-decoration-break.
+    BoxDecorationBreak(BoxDecorationBreak),
     /// CSS mask-mode.
     MaskMode(MaskMode),
     /// CSS word-break.
@@ -123,6 +130,8 @@ pub enum Value {
     BackgroundAttachment(BackgroundAttachment),
     /// CSS background-clip.
     BackgroundClip(BackgroundClip),
+    /// CSS background-origin.
+    BackgroundOrigin(BackgroundOrigin),
     /// CSS border-image.
     BorderImage(Box<BorderImage>),
     /// CSS mask-composite.
@@ -292,9 +301,12 @@ impl Value {
                 Display::InlineFlex => "inline-flex",
                 Display::Grid => "grid",
                 Display::InlineGrid => "inline-grid",
+                Display::GridLanes => "grid-lanes",
+                Display::InlineGridLanes => "inline grid-lanes",
                 Display::FlowRoot => "flow-root",
                 Display::Contents => "contents",
                 Display::Table => "table",
+                Display::InlineTable => "inline-table",
                 Display::TableRow => "table-row",
                 Display::TableCell => "table-cell",
                 Display::TableCaption => "table-caption",
@@ -342,6 +354,7 @@ impl Value {
                 Overflow::Hidden => "hidden",
                 Overflow::Scroll => "scroll",
                 Overflow::Auto => "auto",
+                Overflow::Clip => "clip",
             }
             .to_string(),
             Value::FlexDirection(fd) => match fd {
@@ -435,6 +448,29 @@ impl Value {
                 BoxSizing::BorderBox => "border-box",
             }
             .to_string(),
+            Value::FrameSizing(fs) => fs.as_str().to_string(),
+            Value::BackgroundOrigin(bo) => match bo {
+                BackgroundOrigin::BorderBox => "border-box",
+                BackgroundOrigin::PaddingBox => "padding-box",
+                BackgroundOrigin::ContentBox => "content-box",
+            }
+            .to_string(),
+            Value::BackgroundClip(bc) => match bc {
+                BackgroundClip::BorderBox => "border-box",
+                BackgroundClip::PaddingBox => "padding-box",
+                BackgroundClip::ContentBox => "content-box",
+                BackgroundClip::Text => "text",
+                BackgroundClip::BorderArea => "border-area",
+                BackgroundClip::BorderAreaText => "border-area text",
+            }
+            .to_string(),
+            Value::CornerShape(cs) => cs.to_css_string(),
+            Value::BorderShape(bs) => bs.to_css_string(),
+            Value::BoxDecorationBreak(bdb) => bdb.to_css_string().to_string(),
+            Value::AlignItems(ai) => ai.as_str().to_string(),
+            Value::AlignSelf(as_val) => as_val.as_str().to_string(),
+            Value::JustifyItems(ji) => ji.as_str().to_string(),
+            Value::JustifySelf(js) => js.as_str().to_string(),
             Value::CurrentColor => "currentcolor".to_string(),
             Value::TextDecoration(td) => td.to_css_string(),
             Value::TextDecorationStyle(tds) => tds.as_str().to_string(),
@@ -456,6 +492,51 @@ impl Value {
                 }
             }
             Value::TimingFunction(tf) => tf.to_css_string(),
+            Value::GridPlacement(gp) => match gp {
+                GridPlacement::Auto => "auto".to_string(),
+                GridPlacement::Line(idx) => format!("{idx}"),
+                GridPlacement::Span(s) => format!("span {s}"),
+                GridPlacement::Area(name) => name.clone(),
+            },
+            Value::GridTrackList(tracks) => {
+                if tracks.is_empty() {
+                    "none".to_string()
+                } else {
+                    tracks
+                        .iter()
+                        .map(GridTrackSize::to_css_string)
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                }
+            }
+            Value::GridTrackListWithLines { tracks, lines } => {
+                if tracks.is_empty() && lines.is_empty() {
+                    "none".to_string()
+                } else {
+                    let mut parts = Vec::new();
+                    for idx in 0..=tracks.len() {
+                        let line_names: Vec<&str> = lines
+                            .iter()
+                            .filter(|(_, line_idx)| *line_idx == idx)
+                            .map(|(name, _)| name.as_str())
+                            .collect();
+                        if !line_names.is_empty() {
+                            parts.push(format!("[{}]", line_names.join(" ")));
+                        }
+                        if let Some(track) = tracks.get(idx) {
+                            parts.push(track.to_css_string());
+                        }
+                    }
+                    parts.join(" ")
+                }
+            }
+            Value::GridAutoFlow(flow) => match flow {
+                GridAutoFlow::Row => "row",
+                GridAutoFlow::Column => "column",
+                GridAutoFlow::RowDense => "row dense",
+                GridAutoFlow::ColumnDense => "column dense",
+            }
+            .to_string(),
             _ => format!("{self:?}"),
         }
     }

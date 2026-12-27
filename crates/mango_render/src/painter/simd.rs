@@ -55,7 +55,17 @@ unsafe fn blend_span_sse2(dst: &mut [u32], color: Color) {
     let bias_b = src_b * alpha + 127;
 
     unsafe {
-        let inv_a_vec = _mm_set1_epi16(inv_a as i16);
+        // Zero the alpha lane (lanes 3 and 7) so SIMD output matches `blend_scalar` (`0x00RRGGBB`).
+        let inv_a_vec = _mm_setr_epi16(
+            inv_a as i16,
+            inv_a as i16,
+            inv_a as i16,
+            0,
+            inv_a as i16,
+            inv_a as i16,
+            inv_a as i16,
+            0,
+        );
         let zero = _mm_setzero_si128();
 
         // Constant addend: [0, b, g, r, 0, b, g, r] in 16-bit lanes
@@ -137,7 +147,10 @@ unsafe fn blend_span_neon(dst: &mut [u32], color: Color) {
         let len = dst.len();
         let mut i = 0;
 
-        let inv_a_vec = vdup_n_u8(inv_a);
+        // Zero the alpha byte of each pixel so NEON output matches `blend_scalar` (`0x00RRGGBB`).
+        let inv_a_px = (inv_a as u64) | ((inv_a as u64) << 8) | ((inv_a as u64) << 16);
+        let inv_a_vec = vcreate_u8(inv_a_px | (inv_a_px << 32));
+        let one = vdupq_n_u16(1);
         let add_vec = vcombine_u16(
             vcreate_u16(bias_b as u64 | ((bias_g as u64) << 16) | ((bias_r as u64) << 32)),
             vcreate_u16(bias_b as u64 | ((bias_g as u64) << 16) | ((bias_r as u64) << 32)),
@@ -152,8 +165,9 @@ unsafe fn blend_span_neon(dst: &mut [u32], color: Color) {
             let mul_lo = vmlal_u8(add_vec, d_lo, inv_a_vec);
             let mul_hi = vmlal_u8(add_vec, d_hi, inv_a_vec);
 
-            let div_lo = vshrn_n_u16(mul_lo, 8);
-            let div_hi = vshrn_n_u16(mul_hi, 8);
+            // Fast exact divide by 255: (x + 1 + (x >> 8)) >> 8
+            let div_lo = vshrn_n_u16(vaddq_u16(vaddq_u16(mul_lo, one), vshrq_n_u16(mul_lo, 8)), 8);
+            let div_hi = vshrn_n_u16(vaddq_u16(vaddq_u16(mul_hi, one), vshrq_n_u16(mul_hi, 8)), 8);
 
             let res = vcombine_u8(div_lo, div_hi);
             vst1q_u8(ptr, res);
@@ -329,6 +343,38 @@ mod tests {
             assert_eq!(r, 0);
             assert_eq!(g, 255);
             assert_eq!(b, 255);
+        }
+    }
+
+    #[test]
+    fn test_simd_blend_matches_scalar_with_nonzero_alpha() {
+        let orig = vec![
+            0xFF_FFFFFF,
+            0xFF_123456,
+            0x80_ABCDEF,
+            0x00_000000,
+            0xFF_FFFFFF,
+            0xCC_804020,
+            0xFF_00FF00,
+            0xFF_FF00FF,
+            0xAA_112233,
+            0xFF_FEDCBA,
+            0xFF_FFFFFF,
+        ];
+        for color in [
+            Color::rgba(255, 255, 255, 128),
+            Color::rgba(200, 100, 50, 77),
+            Color::rgba(0, 0, 0, 200),
+        ] {
+            let mut simd_buf = orig.clone();
+            blend_span_normal(&mut simd_buf, color);
+            for (idx, (&actual, &src_dst)) in simd_buf.iter().zip(&orig).enumerate() {
+                let expected = blend_scalar(color, src_dst);
+                assert_eq!(
+                    actual, expected,
+                    "pixel {idx} mismatch for {color:?}: got {actual:#010x}, expected {expected:#010x}"
+                );
+            }
         }
     }
 }

@@ -10,10 +10,10 @@ use mango_css::values::{
 use taffy::geometry::{Line, Point, Rect, Size};
 use taffy::prelude::*;
 use taffy::style::{
-    AlignContent, AlignItems, AlignSelf, BoxSizing, Dimension, Direction, Display, FlexDirection,
-    FlexWrap, GridAutoFlow, GridPlacement, GridTemplateComponent, JustifyContent, LengthPercentage,
-    LengthPercentageAuto, MaxTrackSizingFunction, MinTrackSizingFunction, Overflow, Position,
-    Style, TrackSizingFunction,
+    AlignContent, AlignItems, AlignItemsKeyword, AlignSelf, AlignmentSafety, BoxSizing, Dimension,
+    Direction, Display, FlexDirection, FlexWrap, GridAutoFlow, GridPlacement,
+    GridTemplateComponent, JustifyContent, LengthPercentage, LengthPercentageAuto,
+    MaxTrackSizingFunction, MinTrackSizingFunction, Overflow, Position, Style, TrackSizingFunction,
 };
 use taffy::style_helpers::{auto, fr, length, line, minmax, percent, repeat, span, zero};
 
@@ -27,12 +27,12 @@ pub fn to_taffy_dimension(
     ref_dim: f32,
 ) -> Dimension {
     match len {
-        MangoLength::Stretch => percent(1.0),
-        MangoLength::Auto
-        | MangoLength::MinContent
-        | MangoLength::MaxContent
-        | MangoLength::FitContent
-        | MangoLength::Content => auto(),
+        MangoLength::Stretch => Dimension::stretch(),
+        MangoLength::Auto => auto(),
+        MangoLength::MinContent => Dimension::min_content(),
+        MangoLength::MaxContent => Dimension::max_content(),
+        MangoLength::FitContent => Dimension::fit_content(),
+        MangoLength::Content => Dimension::content(),
         MangoLength::Percent(p) => {
             if ref_dim <= 0.0 {
                 auto()
@@ -155,39 +155,65 @@ pub fn to_taffy_flex_wrap(wrap: MangoFlexWrap) -> FlexWrap {
 /// Converts Mango `JustifyContent` to Taffy `JustifyContent`.
 pub fn to_taffy_justify_content(
     jc: MangoJustifyContent,
+    is_grid: bool,
     flex_dir: mango_css::values::FlexDirection,
     dir: MangoDirection,
 ) -> JustifyContent {
-    let is_reverse = matches!(
-        flex_dir,
-        mango_css::values::FlexDirection::RowReverse
-            | mango_css::values::FlexDirection::ColumnReverse
-    );
+    let is_reverse = !is_grid
+        && matches!(
+            flex_dir,
+            mango_css::values::FlexDirection::RowReverse
+                | mango_css::values::FlexDirection::ColumnReverse
+        );
     let is_rtl = matches!(dir, MangoDirection::Rtl);
-    let is_row = matches!(
-        flex_dir,
-        mango_css::values::FlexDirection::Row | mango_css::values::FlexDirection::RowReverse
-    );
+    let is_row = is_grid
+        || matches!(
+            flex_dir,
+            mango_css::values::FlexDirection::Row | mango_css::values::FlexDirection::RowReverse
+        );
 
     match jc {
-        MangoJustifyContent::Normal | MangoJustifyContent::FlexStart => JustifyContent::FLEX_START,
-        MangoJustifyContent::FlexEnd => JustifyContent::FLEX_END,
+        MangoJustifyContent::Normal => JustifyContent::NORMAL,
+        MangoJustifyContent::FlexStart => {
+            if is_grid {
+                JustifyContent::START
+            } else {
+                JustifyContent::FLEX_START
+            }
+        }
+        MangoJustifyContent::FlexEnd => {
+            if is_grid {
+                JustifyContent::END
+            } else {
+                JustifyContent::FLEX_END
+            }
+        }
         MangoJustifyContent::Start => {
-            if is_reverse {
+            if is_grid {
+                JustifyContent::START
+            } else if is_reverse {
                 JustifyContent::FLEX_END
             } else {
                 JustifyContent::FLEX_START
             }
         }
         MangoJustifyContent::End => {
-            if is_reverse {
+            if is_grid {
+                JustifyContent::END
+            } else if is_reverse {
                 JustifyContent::FLEX_START
             } else {
                 JustifyContent::FLEX_END
             }
         }
         MangoJustifyContent::Left => {
-            if is_row {
+            if is_grid {
+                if is_rtl {
+                    JustifyContent::END
+                } else {
+                    JustifyContent::START
+                }
+            } else if is_row {
                 if (!is_reverse && !is_rtl) || (is_reverse && is_rtl) {
                     JustifyContent::FLEX_START
                 } else {
@@ -198,7 +224,13 @@ pub fn to_taffy_justify_content(
             }
         }
         MangoJustifyContent::Right => {
-            if is_row {
+            if is_grid {
+                if is_rtl {
+                    JustifyContent::START
+                } else {
+                    JustifyContent::END
+                }
+            } else if is_row {
                 if (!is_reverse && !is_rtl) || (is_reverse && is_rtl) {
                     JustifyContent::FLEX_END
                 } else {
@@ -215,69 +247,187 @@ pub fn to_taffy_justify_content(
     }
 }
 
-/// Converts Mango `AlignItems` to Taffy `AlignItems`.
+/// Converts Mango `AlignItems` to Taffy `AlignItems`, preserving `safe` / `unsafe` safety modifiers.
 pub fn to_taffy_align_items(ai: MangoAlignItems) -> AlignItems {
+    let make = |keyword, safety| AlignItems { keyword, safety };
     match ai {
-        MangoAlignItems::Normal | MangoAlignItems::Stretch => AlignItems::STRETCH,
-        MangoAlignItems::FlexStart
-        | MangoAlignItems::Start
-        | MangoAlignItems::SelfStart
-        | MangoAlignItems::SafeFlexStart
-        | MangoAlignItems::SafeStart
-        | MangoAlignItems::SafeSelfStart
-        | MangoAlignItems::UnsafeFlexStart
-        | MangoAlignItems::UnsafeStart
-        | MangoAlignItems::UnsafeSelfStart => AlignItems::FLEX_START,
-        MangoAlignItems::FlexEnd
-        | MangoAlignItems::End
-        | MangoAlignItems::SelfEnd
-        | MangoAlignItems::SafeFlexEnd
-        | MangoAlignItems::SafeEnd
-        | MangoAlignItems::SafeSelfEnd
-        | MangoAlignItems::UnsafeFlexEnd
-        | MangoAlignItems::UnsafeEnd
-        | MangoAlignItems::UnsafeSelfEnd => AlignItems::FLEX_END,
-        MangoAlignItems::Center | MangoAlignItems::SafeCenter | MangoAlignItems::UnsafeCenter => {
-            AlignItems::CENTER
+        MangoAlignItems::Normal => AlignItems::NORMAL,
+        MangoAlignItems::Stretch => AlignItems::STRETCH,
+        MangoAlignItems::FlexStart => AlignItems::FLEX_START,
+        MangoAlignItems::Start => AlignItems::START,
+        MangoAlignItems::SelfStart => AlignItems::SELF_START,
+        MangoAlignItems::FlexEnd => AlignItems::FLEX_END,
+        MangoAlignItems::End => AlignItems::END,
+        MangoAlignItems::SelfEnd => AlignItems::SELF_END,
+        MangoAlignItems::Center => AlignItems::CENTER,
+        MangoAlignItems::Baseline | MangoAlignItems::LastBaseline => AlignItems::BASELINE,
+        MangoAlignItems::SafeFlexStart => AlignItems::SAFE_FLEX_START,
+        MangoAlignItems::SafeStart => AlignItems::SAFE_START,
+        MangoAlignItems::SafeSelfStart => AlignItems::SAFE_SELF_START,
+        MangoAlignItems::SafeFlexEnd => AlignItems::SAFE_FLEX_END,
+        MangoAlignItems::SafeEnd => AlignItems::SAFE_END,
+        MangoAlignItems::SafeSelfEnd => AlignItems::SAFE_SELF_END,
+        MangoAlignItems::SafeCenter => AlignItems::SAFE_CENTER,
+        MangoAlignItems::UnsafeFlexStart => {
+            make(AlignItemsKeyword::FlexStart, AlignmentSafety::Unsafe)
         }
-        MangoAlignItems::Baseline | MangoAlignItems::LastBaseline => AlignItems::FLEX_START,
+        MangoAlignItems::UnsafeStart => make(AlignItemsKeyword::Start, AlignmentSafety::Unsafe),
+        MangoAlignItems::UnsafeSelfStart => {
+            make(AlignItemsKeyword::SelfStart, AlignmentSafety::Unsafe)
+        }
+        MangoAlignItems::UnsafeFlexEnd => make(AlignItemsKeyword::FlexEnd, AlignmentSafety::Unsafe),
+        MangoAlignItems::UnsafeEnd => make(AlignItemsKeyword::End, AlignmentSafety::Unsafe),
+        MangoAlignItems::UnsafeSelfEnd => make(AlignItemsKeyword::SelfEnd, AlignmentSafety::Unsafe),
+        MangoAlignItems::UnsafeCenter => make(AlignItemsKeyword::Center, AlignmentSafety::Unsafe),
     }
 }
 
-/// Converts Mango `AlignSelf` to Taffy `AlignSelf`.
+/// Converts Mango `AlignSelf` to Taffy `Option<AlignSelf>`.
 pub fn to_taffy_align_self(aself: MangoAlignSelf) -> Option<AlignSelf> {
+    let make = |keyword, safety| Some(AlignSelf { keyword, safety });
     match aself {
-        MangoAlignSelf::Auto | MangoAlignSelf::Normal => None,
+        MangoAlignSelf::Auto => None,
+        MangoAlignSelf::Normal => Some(AlignSelf::NORMAL),
         MangoAlignSelf::Stretch => Some(AlignSelf::STRETCH),
-        MangoAlignSelf::FlexStart
-        | MangoAlignSelf::Start
-        | MangoAlignSelf::SelfStart
-        | MangoAlignSelf::SafeFlexStart
-        | MangoAlignSelf::SafeStart
-        | MangoAlignSelf::SafeSelfStart
-        | MangoAlignSelf::UnsafeFlexStart
-        | MangoAlignSelf::UnsafeStart
-        | MangoAlignSelf::UnsafeSelfStart => Some(AlignSelf::FLEX_START),
-        MangoAlignSelf::FlexEnd
-        | MangoAlignSelf::End
-        | MangoAlignSelf::SelfEnd
-        | MangoAlignSelf::SafeFlexEnd
-        | MangoAlignSelf::SafeEnd
-        | MangoAlignSelf::SafeSelfEnd
-        | MangoAlignSelf::UnsafeFlexEnd
-        | MangoAlignSelf::UnsafeEnd
-        | MangoAlignSelf::UnsafeSelfEnd => Some(AlignSelf::FLEX_END),
-        MangoAlignSelf::Center | MangoAlignSelf::SafeCenter | MangoAlignSelf::UnsafeCenter => {
-            Some(AlignSelf::CENTER)
+        MangoAlignSelf::FlexStart => Some(AlignSelf::FLEX_START),
+        MangoAlignSelf::Start => Some(AlignSelf::START),
+        MangoAlignSelf::SelfStart => Some(AlignSelf::SELF_START),
+        MangoAlignSelf::FlexEnd => Some(AlignSelf::FLEX_END),
+        MangoAlignSelf::End => Some(AlignSelf::END),
+        MangoAlignSelf::SelfEnd => Some(AlignSelf::SELF_END),
+        MangoAlignSelf::Center => Some(AlignSelf::CENTER),
+        MangoAlignSelf::Baseline | MangoAlignSelf::LastBaseline => Some(AlignSelf::BASELINE),
+        MangoAlignSelf::SafeFlexStart => Some(AlignSelf::SAFE_FLEX_START),
+        MangoAlignSelf::SafeStart => Some(AlignSelf::SAFE_START),
+        MangoAlignSelf::SafeSelfStart => Some(AlignSelf::SAFE_SELF_START),
+        MangoAlignSelf::SafeFlexEnd => Some(AlignSelf::SAFE_FLEX_END),
+        MangoAlignSelf::SafeEnd => Some(AlignSelf::SAFE_END),
+        MangoAlignSelf::SafeSelfEnd => Some(AlignSelf::SAFE_SELF_END),
+        MangoAlignSelf::SafeCenter => Some(AlignSelf::SAFE_CENTER),
+        MangoAlignSelf::UnsafeFlexStart => {
+            make(AlignItemsKeyword::FlexStart, AlignmentSafety::Unsafe)
         }
-        MangoAlignSelf::Baseline | MangoAlignSelf::LastBaseline => Some(AlignSelf::FLEX_START),
+        MangoAlignSelf::UnsafeStart => make(AlignItemsKeyword::Start, AlignmentSafety::Unsafe),
+        MangoAlignSelf::UnsafeSelfStart => {
+            make(AlignItemsKeyword::SelfStart, AlignmentSafety::Unsafe)
+        }
+        MangoAlignSelf::UnsafeFlexEnd => make(AlignItemsKeyword::FlexEnd, AlignmentSafety::Unsafe),
+        MangoAlignSelf::UnsafeEnd => make(AlignItemsKeyword::End, AlignmentSafety::Unsafe),
+        MangoAlignSelf::UnsafeSelfEnd => make(AlignItemsKeyword::SelfEnd, AlignmentSafety::Unsafe),
+        MangoAlignSelf::UnsafeCenter => make(AlignItemsKeyword::Center, AlignmentSafety::Unsafe),
+    }
+}
+
+/// Converts Mango `JustifyItems` to Taffy `AlignItems`.
+pub fn to_taffy_justify_items(
+    ji: mango_css::values::JustifyItems,
+    dir: MangoDirection,
+) -> AlignItems {
+    use mango_css::values::JustifyItems;
+    let is_rtl = dir == MangoDirection::Rtl;
+    let make = |keyword, safety| AlignItems { keyword, safety };
+    let lr = |is_right: bool, safety| {
+        let kw = if is_right ^ is_rtl {
+            AlignItemsKeyword::End
+        } else {
+            AlignItemsKeyword::Start
+        };
+        make(kw, safety)
+    };
+    match ji {
+        JustifyItems::Normal => AlignItems::NORMAL,
+        JustifyItems::Stretch => AlignItems::STRETCH,
+        JustifyItems::FlexStart => AlignItems::FLEX_START,
+        JustifyItems::Start => AlignItems::START,
+        JustifyItems::SelfStart => AlignItems::SELF_START,
+        JustifyItems::FlexEnd => AlignItems::FLEX_END,
+        JustifyItems::End => AlignItems::END,
+        JustifyItems::SelfEnd => AlignItems::SELF_END,
+        JustifyItems::Center => AlignItems::CENTER,
+        JustifyItems::Baseline | JustifyItems::LastBaseline => AlignItems::BASELINE,
+        JustifyItems::Left => lr(false, AlignmentSafety::Default),
+        JustifyItems::Right => lr(true, AlignmentSafety::Default),
+        JustifyItems::SafeLeft => lr(false, AlignmentSafety::Safe),
+        JustifyItems::SafeRight => lr(true, AlignmentSafety::Safe),
+        JustifyItems::UnsafeLeft => lr(false, AlignmentSafety::Unsafe),
+        JustifyItems::UnsafeRight => lr(true, AlignmentSafety::Unsafe),
+        JustifyItems::SafeCenter => AlignItems::SAFE_CENTER,
+        JustifyItems::SafeFlexStart => AlignItems::SAFE_FLEX_START,
+        JustifyItems::SafeFlexEnd => AlignItems::SAFE_FLEX_END,
+        JustifyItems::SafeStart => AlignItems::SAFE_START,
+        JustifyItems::SafeEnd => AlignItems::SAFE_END,
+        JustifyItems::SafeSelfStart => AlignItems::SAFE_SELF_START,
+        JustifyItems::SafeSelfEnd => AlignItems::SAFE_SELF_END,
+        JustifyItems::UnsafeCenter => make(AlignItemsKeyword::Center, AlignmentSafety::Unsafe),
+        JustifyItems::UnsafeFlexStart => {
+            make(AlignItemsKeyword::FlexStart, AlignmentSafety::Unsafe)
+        }
+        JustifyItems::UnsafeFlexEnd => make(AlignItemsKeyword::FlexEnd, AlignmentSafety::Unsafe),
+        JustifyItems::UnsafeStart => make(AlignItemsKeyword::Start, AlignmentSafety::Unsafe),
+        JustifyItems::UnsafeEnd => make(AlignItemsKeyword::End, AlignmentSafety::Unsafe),
+        JustifyItems::UnsafeSelfStart => {
+            make(AlignItemsKeyword::SelfStart, AlignmentSafety::Unsafe)
+        }
+        JustifyItems::UnsafeSelfEnd => make(AlignItemsKeyword::SelfEnd, AlignmentSafety::Unsafe),
+    }
+}
+
+/// Converts Mango `JustifySelf` to Taffy `Option<AlignSelf>`.
+pub fn to_taffy_justify_self(
+    js: mango_css::values::JustifySelf,
+    dir: MangoDirection,
+) -> Option<AlignSelf> {
+    use mango_css::values::JustifySelf;
+    let is_rtl = dir == MangoDirection::Rtl;
+    let make = |keyword, safety| Some(AlignSelf { keyword, safety });
+    let lr = |is_right: bool, safety| {
+        let kw = if is_right ^ is_rtl {
+            AlignItemsKeyword::End
+        } else {
+            AlignItemsKeyword::Start
+        };
+        make(kw, safety)
+    };
+    match js {
+        JustifySelf::Auto => None,
+        JustifySelf::Normal => Some(AlignSelf::NORMAL),
+        JustifySelf::Stretch => Some(AlignSelf::STRETCH),
+        JustifySelf::FlexStart => Some(AlignSelf::FLEX_START),
+        JustifySelf::Start => Some(AlignSelf::START),
+        JustifySelf::SelfStart => Some(AlignSelf::SELF_START),
+        JustifySelf::FlexEnd => Some(AlignSelf::FLEX_END),
+        JustifySelf::End => Some(AlignSelf::END),
+        JustifySelf::SelfEnd => Some(AlignSelf::SELF_END),
+        JustifySelf::Center => Some(AlignSelf::CENTER),
+        JustifySelf::Baseline | JustifySelf::LastBaseline => Some(AlignSelf::BASELINE),
+        JustifySelf::Left => lr(false, AlignmentSafety::Default),
+        JustifySelf::Right => lr(true, AlignmentSafety::Default),
+        JustifySelf::SafeLeft => lr(false, AlignmentSafety::Safe),
+        JustifySelf::SafeRight => lr(true, AlignmentSafety::Safe),
+        JustifySelf::UnsafeLeft => lr(false, AlignmentSafety::Unsafe),
+        JustifySelf::UnsafeRight => lr(true, AlignmentSafety::Unsafe),
+        JustifySelf::SafeCenter => Some(AlignSelf::SAFE_CENTER),
+        JustifySelf::SafeFlexStart => Some(AlignSelf::SAFE_FLEX_START),
+        JustifySelf::SafeFlexEnd => Some(AlignSelf::SAFE_FLEX_END),
+        JustifySelf::SafeStart => Some(AlignSelf::SAFE_START),
+        JustifySelf::SafeEnd => Some(AlignSelf::SAFE_END),
+        JustifySelf::SafeSelfStart => Some(AlignSelf::SAFE_SELF_START),
+        JustifySelf::SafeSelfEnd => Some(AlignSelf::SAFE_SELF_END),
+        JustifySelf::UnsafeCenter => make(AlignItemsKeyword::Center, AlignmentSafety::Unsafe),
+        JustifySelf::UnsafeFlexStart => make(AlignItemsKeyword::FlexStart, AlignmentSafety::Unsafe),
+        JustifySelf::UnsafeFlexEnd => make(AlignItemsKeyword::FlexEnd, AlignmentSafety::Unsafe),
+        JustifySelf::UnsafeStart => make(AlignItemsKeyword::Start, AlignmentSafety::Unsafe),
+        JustifySelf::UnsafeEnd => make(AlignItemsKeyword::End, AlignmentSafety::Unsafe),
+        JustifySelf::UnsafeSelfStart => make(AlignItemsKeyword::SelfStart, AlignmentSafety::Unsafe),
+        JustifySelf::UnsafeSelfEnd => make(AlignItemsKeyword::SelfEnd, AlignmentSafety::Unsafe),
     }
 }
 
 /// Converts Mango `AlignContent` to Taffy `AlignContent`.
 pub fn to_taffy_align_content(ac: MangoAlignContent) -> AlignContent {
     match ac {
-        MangoAlignContent::Normal | MangoAlignContent::Stretch => AlignContent::STRETCH,
+        MangoAlignContent::Normal => AlignContent::NORMAL,
+        MangoAlignContent::Stretch => AlignContent::STRETCH,
         MangoAlignContent::FlexStart => AlignContent::FLEX_START,
         MangoAlignContent::FlexEnd => AlignContent::FLEX_END,
         MangoAlignContent::Center => AlignContent::CENTER,
@@ -304,8 +454,23 @@ pub fn to_taffy_grid_placement(gp: &MangoGridPlacement) -> GridPlacement<CheapSt
         MangoGridPlacement::Line(idx) => line(*idx as i16),
         MangoGridPlacement::Span(s) => span(*s),
         MangoGridPlacement::Area(name) => {
-            GridPlacement::NamedLine(CheapStr::from(name.as_str()), 1)
+            GridPlacement::NamedLine(CheapStr::from(name.as_str()), 0)
         }
+    }
+}
+
+fn is_pure_percent_calc(len: &MangoLength) -> Option<f32> {
+    if let MangoLength::Calc(calc) = len
+        && calc.em == 0.0
+        && calc.ex == 0.0
+        && calc.px == 0.0
+        && calc.rem == 0.0
+        && calc.vh == 0.0
+        && calc.vw == 0.0
+    {
+        Some(calc.percent)
+    } else {
+        None
     }
 }
 
@@ -316,7 +481,9 @@ fn convert_min_track(
     ref_dim: f32,
 ) -> MinTrackSizingFunction {
     match track {
-        MangoGridTrackSize::Auto => MinTrackSizingFunction::AUTO,
+        MangoGridTrackSize::Auto | MangoGridTrackSize::FitContent(_) => {
+            MinTrackSizingFunction::AUTO
+        }
         MangoGridTrackSize::MinContent => MinTrackSizingFunction::MIN_CONTENT,
         MangoGridTrackSize::MaxContent => MinTrackSizingFunction::MAX_CONTENT,
         MangoGridTrackSize::Length(MangoLength::Percent(p)) => {
@@ -324,6 +491,9 @@ fn convert_min_track(
         }
         MangoGridTrackSize::Length(MangoLength::Px(px)) => MinTrackSizingFunction::length(*px),
         MangoGridTrackSize::Length(other) => {
+            if let Some(p) = is_pure_percent_calc(other) {
+                return MinTrackSizingFunction::percent(p / 100.0);
+            }
             let px = other.to_px_with_viewport(fs, root_fs, ref_dim, ref_dim);
             MinTrackSizingFunction::length(px)
         }
@@ -342,16 +512,100 @@ fn convert_max_track(
         MangoGridTrackSize::MinContent => MaxTrackSizingFunction::MIN_CONTENT,
         MangoGridTrackSize::MaxContent => MaxTrackSizingFunction::MAX_CONTENT,
         MangoGridTrackSize::Fr(f) => fr(*f),
+        MangoGridTrackSize::FitContent(len) => match len {
+            MangoLength::Px(px) => MaxTrackSizingFunction::fit_content_px(*px),
+            MangoLength::Percent(p) => MaxTrackSizingFunction::fit_content_percent(p / 100.0),
+            other => {
+                if let Some(p) = is_pure_percent_calc(other) {
+                    MaxTrackSizingFunction::fit_content_percent(p / 100.0)
+                } else {
+                    let px = other.to_px_with_viewport(fs, root_fs, ref_dim, ref_dim);
+                    MaxTrackSizingFunction::fit_content_px(px)
+                }
+            }
+        },
         MangoGridTrackSize::Length(MangoLength::Percent(p)) => {
             MaxTrackSizingFunction::percent(p / 100.0)
         }
         MangoGridTrackSize::Length(MangoLength::Px(px)) => MaxTrackSizingFunction::length(*px),
         MangoGridTrackSize::Length(other) => {
+            if let Some(p) = is_pure_percent_calc(other) {
+                return MaxTrackSizingFunction::percent(p / 100.0);
+            }
             let px = other.to_px_with_viewport(fs, root_fs, ref_dim, ref_dim);
             MaxTrackSizingFunction::length(px)
         }
         _ => MaxTrackSizingFunction::AUTO,
     }
+}
+
+/// Converts Mango `grid-template-areas` rows into Taffy `GridTemplateAreas`.
+pub fn to_taffy_grid_template_areas(
+    areas: &[Vec<String>],
+) -> Option<taffy::style::GridTemplateAreas<CheapStr>> {
+    if areas.is_empty() {
+        return None;
+    }
+    let row_count = areas.len() as u16;
+    let column_count = areas.iter().map(|r| r.len()).max().unwrap_or(0) as u16;
+    if row_count == 0 || column_count == 0 {
+        return None;
+    }
+    let mut bounds: std::collections::HashMap<&str, (usize, usize, usize, usize, usize)> =
+        std::collections::HashMap::new();
+    for (r, row) in areas.iter().enumerate() {
+        for (c, cell) in row.iter().enumerate() {
+            if cell == "." || cell.is_empty() {
+                continue;
+            }
+            bounds
+                .entry(cell.as_str())
+                .and_modify(|(r0, r1, c0, c1, cnt)| {
+                    *r0 = (*r0).min(r);
+                    *r1 = (*r1).max(r);
+                    *c0 = (*c0).min(c);
+                    *c1 = (*c1).max(c);
+                    *cnt += 1;
+                })
+                .or_insert((r, r, c, c, 1));
+        }
+    }
+    let mut result = Vec::with_capacity(bounds.len());
+    for (name, (r0, r1, c0, c1, cnt)) in bounds {
+        if cnt == (r1 - r0 + 1) * (c1 - c0 + 1) {
+            result.push(taffy::style::GridTemplateArea {
+                name: CheapStr::from(name),
+                row_start: (r0 + 1) as u16,
+                row_end: (r1 + 2) as u16,
+                column_start: (c0 + 1) as u16,
+                column_end: (c1 + 2) as u16,
+            });
+        }
+    }
+    Some(taffy::style::GridTemplateAreas {
+        areas: result,
+        row_count,
+        column_count,
+    })
+}
+
+/// Converts Mango named grid lines `(name, 0-based track boundary index)` into Taffy's per-line vectors.
+pub fn to_taffy_grid_line_names(
+    lines: &[(String, usize)],
+    track_count: usize,
+) -> Vec<Vec<CheapStr>> {
+    if lines.is_empty() {
+        return Vec::new();
+    }
+    let max_idx = lines.iter().map(|(_, idx)| *idx).max().unwrap_or(0);
+    let len = (track_count + 1).max(max_idx + 1);
+    let mut out = vec![Vec::new(); len];
+    for (name, idx) in lines {
+        if let Some(bucket) = out.get_mut(*idx) {
+            bucket.push(CheapStr::from(name.as_str()));
+        }
+    }
+    out
 }
 
 /// Converts a single Mango `GridTrackSize` to a Taffy `TrackSizingFunction`.
@@ -416,6 +670,23 @@ pub fn to_taffy_grid_template(
     out
 }
 
+/// Converts a list of Mango grid auto track sizes to Taffy track sizing functions.
+pub fn to_taffy_grid_auto_tracks(
+    tracks: &[MangoGridTrackSize],
+    fs: f32,
+    root_fs: f32,
+    ref_dim: f32,
+) -> Vec<TrackSizingFunction> {
+    if tracks.is_empty() {
+        vec![auto()]
+    } else {
+        tracks
+            .iter()
+            .map(|t| to_taffy_track_sizing_function(t, fs, root_fs, ref_dim))
+            .collect()
+    }
+}
+
 /// Maps a `ComputedStyle` to a `taffy::style::Style`.
 pub fn to_taffy_style(style: &ComputedStyle, cb_w: f32, cb_h: f32) -> Style<CheapStr> {
     let fs = style.font_size;
@@ -477,22 +748,35 @@ pub fn to_taffy_style(style: &ComputedStyle, cb_w: f32, cb_h: f32) -> Style<Chea
         height: min_height,
     };
 
-    let max_size = Size {
+    let mut max_size = Size {
         width: to_taffy_length_percentage_auto(&style.max_width, fs, root_fs, cb_w),
         height: to_taffy_length_percentage_auto(&style.max_height, fs, root_fs, cb_h),
     };
+    if min_size.width.into_raw().tag() == taffy::style::CompactLength::LENGTH_TAG
+        && max_size.width.into_raw().tag() == taffy::style::CompactLength::LENGTH_TAG
+        && max_size.width.into_raw().value() < min_size.width.into_raw().value()
+    {
+        max_size.width = length(min_size.width.into_raw().value());
+    }
+    if min_size.height.into_raw().tag() == taffy::style::CompactLength::LENGTH_TAG
+        && max_size.height.into_raw().tag() == taffy::style::CompactLength::LENGTH_TAG
+        && max_size.height.into_raw().value() < min_size.height.into_raw().value()
+    {
+        max_size.height = length(min_size.height.into_raw().value());
+    }
 
+    // CSS 2.1 §8.3 / §8.4: vertical margin & padding percentages resolve against containing block width.
     let margin = Rect {
-        top: to_taffy_length_percentage_auto(&style.margin_top, fs, root_fs, cb_h),
+        top: to_taffy_length_percentage_auto(&style.margin_top, fs, root_fs, cb_w),
         right: to_taffy_length_percentage_auto(&style.margin_right, fs, root_fs, cb_w),
-        bottom: to_taffy_length_percentage_auto(&style.margin_bottom, fs, root_fs, cb_h),
+        bottom: to_taffy_length_percentage_auto(&style.margin_bottom, fs, root_fs, cb_w),
         left: to_taffy_length_percentage_auto(&style.margin_left, fs, root_fs, cb_w),
     };
 
     let padding = Rect {
-        top: to_taffy_length_percentage(&style.padding_top, fs, root_fs, cb_h),
+        top: to_taffy_length_percentage(&style.padding_top, fs, root_fs, cb_w),
         right: to_taffy_length_percentage(&style.padding_right, fs, root_fs, cb_w),
-        bottom: to_taffy_length_percentage(&style.padding_bottom, fs, root_fs, cb_h),
+        bottom: to_taffy_length_percentage(&style.padding_bottom, fs, root_fs, cb_w),
         left: to_taffy_length_percentage(&style.padding_left, fs, root_fs, cb_w),
     };
 
@@ -514,25 +798,50 @@ pub fn to_taffy_style(style: &ComputedStyle, cb_w: f32, cb_h: f32) -> Style<Chea
     let flex_grow = style.flex_grow().max(0.0);
     let flex_shrink = style.flex_shrink().max(0.0);
 
+    let is_grid = display == Display::Grid;
     let justify_content = to_taffy_justify_content(
         style.justify_content(),
+        is_grid,
         style.flex_direction(),
         style.direction,
     );
     let align_items = to_taffy_align_items(style.align_items());
     let align_self = to_taffy_align_self(style.align_self());
+    let justify_items = to_taffy_justify_items(style.justify_items(), style.direction);
+    let justify_self = to_taffy_justify_self(style.justify_self(), style.direction);
     let align_content = to_taffy_align_content(style.align_content());
 
-    let is_grid = display == Display::Grid;
-    let (grid_template_columns, grid_template_rows, grid_auto_columns, grid_auto_rows) = if is_grid {
+    let (
+        grid_template_columns,
+        grid_template_rows,
+        grid_auto_columns,
+        grid_auto_rows,
+        grid_template_areas,
+        grid_template_column_names,
+        grid_template_row_names,
+    ) = if is_grid {
         (
             to_taffy_grid_template(style.grid_template_columns(), fs, root_fs, cb_w),
             to_taffy_grid_template(style.grid_template_rows(), fs, root_fs, cb_h),
-            vec![auto()],
-            vec![auto()],
+            to_taffy_grid_auto_tracks(style.grid_auto_columns(), fs, root_fs, cb_w),
+            to_taffy_grid_auto_tracks(style.grid_auto_rows(), fs, root_fs, cb_h),
+            to_taffy_grid_template_areas(style.grid_template_areas()),
+            to_taffy_grid_line_names(
+                style.grid_column_lines(),
+                style.grid_template_columns().len(),
+            ),
+            to_taffy_grid_line_names(style.grid_row_lines(), style.grid_template_rows().len()),
         )
     } else {
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+        (
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            None,
+            Vec::new(),
+            Vec::new(),
+        )
     };
     let grid_auto_flow = to_taffy_grid_auto_flow(style.grid_auto_flow());
 
@@ -582,11 +891,16 @@ pub fn to_taffy_style(style: &ComputedStyle, cb_w: f32, cb_h: f32) -> Style<Chea
         justify_content,
         align_items,
         align_self,
+        justify_items,
+        justify_self,
         align_content,
         grid_template_columns,
         grid_template_rows,
         grid_auto_columns,
         grid_auto_rows,
+        grid_template_areas,
+        grid_template_column_names,
+        grid_template_row_names,
         grid_auto_flow,
         grid_column,
         grid_row,

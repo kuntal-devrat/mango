@@ -38,35 +38,40 @@ impl BrowserChrome {
 
         match hit.form_type.as_str() {
             "checkbox" => {
-                let new_checked = !hit.checked;
-                // Real event order: `click` dispatches first (listeners observe the
-                // old state), then the checked state flips, then `input` + `change`.
-                self.fire_dom_event(node_id, "click");
-                if let Some(ref mut rt) = self.js_runtime
-                    && let Some(onclick) = rt.get_node_attribute(node_id, "onclick")
-                {
-                    let _ = rt.execute_script(&onclick);
-                }
-                if let Some(ref mut rt) = self.js_runtime {
-                    if new_checked {
-                        rt.set_node_attribute(node_id, "checked", "true");
-                        rt.set_node_attribute(node_id, "data-mango-checked", "true");
-                    } else {
-                        rt.remove_node_attribute(node_id, "checked");
-                        rt.set_node_attribute(node_id, "data-mango-checked", "false");
+                let new_checked = if self.js_runtime.is_some() {
+                    // JS `dispatchEvent` runs HTML checkbox activation (pre-activation
+                    // toggle, `onclick`/listeners, revert on `preventDefault`, and
+                    // `input` + `change` events), so avoid toggling a second time in Rust.
+                    self.suppress_next_release_click = true;
+                    self.fire_dom_event(node_id, "click");
+                    let checked_after = self.js_runtime.as_ref().is_some_and(|rt| {
+                        rt.get_node_attribute(node_id, "data-mango-checked")
+                            .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
+                            .unwrap_or_else(|| rt.get_node_attribute(node_id, "checked").is_some())
+                    });
+                    if let Some(ref mut doc) = self.cached_document {
+                        if checked_after {
+                            doc.set_attribute(node_id, "checked", "true");
+                            doc.set_attribute(node_id, "data-mango-checked", "true");
+                        } else {
+                            doc.remove_attribute(node_id, "checked");
+                            doc.set_attribute(node_id, "data-mango-checked", "false");
+                        }
                     }
-                }
-                if let Some(ref mut doc) = self.cached_document {
-                    if new_checked {
-                        doc.set_attribute(node_id, "checked", "true");
-                        doc.set_attribute(node_id, "data-mango-checked", "true");
-                    } else {
-                        doc.remove_attribute(node_id, "checked");
-                        doc.set_attribute(node_id, "data-mango-checked", "false");
+                    checked_after
+                } else {
+                    let toggled = !hit.checked;
+                    if let Some(ref mut doc) = self.cached_document {
+                        if toggled {
+                            doc.set_attribute(node_id, "checked", "true");
+                            doc.set_attribute(node_id, "data-mango-checked", "true");
+                        } else {
+                            doc.remove_attribute(node_id, "checked");
+                            doc.set_attribute(node_id, "data-mango-checked", "false");
+                        }
                     }
-                }
-                self.fire_dom_event(node_id, "input");
-                self.fire_dom_event(node_id, "change");
+                    toggled
+                };
                 self.relayout();
                 self.status_text = if new_checked {
                     "Checkbox checked".to_string()
@@ -76,6 +81,7 @@ impl BrowserChrome {
             }
             "radio" => {
                 // BUG-004 fix: Uncheck all sibling radio buttons with the same name and form owner
+                self.suppress_next_release_click = true;
                 self.fire_dom_event(node_id, "click");
                 let mut radio_name = self
                     .js_runtime
@@ -249,6 +255,7 @@ impl BrowserChrome {
                 self.relayout();
             }
             "submit" | "button" | "reset" => {
+                self.suppress_next_release_click = true;
                 self.fire_dom_event(node_id, "click");
                 self.status_text = format!("Clicked <{}> button", hit.form_type);
                 if let Some(ref mut rt) = self.js_runtime {
@@ -372,50 +379,53 @@ impl BrowserChrome {
             }
             "select" => {
                 self.status_text = "Select dropdown opened".to_string();
-                let doc = self.active_document();
-
-                let mut options = Vec::new();
-                if doc.get(node_id).is_some() {
-                    let mut stack = vec![node_id];
-                    while let Some(curr_id) = stack.pop() {
-                        if let Some(curr_node) = doc.get(curr_id) {
-                            if curr_id != node_id
-                                && let NodeData::Element(el) = &curr_node.data
-                                && el.tag_name.eq_ignore_ascii_case("option")
-                            {
-                                // BUG-008 fix: Use recursive text_content to handle nested inline elements
-                                let opt_text = doc.text_content(curr_id);
-                                let text = if opt_text.trim().is_empty() {
-                                    el.get_attribute("value").unwrap_or("").to_string()
-                                } else {
-                                    opt_text.trim().to_string()
-                                };
-                                let value = el.get_attribute("value").unwrap_or(&text).to_string();
-                                let selected =
-                                    el.get_attribute("selected").is_some() || hit.value == value;
-                                options.push(SelectDropdownOption {
-                                    node_id: curr_id,
-                                    text,
-                                    value,
-                                    selected,
-                                });
-                            }
-                            let mut child = curr_node.first_child;
-                            let mut children = Vec::new();
-                            while let Some(cid) = child {
-                                children.push(cid);
-                                if let Some(cnode) = doc.get(cid) {
-                                    child = cnode.next_sibling;
-                                } else {
-                                    break;
+                let options = {
+                    let doc = self.document_view();
+                    let mut options = Vec::new();
+                    if doc.get(node_id).is_some() {
+                        let mut stack = vec![node_id];
+                        while let Some(curr_id) = stack.pop() {
+                            if let Some(curr_node) = doc.get(curr_id) {
+                                if curr_id != node_id
+                                    && let NodeData::Element(el) = &curr_node.data
+                                    && el.tag_name.eq_ignore_ascii_case("option")
+                                {
+                                    // BUG-008 fix: Use recursive text_content to handle nested inline elements
+                                    let opt_text = doc.text_content(curr_id);
+                                    let text = if opt_text.trim().is_empty() {
+                                        el.get_attribute("value").unwrap_or("").to_string()
+                                    } else {
+                                        opt_text.trim().to_string()
+                                    };
+                                    let value =
+                                        el.get_attribute("value").unwrap_or(&text).to_string();
+                                    let selected = el.get_attribute("selected").is_some()
+                                        || hit.value == value;
+                                    options.push(SelectDropdownOption {
+                                        node_id: curr_id,
+                                        text,
+                                        value,
+                                        selected,
+                                    });
                                 }
-                            }
-                            for c in children.into_iter().rev() {
-                                stack.push(c);
+                                let mut child = curr_node.first_child;
+                                let mut children = Vec::new();
+                                while let Some(cid) = child {
+                                    children.push(cid);
+                                    if let Some(cnode) = doc.get(cid) {
+                                        child = cnode.next_sibling;
+                                    } else {
+                                        break;
+                                    }
+                                }
+                                for c in children.into_iter().rev() {
+                                    stack.push(c);
+                                }
                             }
                         }
                     }
-                }
+                    options
+                };
 
                 if !options.is_empty() {
                     let content_x = if self.sidebar_expanded {
@@ -454,16 +464,16 @@ impl BrowserChrome {
                 }
             }
             "summary" => {
-                let doc = self.active_document();
-                if let Some(det_id) = doc.find_details_for_summary(node_id) {
-                    let is_open = if let Some(det_node) = doc.get(det_id)
-                        && let NodeData::Element(el) = &det_node.data
-                    {
-                        el.is_open()
-                    } else {
-                        false
-                    };
-
+                let details_info = {
+                    let doc = self.document_view();
+                    doc.find_details_for_summary(node_id).map(|det_id| {
+                        let is_open = doc.get(det_id).is_some_and(|det_node| {
+                            matches!(&det_node.data, NodeData::Element(el) if el.is_open())
+                        });
+                        (det_id, is_open)
+                    })
+                };
+                if let Some((det_id, is_open)) = details_info {
                     if let Some(ref mut rt) = self.js_runtime {
                         if is_open {
                             rt.remove_node_attribute(det_id, "open");
@@ -478,66 +488,95 @@ impl BrowserChrome {
                 }
             }
             "label" => {
+                self.suppress_next_release_click = true;
                 self.fire_dom_event(node_id, "click");
-                let doc = self.active_document();
+                let label_hit = {
+                    let doc = self.document_view();
 
-                let target_node = if let Some(lbl_node) = doc.get(node_id)
-                    && let NodeData::Element(el) = &lbl_node.data
-                    && let Some(for_id) = el.get_attribute("for")
-                {
-                    find_element_by_id(&doc, for_id)
-                } else {
-                    let mut found = None;
-                    let mut stack = vec![node_id];
-                    while let Some(nid) = stack.pop() {
-                        if nid != node_id
-                            && let Some(node) = doc.get(nid)
-                            && let NodeData::Element(el) = &node.data
-                            && matches!(
-                                el.tag_name.to_ascii_lowercase().as_str(),
-                                "input" | "select" | "textarea" | "button"
-                            )
-                        {
-                            found = Some(nid);
-                            break;
-                        }
-                        if let Some(node) = doc.get(nid) {
-                            let mut child = node.first_child;
-                            while let Some(cid) = child {
-                                stack.push(cid);
-                                child = doc.get(cid).and_then(|c| c.next_sibling);
+                    let target_node = if let Some(lbl_node) = doc.get(node_id)
+                        && let NodeData::Element(el) = &lbl_node.data
+                        && let Some(for_id) = el.get_attribute("for")
+                    {
+                        find_element_by_id(&doc, for_id)
+                    } else {
+                        let mut found = None;
+                        let mut stack = vec![node_id];
+                        while let Some(nid) = stack.pop() {
+                            if nid != node_id
+                                && let Some(node) = doc.get(nid)
+                                && let NodeData::Element(el) = &node.data
+                                && matches!(
+                                    el.tag_name.to_ascii_lowercase().as_str(),
+                                    "input" | "select" | "textarea" | "button"
+                                )
+                            {
+                                found = Some(nid);
+                                break;
+                            }
+                            if let Some(node) = doc.get(nid) {
+                                let mut child = node.first_child;
+                                while let Some(cid) = child {
+                                    stack.push(cid);
+                                    child = doc.get(cid).and_then(|c| c.next_sibling);
+                                }
                             }
                         }
-                    }
-                    found
-                };
-
-                if let Some(target_id) = target_node
-                    && let Some(tnode) = doc.get(target_id)
-                    && let NodeData::Element(el) = &tnode.data
-                {
-                    let t_type = el
-                        .get_attribute("type")
-                        .unwrap_or(if el.tag_name.eq_ignore_ascii_case("select") {
-                            "select"
-                        } else {
-                            "text"
-                        })
-                        .to_ascii_lowercase();
-                    let t_checked = if let Some(v) = el.get_attribute("data-mango-checked") {
-                        v.eq_ignore_ascii_case("true") || v == "1"
-                    } else {
-                        el.get_attribute("checked").is_some()
+                        found
                     };
-                    self.handle_form_control_click(mango_layout::FormControlHit {
-                        node_id: Some(target_id),
-                        tag_name: el.tag_name.to_ascii_lowercase(),
-                        form_type: t_type,
-                        name: el.get_attribute("name").unwrap_or("").to_string(),
-                        value: el.get_attribute("value").unwrap_or("").to_string(),
-                        checked: t_checked,
-                        click_offset_x: 0.0,
-                    });
+
+                    target_node.and_then(|target_id| {
+                        let tnode = doc.get(target_id)?;
+                        if let NodeData::Element(el) = &tnode.data {
+                            let t_type = el
+                                .get_attribute("type")
+                                .unwrap_or(if el.tag_name.eq_ignore_ascii_case("select") {
+                                    "select"
+                                } else {
+                                    "text"
+                                })
+                                .to_ascii_lowercase();
+                            let t_checked = if let Some(v) = el.get_attribute("data-mango-checked")
+                            {
+                                v.eq_ignore_ascii_case("true") || v == "1"
+                            } else {
+                                el.get_attribute("checked").is_some()
+                            };
+                            Some(mango_layout::FormControlHit {
+                                node_id: Some(target_id),
+                                tag_name: el.tag_name.to_ascii_lowercase(),
+                                form_type: t_type,
+                                name: el.get_attribute("name").unwrap_or("").to_string(),
+                                value: el.get_attribute("value").unwrap_or("").to_string(),
+                                checked: t_checked,
+                                click_offset_x: 0.0,
+                            })
+                        } else {
+                            None
+                        }
+                    })
+                };
+                if let Some(label_control) = label_hit {
+                    if self.js_runtime.is_some()
+                        && matches!(label_control.form_type.as_str(), "checkbox" | "radio")
+                    {
+                        // `fire_dom_event(node_id, "click")` above already ran HTML
+                        // `<label>` activation (`ctrl.click()`) in JS; sync `cached_document`
+                        // and relayout instead of toggling the control a second time.
+                        if let Some(target_id) = label_control.node_id
+                            && let Some(ref mut doc) = self.cached_document
+                        {
+                            if label_control.checked {
+                                doc.set_attribute(target_id, "checked", "true");
+                                doc.set_attribute(target_id, "data-mango-checked", "true");
+                            } else {
+                                doc.remove_attribute(target_id, "checked");
+                                doc.set_attribute(target_id, "data-mango-checked", "false");
+                            }
+                        }
+                        self.relayout();
+                    } else {
+                        self.handle_form_control_click(label_control);
+                    }
                 }
             }
             _ => {

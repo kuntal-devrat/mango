@@ -110,6 +110,7 @@ fn build_style_tree_with_author_index(
     let mut counter_ctx = CounterContext::new();
     let mut sharing_cache = StyleSharingCache::new(author_index);
     let mut visited = HashSet::new();
+    let mut ancestor_filter = mango_css::AncestorFilter::new();
     build_styled_node(
         doc,
         doc.root(),
@@ -119,6 +120,7 @@ fn build_style_tree_with_author_index(
         None,
         &mut counter_ctx,
         &mut sharing_cache,
+        &mut ancestor_filter,
         &mut visited,
         0,
     )
@@ -161,7 +163,12 @@ pub fn is_node_inline_cached(
             {
                 cached
             } else {
-                Arc::new(compute_style_with_index(node_id, doc, rule_index, parent_style))
+                Arc::new(compute_style_with_index(
+                    node_id,
+                    doc,
+                    rule_index,
+                    parent_style,
+                ))
             };
             if matches!(
                 style.position,
@@ -185,6 +192,7 @@ pub fn build_styled_node<'a>(
     parent_style: Option<&Arc<ComputedStyle>>,
     counter_ctx: &mut CounterContext,
     sharing_cache: &mut StyleSharingCache<'a>,
+    ancestor_filter: &mut mango_css::AncestorFilter,
     visited: &mut HashSet<NodeId>,
     depth: usize,
 ) -> Option<StyledNode> {
@@ -209,6 +217,7 @@ pub fn build_styled_node<'a>(
                         parent_style,
                         counter_ctx,
                         sharing_cache,
+                        ancestor_filter,
                         visited,
                         depth + 1,
                     );
@@ -226,6 +235,7 @@ pub fn build_styled_node<'a>(
                         parent_style,
                         counter_ctx,
                         sharing_cache,
+                        ancestor_filter,
                         visited,
                         depth + 1,
                     );
@@ -320,13 +330,14 @@ pub fn build_styled_node<'a>(
                 sharing_cache.insert_node_style(node_id, Arc::clone(&cached));
                 cached
             } else {
-                let computed = Arc::new(mango_css::compute_style_with_shadow_and_part_indexes(
+                let computed = Arc::new(mango_css::compute_style_with_filter(
                     node_id,
                     doc,
                     effective_index,
                     host_shadow_index,
                     &part_indexes,
                     parent_style.map(|s| s.as_ref()),
+                    Some(ancestor_filter),
                 ));
                 if let Some(key) = key_opt {
                     sharing_cache.insert_element_style(key, Arc::clone(&computed));
@@ -432,6 +443,7 @@ pub fn build_styled_node<'a>(
                 }
             }
 
+            ancestor_filter.push(doc, node_id);
             let mut curr_child = doc.get(effective_parent).and_then(|n| n.first_child);
             while let Some(child_id) = curr_child {
                 let next_sibling = doc.get(child_id).and_then(|n| n.next_sibling);
@@ -458,6 +470,7 @@ pub fn build_styled_node<'a>(
                                 Some(&style),
                                 counter_ctx,
                                 sharing_cache,
+                                ancestor_filter,
                                 visited,
                                 depth + 1,
                             ) {
@@ -478,6 +491,7 @@ pub fn build_styled_node<'a>(
                                 Some(&style),
                                 counter_ctx,
                                 sharing_cache,
+                                ancestor_filter,
                                 visited,
                                 depth + 1,
                             ) {
@@ -495,6 +509,7 @@ pub fn build_styled_node<'a>(
                     Some(&style),
                     counter_ctx,
                     sharing_cache,
+                    ancestor_filter,
                     visited,
                     depth + 1,
                 ) {
@@ -502,6 +517,7 @@ pub fn build_styled_node<'a>(
                 }
                 curr_child = next_sibling;
             }
+            ancestor_filter.pop(doc, node_id);
 
             // Synthesize ::after pseudo-element if declared with content
             if effective_index.has_pseudo_rules("after")
@@ -644,6 +660,8 @@ pub fn build_styled_node<'a>(
                             | Display::InlineFlex
                             | Display::Grid
                             | Display::InlineGrid
+                            | Display::GridLanes
+                            | Display::InlineGridLanes
                             | Display::Table
                             | Display::TableRow
                             | Display::TableRowGroup
@@ -778,7 +796,11 @@ pub fn build_styled_node<'a>(
                 derive_text_computed_style(parent_style_ref)
             });
 
-            Some(StyledNode::with_text(Some(node_id), style, Atom::from(text_to_use.as_ref())))
+            Some(StyledNode::with_text(
+                Some(node_id),
+                style,
+                Atom::from(text_to_use.as_ref()),
+            ))
         }
 
         NodeData::DocumentType { .. } | NodeData::Comment(_) | NodeData::DocumentFragment => None,

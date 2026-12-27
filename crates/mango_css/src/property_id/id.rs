@@ -89,6 +89,8 @@ pub enum CssPropertyId {
     BackgroundAttachment,
     BackgroundClip,
     WebkitBackgroundClip,
+    BackgroundOrigin,
+    WebkitBackgroundOrigin,
     BorderImage,
     BorderImageSource,
     BorderImageSlice,
@@ -158,6 +160,8 @@ pub enum CssPropertyId {
     GridTemplateColumns,
     GridTemplateRows,
     GridTemplateAreas,
+    GridAutoColumns,
+    GridAutoRows,
     GridColumnStart,
     GridColumnEnd,
     GridRowStart,
@@ -238,10 +242,12 @@ pub enum CssPropertyId {
     ContainIntrinsicSize,
     ContainIntrinsicWidth,
     ContainIntrinsicHeight,
+    ContainIntrinsicInlineSize,
+    ContainIntrinsicBlockSize,
 }
 
 /// Total number of supported CSS properties.
-pub const CSS_PROPERTY_COUNT: usize = CssPropertyId::ContainIntrinsicHeight as usize + 1;
+pub const CSS_PROPERTY_COUNT: usize = CssPropertyId::ContainIntrinsicBlockSize as usize + 1;
 
 impl std::fmt::Display for CssPropertyId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

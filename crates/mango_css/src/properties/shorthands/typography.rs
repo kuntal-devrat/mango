@@ -111,25 +111,43 @@ pub(crate) fn expand_container_shorthand(value: &Value, important: bool) -> Vec<
     }
 }
 
+fn cis_pair_to_value(is_auto: bool, len: Option<crate::values::Length>) -> Value {
+    let base = match len {
+        Some(l) => Value::Length(l),
+        None => Value::Keyword("none".into()),
+    };
+    if is_auto {
+        Value::List(vec![Value::Keyword("auto".into()), base])
+    } else {
+        base
+    }
+}
+
 /// Expands `contain-intrinsic-size` into `contain-intrinsic-width` and `contain-intrinsic-height`.
 pub(crate) fn expand_contain_intrinsic_size_shorthand(
     value: &Value,
     important: bool,
 ) -> Vec<Declaration> {
-    match value {
-        Value::List(items) if items.len() >= 2 => {
-            vec![
-                Declaration::new("contain-intrinsic-width", items[0].clone(), important),
-                Declaration::new("contain-intrinsic-height", items[1].clone(), important),
-            ]
-        }
-        single => {
-            vec![
-                Declaration::new("contain-intrinsic-width", single.clone(), important),
-                Declaration::new("contain-intrinsic-height", single.clone(), important),
-            ]
-        }
+    if let Some(((w_auto, w_len), (h_auto, h_len))) =
+        crate::properties::validation::parse_contain_intrinsic_pair(value)
+    {
+        return vec![
+            Declaration::new(
+                "contain-intrinsic-width",
+                cis_pair_to_value(w_auto, w_len),
+                important,
+            ),
+            Declaration::new(
+                "contain-intrinsic-height",
+                cis_pair_to_value(h_auto, h_len),
+                important,
+            ),
+        ];
     }
+    vec![
+        Declaration::new("contain-intrinsic-width", value.clone(), important),
+        Declaration::new("contain-intrinsic-height", value.clone(), important),
+    ]
 }
 
 /// Expands `text-emphasis: <style> || <color>` into `text-emphasis-style` and `text-emphasis-color`.

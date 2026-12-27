@@ -46,6 +46,26 @@ fn layout_html_flex(
 }
 
 #[test]
+fn test_abspos_static_position_follows_rtl_main_axis() {
+    let html = r#"
+        <div class="container"><div class="item"></div></div>
+    "#;
+    let css = r#"
+        .container {
+            display: flex;
+            direction: rtl;
+            position: relative;
+            width: 100px;
+            height: 20px;
+        }
+        .item { position: absolute; width: 8px; height: 6px; }
+    "#;
+    let container = layout_html_flex(html, css, 400.0, 400.0);
+    // Static position aligns to the RTL main start: right edge minus item width.
+    assert_eq!(container.children[0].dimensions.content.x(), 92.0);
+}
+
+#[test]
 fn test_flex_flow_shorthand_expansion() {
     let html = r#"<div class="container"><div class="item">A</div><div class="item">B</div></div>"#;
     let css = r#"

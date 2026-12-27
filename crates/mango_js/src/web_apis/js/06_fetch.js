@@ -287,9 +287,11 @@
             }
         } else {
             var urlStr = String(input || '');
-            if (urlStr && urlStr.indexOf('://') === -1 && urlStr.indexOf('//') !== 0) {
+            if (urlStr && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(urlStr)) {
                 try {
-                    var base = globalThis.location ? (globalThis.location.origin + (globalThis.location.pathname || '/')) : 'http://localhost/';
+                    var base = (globalThis.location && globalThis.location.href && globalThis.location.href !== 'about:blank')
+                        ? globalThis.location.href
+                        : 'http://localhost/';
                     urlStr = new URL(urlStr, base).href;
                 } catch(e) {}
             }
@@ -534,8 +536,28 @@
     // ── fetch() Execution Engine ───────────────────────────────────────────────
     var _nextFetchId = 1;
     var _pendingFetches = {};
+    var _pendingRawFetches = {};
+    globalThis._mangoStartRawFetch = function(url, method, headersJson, bodyStr, origin, mode, creds, cb) {
+        if (typeof _mangoStartFetch !== 'function') return false;
+        var id = _nextFetchId++;
+        _pendingRawFetches[id] = cb;
+        _mangoStartFetch(id, url, method, headersJson, bodyStr, origin, mode, creds);
+        return true;
+    };
 
     globalThis._mangoResolveFetch = function(id, rawJson) {
+        if (_pendingRawFetches[id]) {
+            var rawCb = _pendingRawFetches[id];
+            delete _pendingRawFetches[id];
+            var parsedRaw;
+            try {
+                parsedRaw = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
+            } catch(e) {
+                parsedRaw = { ok: false, status: 0, error: String(e) };
+            }
+            try { rawCb(parsedRaw); } catch(e) {}
+            return;
+        }
         var entry = _pendingFetches[id];
         if (!entry) return;
         delete _pendingFetches[id];
@@ -573,35 +595,26 @@
             hdrs.set('content-type', raw.contentType);
         }
 
-        var r = new Response(raw.body || '', {
+        var bodyInput = raw.body || '';
+        if (raw.bodyBase64 && typeof atob === 'function') {
+            try {
+                var bin = atob(raw.bodyBase64);
+                var bytes = new Uint8Array(bin.length);
+                for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                bodyInput = bytes;
+            } catch(e) {}
+        }
+
+        var r = new Response(bodyInput, {
             status: raw.status,
             statusText: raw.statusText || (raw.status === 200 ? 'OK' : String(raw.status)),
-            headers: hdrs
+            headers: hdrs,
+            url: raw.url || '',
+            redirected: !!raw.redirected
         });
         r.ok = raw.ok;
         r.type = 'basic';
         r._raw = raw;
-
-        if (raw.bodyBase64 && typeof atob === 'function') {
-            r.arrayBuffer = function() {
-                if (this.bodyUsed) return Promise.reject(new TypeError("Body has already been consumed"));
-                this._bodyUsed = true;
-                try {
-                    var bin = atob(raw.bodyBase64);
-                    var buf = new Uint8Array(bin.length);
-                    for (var i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
-                    return Promise.resolve(buf.buffer);
-                } catch(e) {
-                    var enc = new TextEncoder().encode(raw.body || '');
-                    return Promise.resolve(enc.buffer);
-                }
-            };
-            r.blob = function() {
-                return this.arrayBuffer().then(function(buf) {
-                    return new Blob([buf], { type: raw.contentType || 'application/octet-stream' });
-                });
-            };
-        }
         return r;
     }
 
@@ -642,9 +655,16 @@
 
         function performFetch(bodyPayload) {
             return new Promise(function(resolve, reject) {
+                var fetchId = null;
                 var abortHandler = null;
                 if (signal) {
                     abortHandler = function() {
+                        if (fetchId !== null) {
+                            delete _pendingFetches[fetchId];
+                        }
+                        if (signal.removeEventListener) {
+                            signal.removeEventListener('abort', abortHandler);
+                        }
                         reject(signal.reason || new TypeError('The user aborted a request.'));
                     };
                     signal.addEventListener('abort', abortHandler);
@@ -652,7 +672,7 @@
 
                 var fetchStart = (typeof _p0 !== 'undefined') ? (Date.now() - _p0) : 0;
                 if (typeof _mangoStartFetch === 'function') {
-                    var fetchId = _nextFetchId++;
+                    fetchId = _nextFetchId++;
                     _pendingFetches[fetchId] = {
                         resolve: function(res) {
                             if (signal && abortHandler && signal.removeEventListener) {

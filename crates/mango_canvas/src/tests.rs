@@ -85,7 +85,18 @@ fn test_canvas_put_image_data_dirty_rect() {
         img_data[i * 4 + 3] = 255; // A
     }
     // Put only a dirty sub-rectangle of 4x4 from offset (2, 2)
-    canvas.put_image_data_with_stride(&img_data, 10, 5, 5, 2, 2, 4, 4);
+    canvas.put_image_data_with_stride(
+        &img_data,
+        10,
+        5,
+        5,
+        crate::ImageDataRect {
+            x: 2,
+            y: 2,
+            width: 4,
+            height: 4,
+        },
+    );
 
     let out = canvas.get_image_data(0, 0, 20, 20);
     // Canvas (5+2, 5+2) = (7, 7) should be red
@@ -178,4 +189,11 @@ fn test_canvas_radial_gradient_path_and_stroke() {
     // Canvas center (50, 50) wasn't stroked, should remain transparent
     let center_idx = ((50 * 100 + 50) * 4) as usize;
     assert_eq!(data[center_idx + 3], 0);
+}
+
+#[test]
+fn test_canvas_overflow_guards() {
+    assert!(Canvas2D::new(u32::MAX, 2).is_none());
+    let canvas = Canvas2D::new(10, 10).expect("small canvas");
+    assert!(canvas.get_image_data(0, 0, 65536, 65536).is_empty());
 }

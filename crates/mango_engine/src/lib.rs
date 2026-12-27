@@ -288,11 +288,20 @@ impl Engine {
         self.viewport
     }
 
-    /// Sets the vertical scroll offset in CSS pixels.
+    /// Sets the vertical scroll offset in CSS pixels without forcing a full layout rebuild.
     pub fn set_scroll_y(&mut self, scroll_y: f32) -> DisplayList {
         if (self.scroll_y - scroll_y).abs() > f32::EPSILON {
             self.scroll_y = scroll_y;
-            self.relayout();
+            if let Some(ref snapshot) = self.layout_snapshot {
+                let raw_dl = if scroll_y.abs() <= f32::EPSILON {
+                    snapshot.display_list().clone()
+                } else {
+                    snapshot.display_list_with_scroll(scroll_y)
+                };
+                self.display_list = raw_dl;
+            } else {
+                self.relayout();
+            }
         }
         self.display_list.clone()
     }

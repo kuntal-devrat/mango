@@ -24,6 +24,17 @@ pub fn clear_anchors() {
     ANCHOR_REGISTRY.with(|reg| reg.borrow_mut().clear());
 }
 
+/// Drains all anchors registered on the current thread so parallel workers can
+/// merge them back into the main layout thread.
+pub(crate) fn take_thread_anchors() -> Vec<(String, mango_core::Rect)> {
+    ANCHOR_REGISTRY.with(|reg| reg.borrow_mut().drain().collect())
+}
+
+/// Merges a batch of `(name, rect)` pairs into the current thread's anchor registry.
+pub(crate) fn extend_anchors(entries: impl IntoIterator<Item = (String, mango_core::Rect)>) {
+    ANCHOR_REGISTRY.with(|reg| reg.borrow_mut().extend(entries));
+}
+
 /// Recursively registers any box with `anchor_name` in the subtree.
 pub fn collect_anchors(box_node: &LayoutBox) {
     if let Some(style) = &box_node.style {

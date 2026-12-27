@@ -26,6 +26,32 @@ impl Stylesheet {
         base_dir: Option<&std::path::Path>,
         env: Option<&crate::MediaEnvironment>,
     ) {
+        self.resolve_imports_with_cache(base_dir, None, None, env);
+    }
+
+    /// Resolves `@import` rules using `data:` URLs, optional local `base_dir`, and/or
+    /// an HTTP URL -> CSS cache resolved relative to `base_url`.
+    pub fn resolve_imports_with_cache(
+        &mut self,
+        base_dir: Option<&std::path::Path>,
+        base_url: Option<&str>,
+        external: Option<&std::collections::HashMap<String, String>>,
+        env: Option<&crate::MediaEnvironment>,
+    ) {
+        let mut visited = std::collections::HashSet::new();
+        self.resolve_imports_inner(base_dir, base_url, external, env, &mut visited, 0);
+    }
+
+    fn resolve_imports_inner(
+        &mut self,
+        base_dir: Option<&std::path::Path>,
+        base_url: Option<&str>,
+        external: Option<&std::collections::HashMap<String, String>>,
+        env: Option<&crate::MediaEnvironment>,
+        visited: &mut std::collections::HashSet<String>,
+        depth: usize,
+    ) {
+        const MAX_IMPORT_DEPTH: usize = 32;
         let default_env = crate::MediaEnvironment::default();
         let env_ref = env.unwrap_or(&default_env);
         let mut new_rules = Vec::new();
@@ -34,43 +60,94 @@ impl Stylesheet {
                 if !import.supports_matches {
                     continue;
                 }
-                if let Some(ref media) = import.media {
-                    if !crate::matches_media_query_env(media, 1280.0, 900.0, env_ref) {
-                        continue;
-                    }
+                if depth >= MAX_IMPORT_DEPTH {
+                    continue;
                 }
-                let imported_css = if import.url.trim().starts_with("data:") {
-                    decode_data_url(&import.url)
+                let canonical_dir = base_dir.and_then(|d| d.canonicalize().ok());
+                let trimmed_url = import.url.trim();
+                let mut child_base_dir = base_dir.map(|d| d.to_path_buf());
+                let mut child_base_url = base_url.map(|s| s.to_string());
+                let (import_key, imported_css) = if trimmed_url.starts_with("data:") {
+                    (trimmed_url.to_string(), decode_data_url(trimmed_url))
+                } else if let Some(ext_map) = external
+                    && let Some(resolved) = base_url
+                        .and_then(|b| resolve_relative_url_str(b, trimmed_url))
+                        .or_else(|| {
+                            if trimmed_url.starts_with("http://")
+                                || trimmed_url.starts_with("https://")
+                            {
+                                Some(trimmed_url.to_string())
+                            } else {
+                                None
+                            }
+                        })
+                    && let Some(css) = ext_map.get(&resolved)
+                {
+                    child_base_url = Some(resolved.clone());
+                    (resolved, Some(css.clone()))
                 } else if let Some(dir) = base_dir {
-                    let path = dir.join(&import.url);
-                    std::fs::read_to_string(&path).ok()
+                    let path = dir.join(trimmed_url);
+                    let canonical_path = path.canonicalize().ok();
+                    if let (Some(cp), Some(cd)) = (&canonical_path, &canonical_dir)
+                        && cp.starts_with(cd)
+                    {
+                        if let Some(parent) = cp.parent() {
+                            child_base_dir = Some(parent.to_path_buf());
+                        }
+                        (
+                            cp.to_string_lossy().into_owned(),
+                            std::fs::read_to_string(cp).ok(),
+                        )
+                    } else {
+                        (trimmed_url.to_string(), None)
+                    }
                 } else {
-                    None
+                    (trimmed_url.to_string(), None)
                 };
+
+                if !visited.insert(import_key.clone()) {
+                    continue;
+                }
 
                 if let Some(css) = imported_css {
                     let mut imported_sheet = crate::parser::parse_stylesheet(&css);
-                    imported_sheet.resolve_imports(base_dir, Some(env_ref));
+                    imported_sheet.resolve_imports_inner(
+                        child_base_dir.as_deref(),
+                        child_base_url.as_deref(),
+                        external,
+                        Some(env_ref),
+                        visited,
+                        depth + 1,
+                    );
+                    visited.remove(&import_key);
                     let mut content_rules = imported_sheet.rules;
                     if let Some(mut sc) = import.scope {
                         sc.rules = content_rules;
                         content_rules = vec![Rule::Scope(sc)];
                     }
                     if let Some(ref lname) = import.layer {
-                        new_rules.push(Rule::Layer(LayerRule {
+                        content_rules = vec![Rule::Layer(LayerRule {
                             name: if lname.is_empty() {
                                 None
                             } else {
                                 Some(lname.clone())
                             },
                             rules: content_rules,
+                        })];
+                    }
+                    if let Some(ref media) = import.media {
+                        new_rules.push(Rule::Media(MediaRule {
+                            query: media.clone(),
+                            rules: content_rules,
                         }));
                     } else {
                         new_rules.extend(content_rules);
                     }
                 } else {
+                    visited.remove(&import_key);
+                    let mut fallback = Vec::new();
                     if let Some(ref lname) = import.layer {
-                        new_rules.push(Rule::Layer(LayerRule {
+                        fallback.push(Rule::Layer(LayerRule {
                             name: if lname.is_empty() {
                                 None
                             } else {
@@ -79,7 +156,16 @@ impl Stylesheet {
                             rules: Vec::new(),
                         }));
                     }
-                    new_rules.push(Rule::Import(import));
+                    let media_opt = import.media.clone();
+                    fallback.push(Rule::Import(import));
+                    if let Some(media) = media_opt {
+                        new_rules.push(Rule::Media(MediaRule {
+                            query: media,
+                            rules: fallback,
+                        }));
+                    } else {
+                        new_rules.extend(fallback);
+                    }
                 }
             } else {
                 new_rules.push(rule);
@@ -87,6 +173,49 @@ impl Stylesheet {
         }
         self.rules = new_rules;
     }
+}
+
+fn resolve_relative_url_str(base: &str, rel: &str) -> Option<String> {
+    let rel = rel.trim();
+    if rel.is_empty() {
+        return None;
+    }
+    if rel.starts_with("http://") || rel.starts_with("https://") || rel.starts_with("data:") {
+        return Some(rel.to_string());
+    }
+    let scheme_end = base.find("://")?;
+    let scheme = &base[..scheme_end];
+    let after_scheme = &base[scheme_end + 3..];
+    let auth_end = after_scheme.find('/').unwrap_or(after_scheme.len());
+    let origin = &base[..scheme_end + 3 + auth_end];
+    if let Some(rest) = rel.strip_prefix("//") {
+        return Some(format!("{scheme}://{rest}"));
+    }
+    if rel.starts_with('/') {
+        return Some(format!("{origin}{rel}"));
+    }
+    let base_path = &after_scheme[auth_end..];
+    let base_no_qf = base_path.split(['?', '#']).next().unwrap_or(base_path);
+    let dir_part = match base_no_qf.rfind('/') {
+        Some(idx) => &base_no_qf[..=idx],
+        None => "/",
+    };
+    let (rel_path, rel_suffix) = match rel.find(['?', '#']) {
+        Some(idx) => (&rel[..idx], &rel[idx..]),
+        None => (rel, ""),
+    };
+    let mut segs: Vec<&str> = Vec::new();
+    let joined_path = format!("{dir_part}{rel_path}");
+    for s in joined_path.split('/') {
+        match s {
+            "" | "." => {}
+            ".." => {
+                segs.pop();
+            }
+            other => segs.push(other),
+        }
+    }
+    Some(format!("{origin}/{}{rel_suffix}", segs.join("/")))
 }
 
 fn decode_data_url(url: &str) -> Option<String> {
@@ -139,27 +268,7 @@ fn decode_percent_string(input: &str) -> String {
 }
 
 fn decode_base64_string(input: &str) -> Option<String> {
-    let mut buf = Vec::new();
-    let mut acc: u32 = 0;
-    let mut bits = 0;
-    for b in input.bytes() {
-        let v = match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            b'=' | b'\r' | b'\n' | b' ' | b'\t' => continue,
-            _ => return None,
-        };
-        acc = (acc << 6) | (v as u32);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            buf.push((acc >> bits) as u8);
-        }
-    }
-    String::from_utf8(buf).ok()
+    mango_core::base64_decode(input).and_then(|buf| String::from_utf8(buf).ok())
 }
 
 /// A top-level rule inside a stylesheet.
@@ -206,6 +315,7 @@ pub struct FontFaceRule {
     pub font_weight_range: Option<(u16, u16)>,
     pub font_style: FontStyle,
     pub font_display: FontDisplay,
+    pub unicode_range: Option<String>,
 }
 
 /// A CSS style rule consisting of a selector list and property declarations.
@@ -215,11 +325,11 @@ pub struct StyleRule {
     pub declarations: Vec<Declaration>,
 }
 
-/// An `@media` at-rule wrapping nested style rules.
+/// An `@media` at-rule wrapping nested rules (style rules, nested `@layer`, `@scope`, etc.).
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaRule {
     pub query: String,
-    pub rules: Vec<StyleRule>,
+    pub rules: Vec<Rule>,
 }
 
 /// An `@container` at-rule wrapping nested style rules.

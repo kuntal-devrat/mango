@@ -111,13 +111,16 @@
         } else if (info.namespaceURI === "http://www.w3.org/2000/svg") {
             var svgTag = (info.localName || '').toLowerCase();
             var svgCtors = {
-                'text': 'SVGTextElement', 'tspan': 'SVGTextContentElement', 'rect': 'SVGRectElement',
+                'a': 'SVGAElement', 'text': 'SVGTextElement', 'tspan': 'SVGTextContentElement', 'rect': 'SVGRectElement',
                 'svg': 'SVGSVGElement', 'path': 'SVGPathElement', 'circle': 'SVGCircleElement',
                 'g': 'SVGGElement', 'use': 'SVGUseElement'
             };
             var ctorName = svgCtors[svgTag] || 'SVGElement';
             var svgProto = (win[ctorName] && win[ctorName].prototype) || (globalThis[ctorName] && globalThis[ctorName].prototype) || (win.Element && win.Element.prototype) || Object.prototype;
             Object.setPrototypeOf(el, svgProto);
+        } else if (info.namespaceURI === "http://www.w3.org/1998/Math/MathML") {
+            var mathProto = (win.MathMLElement && win.MathMLElement.prototype) || (globalThis.MathMLElement && globalThis.MathMLElement.prototype) || (win.Element && win.Element.prototype) || Object.prototype;
+            Object.setPrototypeOf(el, mathProto);
         } else {
             var elProto = (win.Element && win.Element.prototype) || (globalThis.Element && globalThis.Element.prototype) || Object.prototype;
             Object.setPrototypeOf(el, elProto);
@@ -209,10 +212,13 @@
                 extracted = _validateAndExtractNamespace(ns, qName);
             }
 
+            var ownerDoc = this._document || this._ownerDocument;
+            var creationRealm = (ownerDoc && (ownerDoc._creationRealm || ownerDoc.defaultView)) ? (ownerDoc._creationRealm || ownerDoc.defaultView) : null;
             var proto = (globalThis.XMLDocument && globalThis.XMLDocument.prototype) ||
                         (globalThis.Document && globalThis.Document.prototype) ||
                         Object.prototype;
             var doc = Object.create(proto);
+            doc._creationRealm = creationRealm;
 
             var docContentType = (ns === "http://www.w3.org/1999/xhtml") ? "application/xhtml+xml" :
                                  (ns === "http://www.w3.org/2000/svg") ? "image/svg+xml" : "application/xml";
@@ -378,18 +384,38 @@
             doc.createElement = function(t) {
                 if (doc._isXml) return _createElementXML(doc, t);
                 var el = (typeof document !== 'undefined' && document.createElement) ? document.createElement(t) : (typeof _origCE === 'function' ? _wrapElement(_origCE(t)) : null);
-                if (el) { el._ownerDocument = doc; el.ownerDocument = doc; if (doc._creationRealm) el._creationRealm = doc._creationRealm; }
+                if (el) {
+                    el._ownerDocument = doc; el.ownerDocument = doc;
+                    if (doc._creationRealm) {
+                        if (typeof globalThis._rebindWrapperRealm === 'function') {
+                            try { globalThis._rebindWrapperRealm(el, doc._creationRealm); } catch(e) {}
+                        } else {
+                            el._creationRealm = doc._creationRealm;
+                            if (typeof globalThis._setNodeCreationRealm === 'function') globalThis._setNodeCreationRealm(el._nodeId, doc._creationRealm);
+                        }
+                    }
+                }
                 return el;
             };
             doc.createElementNS = function(nsUri, qName) {
                 var el = _createElementNS(doc, nsUri, qName);
-                if (el && doc._creationRealm) el._creationRealm = doc._creationRealm;
+                if (el && doc._creationRealm) {
+                    el._creationRealm = doc._creationRealm;
+                    if (typeof globalThis._setNodeCreationRealm === 'function') globalThis._setNodeCreationRealm(el._nodeId, doc._creationRealm);
+                }
                 return el;
             };
             doc.createTextNode = function(t) {
-                var tn = _wrapElement(_origCTN(t));
-                if (tn) { tn._ownerDocument = doc; tn.ownerDocument = doc; if (doc._creationRealm) tn._creationRealm = doc._creationRealm; }
-                return tn;
+                if (doc._creationRealm && typeof globalThis._setNodeCreationRealm === 'function' && typeof _origCTN === 'function') {
+                    var tid = _origCTN(t);
+                    globalThis._setNodeCreationRealm(tid, doc._creationRealm);
+                    var tn = _wrapElement(tid);
+                    if (tn) { tn._ownerDocument = doc; tn.ownerDocument = doc; tn._creationRealm = doc._creationRealm; }
+                    return tn;
+                }
+                var tn2 = _wrapElement(_origCTN(t));
+                if (tn2) { tn2._ownerDocument = doc; tn2.ownerDocument = doc; if (doc._creationRealm) tn2._creationRealm = doc._creationRealm; }
+                return tn2;
             };
             doc.createDocumentFragment = function() {
                 var f = _wrapElement(_createFragment());
@@ -398,7 +424,17 @@
             };
             doc.createComment = function(t) {
                 var c = (typeof document !== 'undefined' && document.createComment) ? document.createComment(t) : null;
-                if (c) { c._ownerDocument = doc; c.ownerDocument = doc; if (doc._creationRealm) c._creationRealm = doc._creationRealm; }
+                if (c) {
+                    c._ownerDocument = doc; c.ownerDocument = doc;
+                    if (doc._creationRealm) {
+                        if (typeof globalThis._rebindWrapperRealm === 'function') {
+                            try { globalThis._rebindWrapperRealm(c, doc._creationRealm); } catch(e) {}
+                        } else {
+                            c._creationRealm = doc._creationRealm;
+                            if (typeof globalThis._setNodeCreationRealm === 'function') globalThis._setNodeCreationRealm(c._nodeId, doc._creationRealm);
+                        }
+                    }
+                }
                 return c;
             };
 

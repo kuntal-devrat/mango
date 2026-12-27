@@ -176,12 +176,23 @@ impl BrowserChrome {
                 remote.push(src);
             }
         }
+        let existing = std::mem::take(&mut self.pending_image_fetches);
+        for src in existing {
+            if !src.is_empty()
+                && get_cached_image(&src).is_none()
+                && !self.failed_image_fetches.contains(&src)
+                && !self.in_flight_image_fetches.contains(&src)
+                && seen.insert(src.clone())
+            {
+                remote.push(src);
+            }
+        }
         // Keep all request metadata, but fetch/decode only bounded batches in
         // `drain_pending_images`. This removes compatibility truncation while
         // keeping network and decoded-pixel work bounded.
         self.image_rx = None;
         self.image_fetch_base = Some(base.clone());
-        self.pending_image_fetches = remote.clone();
+        self.pending_image_fetches = remote;
     }
 
     /// True while background image prefetch work remains.
@@ -228,9 +239,7 @@ impl BrowserChrome {
                             self.resource_scheduler.finish_url(
                                 &src,
                                 crate::browser::resource_scheduler::ResourceState::Failed,
-                                Some(if result.decoded {
-                                    crate::browser::resource_scheduler::RejectReason::NetworkFailure
-                                } else if result.bytes > 0 {
+                                Some(if result.bytes > 0 {
                                     crate::browser::resource_scheduler::RejectReason::DecodeFailure
                                 } else {
                                     crate::browser::resource_scheduler::RejectReason::NetworkFailure
@@ -251,7 +260,11 @@ impl BrowserChrome {
                 if disconnected {
                     for failed_src in self.in_flight_image_fetches.drain() {
                         self.failed_image_fetches.insert(failed_src.clone());
-                        if let Some(pos) = self.pending_image_fetches.iter().position(|s| s == &failed_src) {
+                        if let Some(pos) = self
+                            .pending_image_fetches
+                            .iter()
+                            .position(|s| s == &failed_src)
+                        {
                             self.pending_image_fetches.remove(pos);
                         }
                         self.resource_scheduler.finish_url(
@@ -267,7 +280,8 @@ impl BrowserChrome {
         if self.image_rx.is_none() && !self.pending_image_fetches.is_empty() {
             if let Some(base) = self.image_fetch_base.clone() {
                 self.pending_image_fetches.retain(|src| {
-                    !self.failed_image_fetches.contains(src) && !self.in_flight_image_fetches.contains(src)
+                    !self.failed_image_fetches.contains(src)
+                        && !self.in_flight_image_fetches.contains(src)
                 });
                 let take = IMAGE_PREFETCH_PER_FRAME.min(self.pending_image_fetches.len());
                 if take == 0 {
@@ -299,7 +313,9 @@ impl BrowserChrome {
                             self.resource_scheduler.finish_url(
                                 &src,
                                 crate::browser::resource_scheduler::ResourceState::Failed,
-                                Some(crate::browser::resource_scheduler::RejectReason::DecodeFailure),
+                                Some(
+                                    crate::browser::resource_scheduler::RejectReason::DecodeFailure,
+                                ),
                                 0,
                             );
                         }
@@ -327,6 +343,7 @@ impl BrowserChrome {
                                     bytes: 0,
                                     decoded: true,
                                 });
+                                mango_core::wake_event_loop();
                                 return;
                             }
                             let Ok(bytes) = loader.fetch_image_bytes(&base, &src) else {
@@ -336,6 +353,7 @@ impl BrowserChrome {
                                     bytes: 0,
                                     decoded: false,
                                 });
+                                mango_core::wake_event_loop();
                                 return;
                             };
                             let byte_len = bytes.len();

@@ -109,6 +109,8 @@
                 } catch(e) {}
             }
             var evt = (typeof Event === 'function') ? new Event('load') : { type: 'load' };
+            // The load event is fired by the platform, so it is trusted.
+            try { evt._trusted = true; } catch(e) {}
             if (typeof self.onload === 'function') {
                 try { self.onload.call(self, evt); } catch(e) {}
             }
@@ -117,25 +119,7 @@
             }
         }
 
-        // Frame and Object src / data setters with dynamic load event dispatch
-        if (globalThis.HTMLIFrameElement && globalThis.HTMLIFrameElement.prototype) {
-            Object.defineProperty(globalThis.HTMLIFrameElement.prototype, 'src', {
-                get: function() { return (this.getAttributeNS ? (this.getAttributeNS(null, 'src') || '') : (this.getAttribute ? (this.getAttribute('src') || '') : '')); },
-                set: function(val) {
-                    var s = String(val);
-                    if (this.setAttribute) this.setAttribute('src', s);
-                    this._contentDocument = null;
-                    var self = this;
-                    if (self.isConnected) {
-                        _triggerFrameLoad(self);
-                        setTimeout(function() { _triggerFrameLoad(self); }, 0);
-                    }
-                },
-                configurable: true,
-                enumerable: true
-            });
-        }
-
+        // Object data setter with dynamic load event dispatch
         if (globalThis.HTMLObjectElement && globalThis.HTMLObjectElement.prototype) {
             Object.defineProperty(globalThis.HTMLObjectElement.prototype, 'data', {
                 get: function() { return this.getAttribute ? (this.getAttribute('data') || '') : ''; },

@@ -609,3 +609,222 @@ fn test_window_open_returns_window_proxy() {
         .expect("close popup");
     assert_eq!(close_res, "closed");
 }
+
+#[test]
+fn test_cross_origin_isolated_immutable_and_header_injection_safe() {
+    let doc = parse_html("<html><body></body></html>");
+    let mut rt = JsRuntime::new(doc, 800.0, 600.0);
+
+    // Untrusted script must not spoof crossOriginIsolated or use removed setters
+    let res = rt
+        .eval(
+            r#"
+        (function() {
+            try { window.crossOriginIsolated = true; } catch(e) {}
+            try { globalThis.crossOriginIsolated = true; } catch(e) {}
+            return JSON.stringify({
+                coi: window.crossOriginIsolated,
+                hasSetter1: typeof globalThis.__setCrossOriginIsolated,
+                hasSetter2: typeof globalThis.__setCrossOriginIsolationHeaders,
+                hasGc: typeof globalThis.gc
+            });
+        })()
+    "#,
+        )
+        .expect("eval coi check");
+    assert_eq!(
+        res,
+        "{\"coi\":false,\"hasSetter1\":\"undefined\",\"hasSetter2\":\"undefined\",\"hasGc\":\"undefined\"}"
+    );
+
+    // Header string with single quotes must not break/inject JS
+    rt.set_cross_origin_isolation_headers("'); globalThis.__pwned = true; //", "require-corp");
+    assert!(!rt.is_cross_origin_isolated());
+    assert_eq!(rt.eval("typeof globalThis.__pwned").unwrap(), "undefined");
+}
+
+#[test]
+fn test_binary_blob_object_url_fetch_and_revoke() {
+    let doc = parse_html("<html><body></body></html>");
+    let mut rt = JsRuntime::new(doc, 800.0, 600.0);
+
+    let script = r#"
+        globalThis.blobCheck = null;
+        var bytes = new Uint8Array([0x00, 0xff, 0xfe, 0x41, 0x42]);
+        var blob = new Blob([bytes], { type: 'application/octet-stream' });
+        var url = URL.createObjectURL(blob);
+        fetch(url).then(function(res) {
+            return res.arrayBuffer();
+        }).then(function(buf) {
+            var out = Array.from(new Uint8Array(buf));
+            URL.revokeObjectURL(url);
+            return fetch(url).then(
+                function() { globalThis.blobCheck = 'revoked-still-fetched'; },
+                function() { globalThis.blobCheck = out.join(','); }
+            );
+        }).catch(function(e) {
+            globalThis.blobCheck = 'err:' + e;
+        });
+    "#;
+    rt.execute_script(script).expect("blob fetch script failed");
+
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_millis(2000) {
+        rt.tick();
+        if rt.eval("globalThis.blobCheck !== null").unwrap_or_default() == "true" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    assert_eq!(
+        rt.eval("globalThis.blobCheck").unwrap(),
+        "0,255,254,65,66",
+        "binary Blob fetch should preserve exact bytes and reject after revokeObjectURL"
+    );
+}
+
+#[test]
+fn test_trusted_types_send_beacon_and_scheduler() {
+    let doc = parse_html("<!DOCTYPE html><html><body></body></html>");
+    let mut rt = JsRuntime::new_with_url(doc, 800.0, 600.0, "https://mango-browser.internal/");
+
+    let script = r#"
+        // 1. W3C Trusted Types
+        if (!window.trustedTypes || typeof trustedTypes.createPolicy !== 'function') {
+            throw new Error('trustedTypes factory missing');
+        }
+        if (!trustedTypes.isHTML(trustedTypes.emptyHTML) || String(trustedTypes.emptyHTML) !== '') {
+            throw new Error('emptyHTML invalid');
+        }
+        if (!trustedTypes.isScript(trustedTypes.emptyScript) || String(trustedTypes.emptyScript) !== '') {
+            throw new Error('emptyScript invalid');
+        }
+        var policy = trustedTypes.createPolicy('app#html', {
+            createHTML: function(s) { return 'safe:' + s; },
+            createScript: function(s) { return s; },
+            createScriptURL: function(u) { return u; }
+        });
+        if (policy.name !== 'app#html') throw new Error('policy.name mismatch');
+        var html = policy.createHTML('<b>hi</b>');
+        var scr = policy.createScript('1+1');
+        var url = policy.createScriptURL('https://mango-browser.internal/app.js');
+        if (!trustedTypes.isHTML(html) || !(html instanceof TrustedHTML) || String(html) !== 'safe:<b>hi</b>') {
+            throw new Error('TrustedHTML mismatch');
+        }
+        if (!trustedTypes.isScript(scr) || !(scr instanceof TrustedScript) || String(scr) !== '1+1') {
+            throw new Error('TrustedScript mismatch');
+        }
+        if (!trustedTypes.isScriptURL(url) || !(url instanceof TrustedScriptURL) || String(url) !== 'https://mango-browser.internal/app.js') {
+            throw new Error('TrustedScriptURL mismatch');
+        }
+        if (trustedTypes.getPropertyType('div', 'innerHTML') !== 'TrustedHTML') {
+            throw new Error('getPropertyType innerHTML mismatch');
+        }
+        if (trustedTypes.getAttributeType('script', 'src') !== 'TrustedScriptURL') {
+            throw new Error('getAttributeType script src mismatch');
+        }
+        if (trustedTypes.getAttributeType('div', 'onclick') !== 'TrustedScript') {
+            throw new Error('getAttributeType onclick mismatch');
+        }
+        var defPolicy = trustedTypes.createPolicy('default', { createHTML: function(s) { return s; } });
+        if (trustedTypes.defaultPolicy !== defPolicy) throw new Error('defaultPolicy mismatch');
+        var dupThrew = false;
+        try { trustedTypes.createPolicy('default', {}); } catch (e) { dupThrew = true; }
+        if (!dupThrew) throw new Error('duplicate default policy should throw');
+
+        // 2. navigator.sendBeacon (stub fetch so test stays offline and deterministic)
+        var beaconReqs = [];
+        var origFetch = globalThis.fetch;
+        globalThis.fetch = function(u, opts) {
+            beaconReqs.push({ url: u, method: opts && opts.method, body: opts && opts.body });
+            return Promise.resolve({ ok: true });
+        };
+        if (navigator.sendBeacon('/gen_204', 'ping=1') !== true) {
+            throw new Error('sendBeacon with relative URL should return true');
+        }
+        if (navigator.sendBeacon('https://mango-browser.internal/log', new URLSearchParams('a=1&b=2')) !== true) {
+            throw new Error('sendBeacon with URLSearchParams should return true');
+        }
+        var huge = 'x'.repeat(70000);
+        if (navigator.sendBeacon('https://mango-browser.internal/log', huge) !== false) {
+            throw new Error('sendBeacon exceeding 64KiB quota should return false');
+        }
+        var badSchemeThrew = false;
+        try { navigator.sendBeacon('ftp://mango-browser.internal/x', 'hi'); } catch (e) { badSchemeThrew = true; }
+        if (!badSchemeThrew) throw new Error('sendBeacon with non-HTTP(S) scheme should throw');
+        globalThis.__beaconReqs = beaconReqs;
+
+        // 3. Prioritized Task Scheduling (scheduler.postTask / scheduler.yield / TaskController)
+        globalThis.__schedLog = [];
+        var ctrl = new TaskController({ priority: 'user-blocking' });
+        var prioChanged = '';
+        ctrl.signal.addEventListener('prioritychange', function(ev) {
+            prioChanged = ev.previousPriority + '->' + ctrl.signal.priority;
+        });
+        ctrl.setPriority('background');
+        if (prioChanged !== 'user-blocking->background') {
+            throw new Error('TaskController prioritychange failed: ' + prioChanged);
+        }
+
+        var abortCtrl = new TaskController();
+        var abortedPromise = scheduler.postTask(function() {
+            globalThis.__schedLog.push('should-not-run');
+        }, { signal: abortCtrl.signal });
+        abortCtrl.abort('cancelled');
+        abortedPromise.catch(function(r) {
+            globalThis.__schedLog.push('aborted:' + r);
+        });
+
+        scheduler.postTask(function() {
+            globalThis.__schedLog.push('task-done');
+            return 42;
+        }, { priority: 'user-blocking' }).then(function(v) {
+            globalThis.__schedLog.push('val:' + v);
+        });
+
+        scheduler.yield().then(function() {
+            globalThis.__schedLog.push('yield-done');
+        });
+    "#;
+    rt.execute_script(script)
+        .expect("trustedTypes/sendBeacon/scheduler script failed");
+
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_millis(1000) {
+        if rt.has_due_timers() {
+            rt.tick();
+        }
+        if rt
+            .eval("globalThis.__schedLog.length >= 4 && globalThis.__beaconReqs.length >= 2")
+            .unwrap_or_default()
+            == "true"
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    let log_str = rt.eval("globalThis.__schedLog.join(',')").unwrap();
+    assert!(
+        log_str.contains("aborted:cancelled"),
+        "expected aborted task in log: {log_str}"
+    );
+    assert!(
+        log_str.contains("task-done"),
+        "expected postTask execution in log: {log_str}"
+    );
+    assert!(
+        log_str.contains("val:42"),
+        "expected postTask resolved value in log: {log_str}"
+    );
+    assert!(
+        log_str.contains("yield-done"),
+        "expected scheduler.yield() resolution in log: {log_str}"
+    );
+    assert_eq!(
+        rt.eval("globalThis.__beaconReqs.length").unwrap(),
+        "2",
+        "sendBeacon should dispatch 2 async POST fetch calls"
+    );
+}

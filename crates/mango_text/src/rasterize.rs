@@ -97,18 +97,26 @@ fn blit_emoji_px_rgba(
     }
 }
 
-fn blit_glyph_bitmap_rgba(
-    buffer: &mut [u32],
-    buf_width: u32,
-    metrics: &fontdue::Metrics,
-    bitmap: &[u8],
+struct GlyphBlit<'a> {
+    metrics: &'a fontdue::Metrics,
+    bitmap: &'a [u8],
     glyph_x: f32,
     glyph_y: f32,
     is_italic: bool,
     color: Color,
     clip_bounds: (i32, i32, i32, i32),
-) {
-    let (cx1, cy1, cx2, cy2) = clip_bounds;
+}
+
+fn blit_glyph_bitmap_rgba(buffer: &mut [u32], buf_width: u32, glyph: &GlyphBlit<'_>) {
+    let GlyphBlit {
+        metrics,
+        bitmap,
+        glyph_x,
+        glyph_y,
+        is_italic,
+        color,
+        clip_bounds: (cx1, cy1, cx2, cy2),
+    } = *glyph;
     for gy in 0..metrics.height {
         let slant = if is_italic {
             (metrics.height as f32 - gy as f32) * 0.22
@@ -150,18 +158,16 @@ fn blit_glyph_bitmap_rgba(
     }
 }
 
-fn blit_glyph_bitmap(
-    buffer: &mut [u32],
-    buf_width: u32,
-    metrics: &fontdue::Metrics,
-    bitmap: &[u8],
-    glyph_x: f32,
-    glyph_y: f32,
-    is_italic: bool,
-    color: Color,
-    clip_bounds: (i32, i32, i32, i32),
-) {
-    let (cx1, cy1, cx2, cy2) = clip_bounds;
+fn blit_glyph_bitmap(buffer: &mut [u32], buf_width: u32, glyph: &GlyphBlit<'_>) {
+    let GlyphBlit {
+        metrics,
+        bitmap,
+        glyph_x,
+        glyph_y,
+        is_italic,
+        color,
+        clip_bounds: (cx1, cy1, cx2, cy2),
+    } = *glyph;
     for gy in 0..metrics.height {
         let slant = if is_italic {
             (metrics.height as f32 - gy as f32) * 0.22
@@ -212,18 +218,16 @@ fn blit_glyph_bitmap(
     }
 }
 
-fn blit_glyph_bitmap_subpixel(
-    buffer: &mut [u32],
-    buf_width: u32,
-    metrics: &fontdue::Metrics,
-    bitmap: &[u8],
-    glyph_x: f32,
-    glyph_y: f32,
-    is_italic: bool,
-    color: Color,
-    clip_bounds: (i32, i32, i32, i32),
-) {
-    let (cx1, cy1, cx2, cy2) = clip_bounds;
+fn blit_glyph_bitmap_subpixel(buffer: &mut [u32], buf_width: u32, glyph: &GlyphBlit<'_>) {
+    let GlyphBlit {
+        metrics,
+        bitmap,
+        glyph_x,
+        glyph_y,
+        is_italic,
+        color,
+        clip_bounds: (cx1, cy1, cx2, cy2),
+    } = *glyph;
     let w = metrics.width;
     for gy in 0..metrics.height {
         let slant = if is_italic {
@@ -395,30 +399,19 @@ impl FontManager {
                                         + (ascent - metrics.height as f32 - metrics.ymin as f32
                                             + glyph.y_offset)
                                             .round();
+                                    let blit = GlyphBlit {
+                                        metrics,
+                                        bitmap,
+                                        glyph_x,
+                                        glyph_y,
+                                        is_italic,
+                                        color,
+                                        clip_bounds: (cx1, cy1, cx2, cy2),
+                                    };
                                     if is_rgba {
-                                        blit_glyph_bitmap_rgba(
-                                            buffer,
-                                            buf_width,
-                                            metrics,
-                                            bitmap,
-                                            glyph_x,
-                                            glyph_y,
-                                            is_italic,
-                                            color,
-                                            (cx1, cy1, cx2, cy2),
-                                        );
+                                        blit_glyph_bitmap_rgba(buffer, buf_width, &blit);
                                     } else {
-                                        blit_glyph_bitmap(
-                                            buffer,
-                                            buf_width,
-                                            metrics,
-                                            bitmap,
-                                            glyph_x,
-                                            glyph_y,
-                                            is_italic,
-                                            color,
-                                            (cx1, cy1, cx2, cy2),
-                                        );
+                                        blit_glyph_bitmap(buffer, buf_width, &blit);
                                     }
                                 }
                             }
@@ -454,30 +447,19 @@ impl FontManager {
                             let glyph_x = cursor_x + metrics.xmin as f32;
                             let glyph_y = y as f32
                                 + (ascent - metrics.height as f32 - metrics.ymin as f32).round();
+                            let blit = GlyphBlit {
+                                metrics,
+                                bitmap,
+                                glyph_x,
+                                glyph_y,
+                                is_italic,
+                                color,
+                                clip_bounds: (cx1, cy1, cx2, cy2),
+                            };
                             if is_rgba {
-                                blit_glyph_bitmap_rgba(
-                                    buffer,
-                                    buf_width,
-                                    metrics,
-                                    bitmap,
-                                    glyph_x,
-                                    glyph_y,
-                                    is_italic,
-                                    color,
-                                    (cx1, cy1, cx2, cy2),
-                                );
+                                blit_glyph_bitmap_rgba(buffer, buf_width, &blit);
                             } else {
-                                blit_glyph_bitmap(
-                                    buffer,
-                                    buf_width,
-                                    metrics,
-                                    bitmap,
-                                    glyph_x,
-                                    glyph_y,
-                                    is_italic,
-                                    color,
-                                    (cx1, cy1, cx2, cy2),
-                                );
+                                blit_glyph_bitmap(buffer, buf_width, &blit);
                             }
                         }
                         cursor_x += metrics.advance_width + letter_spacing;
@@ -551,30 +533,19 @@ impl FontManager {
                 let glyph_x = cursor_x + metrics.xmin as f32;
                 let glyph_y =
                     y as f32 + (ascent - metrics.height as f32 - metrics.ymin as f32).round();
+                let blit = GlyphBlit {
+                    metrics,
+                    bitmap,
+                    glyph_x,
+                    glyph_y,
+                    is_italic,
+                    color,
+                    clip_bounds: (cx1, cy1, cx2, cy2),
+                };
                 if is_rgba {
-                    blit_glyph_bitmap_rgba(
-                        buffer,
-                        buf_width,
-                        metrics,
-                        bitmap,
-                        glyph_x,
-                        glyph_y,
-                        is_italic,
-                        color,
-                        (cx1, cy1, cx2, cy2),
-                    );
+                    blit_glyph_bitmap_rgba(buffer, buf_width, &blit);
                 } else {
-                    blit_glyph_bitmap(
-                        buffer,
-                        buf_width,
-                        metrics,
-                        bitmap,
-                        glyph_x,
-                        glyph_y,
-                        is_italic,
-                        color,
-                        (cx1, cy1, cx2, cy2),
-                    );
+                    blit_glyph_bitmap(buffer, buf_width, &blit);
                 }
             }
 
@@ -737,44 +708,46 @@ impl FontManager {
                 text,
                 px_size,
                 letter_spacing,
-            ) {
-                if !shaped.glyphs.is_empty() && shaped.glyphs.iter().any(|g| g.glyph_id != 0) {
-                    for glyph in &shaped.glyphs {
-                        if glyph.glyph_id == 0 {
-                            cursor_x += glyph.x_advance;
-                            continue;
-                        }
-                        let cached = self.get_or_rasterize_glyph_indexed(
-                            family,
-                            weight,
-                            &font,
-                            glyph.glyph_id,
-                            px_size,
-                        );
-                        let metrics = &cached.metrics;
-                        let bitmap = &cached.bitmap;
-                        if !bitmap.is_empty() && metrics.width > 0 && metrics.height > 0 {
-                            let glyph_x = cursor_x + glyph.x_offset + metrics.xmin as f32;
-                            let glyph_y = y as f32
-                                + (ascent - metrics.height as f32 - metrics.ymin as f32
-                                    + glyph.y_offset)
-                                    .round();
-                            blit_glyph_bitmap_subpixel(
-                                buffer,
-                                buf_width,
+            ) && !shaped.glyphs.is_empty()
+                && shaped.glyphs.iter().any(|g| g.glyph_id != 0)
+            {
+                for glyph in &shaped.glyphs {
+                    if glyph.glyph_id == 0 {
+                        cursor_x += glyph.x_advance;
+                        continue;
+                    }
+                    let cached = self.get_or_rasterize_glyph_indexed(
+                        family,
+                        weight,
+                        &font,
+                        glyph.glyph_id,
+                        px_size,
+                    );
+                    let metrics = &cached.metrics;
+                    let bitmap = &cached.bitmap;
+                    if !bitmap.is_empty() && metrics.width > 0 && metrics.height > 0 {
+                        let glyph_x = cursor_x + glyph.x_offset + metrics.xmin as f32;
+                        let glyph_y = y as f32
+                            + (ascent - metrics.height as f32 - metrics.ymin as f32
+                                + glyph.y_offset)
+                                .round();
+                        blit_glyph_bitmap_subpixel(
+                            buffer,
+                            buf_width,
+                            &GlyphBlit {
                                 metrics,
                                 bitmap,
                                 glyph_x,
                                 glyph_y,
                                 is_italic,
                                 color,
-                                (cx1, cy1, cx2, cy2),
-                            );
-                        }
-                        cursor_x += glyph.x_advance;
+                                clip_bounds: (cx1, cy1, cx2, cy2),
+                            },
+                        );
                     }
-                    return;
+                    cursor_x += glyph.x_advance;
                 }
+                return;
             }
         }
 
@@ -831,13 +804,15 @@ impl FontManager {
                 blit_glyph_bitmap_subpixel(
                     buffer,
                     buf_width,
-                    metrics,
-                    bitmap,
-                    glyph_x,
-                    glyph_y,
-                    is_italic,
-                    color,
-                    (cx1, cy1, cx2, cy2),
+                    &GlyphBlit {
+                        metrics,
+                        bitmap,
+                        glyph_x,
+                        glyph_y,
+                        is_italic,
+                        color,
+                        clip_bounds: (cx1, cy1, cx2, cy2),
+                    },
                 );
             }
 
@@ -867,9 +842,57 @@ impl FontManager {
         let gw = gradient_rect.width().max(1.0) as u32;
         let gh = gradient_rect.height().max(1.0) as u32;
         let grad_pixels = gradient.rasterize(gw, gh);
-        if grad_pixels.is_empty() || font_size <= 0.0 || text.is_empty() {
+        self.rasterize_text_bitmap_clipped(
+            buffer,
+            buf_width,
+            buf_height,
+            x,
+            y,
+            text,
+            &grad_pixels,
+            gradient_rect,
+            gw,
+            gh,
+            font_size,
+            weight,
+            family,
+            style,
+            letter_spacing,
+            clip,
+        );
+    }
+
+    /// Rasterizes text using a pre-rendered `0xAARRGGBB` bitmap sampled in `src_rect` coordinates.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rasterize_text_bitmap_clipped(
+        &self,
+        buffer: &mut [u32],
+        buf_width: u32,
+        buf_height: u32,
+        x: i32,
+        y: i32,
+        text: &str,
+        src_pixels: &[u32],
+        src_rect: mango_core::Rect,
+        src_width: u32,
+        src_height: u32,
+        font_size: f32,
+        weight: FontWeight,
+        family: FontFamily,
+        style: FontStyle,
+        letter_spacing: f32,
+        clip: mango_core::Rect,
+    ) {
+        if src_pixels.is_empty()
+            || src_width == 0
+            || src_height == 0
+            || font_size <= 0.0
+            || text.is_empty()
+        {
             return;
         }
+        let sw = src_width;
+        let sh = src_height;
 
         let primary_font = self.select_font(family, weight);
         let px_size = font_size.max(1.0);
@@ -927,28 +950,28 @@ impl FontManager {
                             continue;
                         }
 
-                        let grad_x =
-                            (((px as f32 - gradient_rect.x()) / gradient_rect.width().max(1.0))
-                                * gw as f32)
-                                .clamp(0.0, (gw - 1) as f32) as u32;
-                        let grad_y =
-                            (((py as f32 - gradient_rect.y()) / gradient_rect.height().max(1.0))
-                                * gh as f32)
-                                .clamp(0.0, (gh - 1) as f32) as u32;
-                        let src = grad_pixels[(grad_y * gw + grad_x) as usize];
+                        let sx = (((px as f32 - src_rect.x()) / src_rect.width().max(1.0))
+                            * sw as f32)
+                            .clamp(0.0, (sw - 1) as f32) as u32;
+                        let sy = (((py as f32 - src_rect.y()) / src_rect.height().max(1.0))
+                            * sh as f32)
+                            .clamp(0.0, (sh - 1) as f32) as u32;
+                        let src = src_pixels[(sy * sw + sx) as usize];
                         let src_a = (src >> 24) & 0xFF;
-                        let src_r = (src >> 16) & 0xFF;
-                        let src_g = (src >> 8) & 0xFF;
-                        let src_b = src & 0xFF;
-
+                        if src_a == 0 {
+                            continue;
+                        }
                         let effective_alpha = ((coverage as u32 * src_a) + 127) / 255;
                         if effective_alpha == 0 {
                             continue;
                         }
 
                         if effective_alpha == 255 {
-                            buffer[idx] = (src_r << 16) | (src_g << 8) | src_b;
+                            buffer[idx] = src & 0x00FF_FFFF;
                         } else {
+                            let src_r = (src >> 16) & 0xFF;
+                            let src_g = (src >> 8) & 0xFF;
+                            let src_b = src & 0xFF;
                             let inv_alpha = 255 - effective_alpha;
                             let bg = buffer[idx];
                             let bg_r = (bg >> 16) & 0xFF;

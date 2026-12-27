@@ -735,9 +735,8 @@ mod tests {
 
     #[test]
     fn test_rustybuzz_shaping_latin_text() {
-        let run =
-            shape_text_with_font_data(crate::loader::FONT_SANS, 0, "Hello World", 20.0, 1.0)
-                .expect("DejaVuSans font must shape with rustybuzz");
+        let run = shape_text_with_font_data(crate::loader::FONT_SANS, 0, "Hello World", 20.0, 1.0)
+            .expect("DejaVuSans font must shape with rustybuzz");
         assert_eq!(run.glyphs.len(), 11);
         assert!(run.width > 0.0);
     }

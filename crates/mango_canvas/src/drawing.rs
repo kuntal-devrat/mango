@@ -74,12 +74,14 @@ impl Canvas2D {
         add_arc_to_path(
             &mut self.current_path,
             &mut self.has_subpath,
-            cx,
-            cy,
-            r,
-            start_angle,
-            end_angle,
-            counterclockwise,
+            ArcParams {
+                cx,
+                cy,
+                r,
+                start_angle,
+                end_angle,
+                counterclockwise,
+            },
         );
         self.current_point = Some((cx + r * end_angle.cos(), cy + r * end_angle.sin()));
     }
@@ -155,12 +157,14 @@ impl Canvas2D {
         add_arc_to_path(
             &mut self.current_path,
             &mut self.has_subpath,
-            cx,
-            cy,
-            radius,
-            phi1,
-            phi2,
-            counterclockwise,
+            ArcParams {
+                cx,
+                cy,
+                r: radius,
+                start_angle: phi1,
+                end_angle: phi2,
+                counterclockwise,
+            },
         );
         self.current_point = Some((t2_x, t2_y));
     }
@@ -240,50 +244,10 @@ impl Canvas2D {
     pub fn stroke(&mut self) {
         let mut builder = PathBuilder::new();
         std::mem::swap(&mut self.current_path, &mut builder);
-        if let Some(path) = builder.clone().finish() {
-            if self.state.line_width > 0.0 {
-                let stroke = Stroke {
-                    width: self.state.line_width,
-                    line_cap: self.state.line_cap,
-                    line_join: self.state.line_join,
-                    miter_limit: self.state.miter_limit,
-                    ..Default::default()
-                };
-                match &self.state.stroke_style {
-                    super::state::CanvasPaintStyle::Color(color) => {
-                        let alpha = (color.a as f32 / 255.0) * self.state.global_alpha;
-                        if alpha > 0.0 {
-                            let mut paint = Paint::default();
-                            if let Some(sc) = SkiaColor::from_rgba(
-                                color.r as f32 / 255.0,
-                                color.g as f32 / 255.0,
-                                color.b as f32 / 255.0,
-                                alpha,
-                            ) {
-                                paint.set_color(sc);
-                                paint.anti_alias = true;
-                                self.pixmap.stroke_path(
-                                    &path,
-                                    &paint,
-                                    &stroke,
-                                    self.state.transform,
-                                    None,
-                                );
-                            }
-                        }
-                    }
-                    super::state::CanvasPaintStyle::RadialGradient(grad) => {
-                        let grad = grad.clone();
-                        if let Some(mut mask) = tiny_skia::Pixmap::new(self.width, self.height) {
-                            let mut paint = Paint::default();
-                            paint.set_color(SkiaColor::WHITE);
-                            paint.anti_alias = true;
-                            mask.stroke_path(&path, &paint, &stroke, self.state.transform, None);
-                            self.blend_radial_gradient_mask(&mask, &grad);
-                        }
-                    }
-                }
-            }
+        if let Some(path) = builder.clone().finish()
+            && self.state.line_width > 0.0
+        {
+            self.stroke_path_with_style(&path);
         }
         self.current_path = builder;
     }
@@ -336,56 +300,52 @@ impl Canvas2D {
         let mut pb = PathBuilder::new();
         if let Some(rect) = Rect::from_xywh(x, y, w, h) {
             pb.push_rect(rect);
-            if let Some(path) = pb.finish() {
-                if self.state.line_width > 0.0 {
-                    let stroke = Stroke {
-                        width: self.state.line_width,
-                        line_cap: self.state.line_cap,
-                        line_join: self.state.line_join,
-                        miter_limit: self.state.miter_limit,
+            if let Some(path) = pb.finish()
+                && self.state.line_width > 0.0
+            {
+                self.stroke_path_with_style(&path);
+            }
+        }
+    }
+
+    fn stroke_path_with_style(&mut self, path: &tiny_skia::Path) {
+        let stroke = Stroke {
+            width: self.state.line_width,
+            line_cap: self.state.line_cap,
+            line_join: self.state.line_join,
+            miter_limit: self.state.miter_limit,
+            ..Default::default()
+        };
+        match &self.state.stroke_style {
+            super::state::CanvasPaintStyle::Color(color) => {
+                let alpha = (color.a as f32 / 255.0) * self.state.global_alpha;
+                if alpha > 0.0 {
+                    let mut paint = Paint {
+                        anti_alias: true,
                         ..Default::default()
                     };
-                    match &self.state.stroke_style {
-                        super::state::CanvasPaintStyle::Color(color) => {
-                            let alpha = (color.a as f32 / 255.0) * self.state.global_alpha;
-                            if alpha > 0.0 {
-                                let mut paint = Paint::default();
-                                if let Some(sc) = SkiaColor::from_rgba(
-                                    color.r as f32 / 255.0,
-                                    color.g as f32 / 255.0,
-                                    color.b as f32 / 255.0,
-                                    alpha,
-                                ) {
-                                    paint.set_color(sc);
-                                    paint.anti_alias = true;
-                                    self.pixmap.stroke_path(
-                                        &path,
-                                        &paint,
-                                        &stroke,
-                                        self.state.transform,
-                                        None,
-                                    );
-                                }
-                            }
-                        }
-                        super::state::CanvasPaintStyle::RadialGradient(grad) => {
-                            let grad = grad.clone();
-                            if let Some(mut mask) = tiny_skia::Pixmap::new(self.width, self.height)
-                            {
-                                let mut paint = Paint::default();
-                                paint.set_color(SkiaColor::WHITE);
-                                paint.anti_alias = true;
-                                mask.stroke_path(
-                                    &path,
-                                    &paint,
-                                    &stroke,
-                                    self.state.transform,
-                                    None,
-                                );
-                                self.blend_radial_gradient_mask(&mask, &grad);
-                            }
-                        }
+                    if let Some(sc) = SkiaColor::from_rgba(
+                        color.r as f32 / 255.0,
+                        color.g as f32 / 255.0,
+                        color.b as f32 / 255.0,
+                        alpha,
+                    ) {
+                        paint.set_color(sc);
+                        self.pixmap
+                            .stroke_path(path, &paint, &stroke, self.state.transform, None);
                     }
+                }
+            }
+            super::state::CanvasPaintStyle::RadialGradient(grad) => {
+                let grad = grad.clone();
+                if let Some(mut mask) = tiny_skia::Pixmap::new(self.width, self.height) {
+                    let mut paint = Paint {
+                        anti_alias: true,
+                        ..Default::default()
+                    };
+                    paint.set_color(SkiaColor::WHITE);
+                    mask.stroke_path(path, &paint, &stroke, self.state.transform, None);
+                    self.blend_radial_gradient_mask(&mask, &grad);
                 }
             }
         }
@@ -457,24 +417,34 @@ impl Canvas2D {
             return;
         }
         if let Some(rect) = Rect::from_xywh(x, y, w, h) {
-            let mut paint = Paint::default();
-            paint.blend_mode = BlendMode::Clear;
+            let paint = Paint {
+                blend_mode: BlendMode::Clear,
+                ..Default::default()
+            };
             self.pixmap
                 .fill_rect(rect, &paint, self.state.transform, None);
         }
     }
 }
 
-pub(crate) fn add_arc_to_path(
-    pb: &mut PathBuilder,
-    has_subpath: &mut bool,
-    cx: f32,
-    cy: f32,
-    r: f32,
-    start_angle: f32,
-    end_angle: f32,
-    counterclockwise: bool,
-) {
+pub(crate) struct ArcParams {
+    pub(crate) cx: f32,
+    pub(crate) cy: f32,
+    pub(crate) r: f32,
+    pub(crate) start_angle: f32,
+    pub(crate) end_angle: f32,
+    pub(crate) counterclockwise: bool,
+}
+
+pub(crate) fn add_arc_to_path(pb: &mut PathBuilder, has_subpath: &mut bool, arc: ArcParams) {
+    let ArcParams {
+        cx,
+        cy,
+        r,
+        start_angle,
+        end_angle,
+        counterclockwise,
+    } = arc;
     let two_pi = 2.0 * PI;
     let mut s = start_angle % two_pi;
     if s < 0.0 {

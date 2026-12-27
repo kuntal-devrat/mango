@@ -6,10 +6,12 @@ use crate::values::{Display, Length, Value};
 #[inline]
 pub fn is_css_wide_keyword(val: &Value) -> bool {
     if let Value::Keyword(k) = val {
-        matches!(
-            k.to_ascii_lowercase().as_str(),
-            "initial" | "inherit" | "unset" | "revert" | "revert-layer" | "revert-rule"
-        )
+        k.eq_ignore_ascii_case("initial")
+            || k.eq_ignore_ascii_case("inherit")
+            || k.eq_ignore_ascii_case("unset")
+            || k.eq_ignore_ascii_case("revert")
+            || k.eq_ignore_ascii_case("revert-layer")
+            || k.eq_ignore_ascii_case("revert-rule")
     } else {
         false
     }
@@ -26,7 +28,13 @@ fn is_valid_margin_val(v: &Value) -> bool {
             | Length::Vw(_)
             | Length::Vh(_)
             | Length::Vmin(_)
-            | Length::Vmax(_) => true,
+            | Length::Vmax(_)
+            | Length::Cqw(_)
+            | Length::Cqh(_)
+            | Length::Cqi(_)
+            | Length::Cqb(_)
+            | Length::Cqmin(_)
+            | Length::Cqmax(_) => true,
             Length::Math(expr) => !expr.is_dimensionless_number(),
             _ => false,
         },
@@ -47,7 +55,13 @@ fn is_valid_padding_val(v: &Value) -> bool {
             | Length::Vw(_)
             | Length::Vh(_)
             | Length::Vmin(_)
-            | Length::Vmax(_) => true,
+            | Length::Vmax(_)
+            | Length::Cqw(_)
+            | Length::Cqh(_)
+            | Length::Cqi(_)
+            | Length::Cqb(_)
+            | Length::Cqmin(_)
+            | Length::Cqmax(_) => true,
             Length::Math(expr) => !expr.is_dimensionless_number(),
             _ => false,
         },
@@ -76,12 +90,42 @@ fn gradient_contains_var(g: &crate::values::Gradient) -> bool {
     g.stops().iter().any(|s| s.var_name.is_some())
 }
 
+/// Validates the grammar of a `<color>` property value.
+fn is_valid_color_value(prop: &str, value: &Value) -> bool {
+    let canonical = |s: &str| crate::values::color::is_valid_color_string(s);
+
+    if prop == "scrollbar-color" {
+        return match value {
+            Value::Keyword(k) => k.eq_ignore_ascii_case("auto"),
+            Value::Color(_) => true,
+            Value::String(s) => s.eq_ignore_ascii_case("auto") || canonical(s),
+            Value::List(items) => {
+                !items.is_empty()
+                    && items.len() <= 2
+                    && items.iter().all(|v| match v {
+                        Value::Color(_) | Value::CurrentColor => true,
+                        Value::Keyword(k) | Value::String(k) => canonical(k),
+                        _ => false,
+                    })
+            }
+            _ => false,
+        };
+    }
+
+    match value {
+        Value::Color(_) | Value::CurrentColor => true,
+        Value::Keyword(k) | Value::String(k) => canonical(k),
+        // Values with unresolved math/variables are validated at computed-value
+        // time (CSS Variables Level 1 § 2.2).
+        Value::Var { .. } => true,
+        _ => false,
+    }
+}
+
 /// Returns true if `value` is valid for `property_name` under W3C CSS grammar.
 pub fn is_valid_property_value(property_name: &str, value: &Value) -> bool {
-    let prop = property_name.to_ascii_lowercase();
-
     // Custom properties accept any non-empty CSS value
-    if prop.starts_with("--") {
+    if property_name.starts_with("--") {
         return true;
     }
 
@@ -90,6 +134,12 @@ pub fn is_valid_property_value(property_name: &str, value: &Value) -> bool {
     if value_contains_var(value) {
         return true;
     }
+
+    let prop: std::borrow::Cow<'_, str> = if property_name.bytes().any(|b| b.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(property_name.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(property_name)
+    };
 
     // NOTE: we deliberately do *not* reject declarations whose property name is
     // unknown to `CssPropertyId`. That registry is an optimisation, not the
@@ -104,16 +154,69 @@ pub fn is_valid_property_value(property_name: &str, value: &Value) -> bool {
         return true;
     }
 
-    match prop.as_str() {
+    // `<color>` properties: only actual color values are accepted. Without this
+    // guard any token that happened to parse as a generic value (`4`, `auto`,
+    // `10deg`) was accepted as a color.
+    if prop == "scrollbar-color" || crate::values::color::is_color_property(&prop) {
+        return is_valid_color_value(&prop, value);
+    }
+    if matches!(
+        prop.as_ref(),
+        "border-color" | "border-block-color" | "border-inline-color"
+    ) {
+        return match value {
+            Value::Color(_) | Value::CurrentColor => true,
+            Value::Keyword(k) | Value::String(k) => crate::values::color::is_valid_color_string(k),
+            Value::List(items) => {
+                (1..=4).contains(&items.len())
+                    && items.iter().all(|v| match v {
+                        Value::Color(_) | Value::CurrentColor => true,
+                        Value::Keyword(k) | Value::String(k) => {
+                            crate::values::color::is_valid_color_string(k)
+                        }
+                        _ => false,
+                    })
+            }
+            _ => false,
+        };
+    }
+
+    match prop.as_ref() {
         "all" => is_css_wide_keyword(value),
 
         "clear" => matches!(value, Value::Clear(_)),
         "float" => matches!(value, Value::Float(_)),
         "visibility" => matches!(value, Value::Visibility(_)),
+        "content-visibility" => match value {
+            Value::Keyword(k) | Value::String(k) => {
+                k.eq_ignore_ascii_case("visible")
+                    || k.eq_ignore_ascii_case("auto")
+                    || k.eq_ignore_ascii_case("hidden")
+            }
+            Value::BorderStyle(crate::values::BorderStyle::Hidden)
+            | Value::Overflow(
+                crate::values::Overflow::Visible
+                | crate::values::Overflow::Hidden
+                | crate::values::Overflow::Auto,
+            )
+            | Value::Visibility(
+                crate::values::Visibility::Visible | crate::values::Visibility::Hidden,
+            )
+            | Value::Length(Length::Auto) => true,
+            _ => false,
+        },
         "display" => matches!(value, Value::Display(_)),
         "position" => matches!(value, Value::Position(_)),
         "box-sizing" => matches!(value, Value::BoxSizing(_)),
-        "overflow" | "overflow-x" | "overflow-y" => matches!(value, Value::Overflow(_)),
+        "frame-sizing" => matches!(value, Value::FrameSizing(_)),
+        "overflow" => match value {
+            Value::Overflow(_) => true,
+            Value::List(items) => {
+                items.len() == 2 && items.iter().all(|v| matches!(v, Value::Overflow(_)))
+            }
+            _ => false,
+        },
+        "overflow-x" | "overflow-y" => matches!(value, Value::Overflow(_)),
 
         "width" | "min-width" | "height" | "min-height" => match value {
             Value::Length(len) => match len {
@@ -131,16 +234,20 @@ pub fn is_valid_property_value(property_name: &str, value: &Value) -> bool {
                 | Length::Vw(_)
                 | Length::Vh(_)
                 | Length::Vmin(_)
-                | Length::Vmax(_) => true,
+                | Length::Vmax(_)
+                | Length::Cqw(_)
+                | Length::Cqh(_)
+                | Length::Cqi(_)
+                | Length::Cqb(_)
+                | Length::Cqmin(_)
+                | Length::Cqmax(_) => true,
                 Length::Math(expr) => !expr.is_dimensionless_number(),
                 _ => false,
             },
             Value::AlignItems(crate::values::AlignItems::Stretch) => true,
             Value::Keyword(k)
-                if matches!(
-                    k.to_ascii_lowercase().as_str(),
-                    "stretch" | "-webkit-fill-available"
-                ) =>
+                if k.eq_ignore_ascii_case("stretch")
+                    || k.eq_ignore_ascii_case("-webkit-fill-available") =>
             {
                 true
             }
@@ -149,12 +256,10 @@ pub fn is_valid_property_value(property_name: &str, value: &Value) -> bool {
         },
 
         "max-width" | "max-height" => match value {
-            Value::Keyword(k) if k.eq_ignore_ascii_case("none") => true,
             Value::Keyword(k)
-                if matches!(
-                    k.to_ascii_lowercase().as_str(),
-                    "stretch" | "-webkit-fill-available"
-                ) =>
+                if k.eq_ignore_ascii_case("none")
+                    || k.eq_ignore_ascii_case("stretch")
+                    || k.eq_ignore_ascii_case("-webkit-fill-available") =>
             {
                 true
             }
@@ -172,7 +277,13 @@ pub fn is_valid_property_value(property_name: &str, value: &Value) -> bool {
                 | Length::Vw(_)
                 | Length::Vh(_)
                 | Length::Vmin(_)
-                | Length::Vmax(_) => true,
+                | Length::Vmax(_)
+                | Length::Cqw(_)
+                | Length::Cqh(_)
+                | Length::Cqi(_)
+                | Length::Cqb(_)
+                | Length::Cqmin(_)
+                | Length::Cqmax(_) => true,
                 Length::Math(expr) => !expr.is_dimensionless_number(),
                 _ => false, // Auto is invalid for max-width/max-height!
             },
@@ -310,7 +421,13 @@ pub fn is_valid_property_value(property_name: &str, value: &Value) -> bool {
                 | Length::Vw(_)
                 | Length::Vh(_)
                 | Length::Vmin(_)
-                | Length::Vmax(_) => true,
+                | Length::Vmax(_)
+                | Length::Cqw(_)
+                | Length::Cqh(_)
+                | Length::Cqi(_)
+                | Length::Cqb(_)
+                | Length::Cqmin(_)
+                | Length::Cqmax(_) => true,
                 _ => false,
             },
             Value::Number(n) if *n == 0.0 => true,
@@ -318,26 +435,31 @@ pub fn is_valid_property_value(property_name: &str, value: &Value) -> bool {
         },
 
         "overlay" => match value {
-            Value::Keyword(k) => matches!(k.to_ascii_lowercase().as_str(), "none" | "auto"),
+            Value::Keyword(k) => k.eq_ignore_ascii_case("none") || k.eq_ignore_ascii_case("auto"),
             Value::Length(Length::Auto) => true,
             _ => false,
         },
 
         "flex-direction" => match value {
             Value::FlexDirection(_) => true,
-            Value::Keyword(k) => matches!(
-                k.to_ascii_lowercase().as_str(),
-                "row" | "row-reverse" | "column" | "column-reverse"
-            ),
+            Value::Keyword(k) => {
+                k.eq_ignore_ascii_case("row")
+                    || k.eq_ignore_ascii_case("row-reverse")
+                    || k.eq_ignore_ascii_case("column")
+                    || k.eq_ignore_ascii_case("column-reverse")
+            }
             _ => false,
         },
 
         "flex-wrap" => match value {
             Value::FlexWrap(_) => true,
-            Value::Keyword(k) => matches!(
-                k.to_ascii_lowercase().as_str(),
-                "nowrap" | "wrap" | "wrap-reverse" | "balance" | "wrap-reverse balance"
-            ),
+            Value::Keyword(k) => {
+                k.eq_ignore_ascii_case("nowrap")
+                    || k.eq_ignore_ascii_case("wrap")
+                    || k.eq_ignore_ascii_case("wrap-reverse")
+                    || k.eq_ignore_ascii_case("balance")
+                    || k.eq_ignore_ascii_case("wrap-reverse balance")
+            }
             _ => false,
         },
 
@@ -347,6 +469,146 @@ pub fn is_valid_property_value(property_name: &str, value: &Value) -> bool {
             _ => false,
         },
 
+        "contain-intrinsic-width"
+        | "contain-intrinsic-height"
+        | "contain-intrinsic-inline-size"
+        | "contain-intrinsic-block-size" => parse_contain_intrinsic_single(value).is_some(),
+        "contain-intrinsic-size" => parse_contain_intrinsic_pair(value).is_some(),
+
+        "align-self" => matches!(value, Value::AlignSelf(_)),
+        "justify-self" => matches!(value, Value::JustifySelf(_)),
+        "place-self" => match value {
+            Value::List(list) if list.len() == 2 => {
+                matches!(list[0], Value::AlignSelf(_)) && matches!(list[1], Value::JustifySelf(_))
+            }
+            _ => false,
+        },
+
         _ => true,
+    }
+}
+
+fn is_valid_cis_length(v: &Value) -> Option<Length> {
+    match v {
+        Value::Number(n) if *n == 0.0 => Some(Length::Px(0.0)),
+        Value::Length(len) => match len {
+            Length::Px(px) if *px >= 0.0 => Some(*len),
+            Length::Em(n)
+            | Length::Ex(n)
+            | Length::Rem(n)
+            | Length::Vw(n)
+            | Length::Vh(n)
+            | Length::Vmin(n)
+            | Length::Vmax(n)
+            | Length::Cqw(n)
+            | Length::Cqh(n)
+            | Length::Cqi(n)
+            | Length::Cqb(n)
+            | Length::Cqmin(n)
+            | Length::Cqmax(n)
+                if *n >= 0.0 =>
+            {
+                Some(*len)
+            }
+            Length::Calc(_) => Some(*len),
+            Length::Math(expr) if !expr.is_dimensionless_number() => Some(*len),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn is_auto_tok(v: &Value) -> bool {
+    matches!(v, Value::Length(Length::Auto))
+        || matches!(v, Value::Keyword(k) | Value::String(k) if k.eq_ignore_ascii_case("auto"))
+}
+
+fn is_none_tok(v: &Value) -> bool {
+    matches!(v, Value::Keyword(k) | Value::String(k) if k.eq_ignore_ascii_case("none"))
+}
+
+fn consume_cis_item(slice: &[Value]) -> Option<((bool, Option<Length>), usize)> {
+    let first = slice.first()?;
+    if is_auto_tok(first) {
+        let second = slice.get(1)?;
+        if is_none_tok(second) {
+            return Some(((true, None), 2));
+        }
+        if let Some(len) = is_valid_cis_length(second) {
+            return Some(((true, Some(len)), 2));
+        }
+        return None;
+    }
+    if is_none_tok(first) {
+        return Some(((false, None), 1));
+    }
+    if let Some(len) = is_valid_cis_length(first) {
+        return Some(((false, Some(len)), 1));
+    }
+    None
+}
+
+/// Parses a single `contain-intrinsic-{width,height,inline-size,block-size}` value
+/// matching `none | [ auto? <length [0,∞]> ] | auto none`.
+pub(crate) fn parse_contain_intrinsic_single(value: &Value) -> Option<(bool, Option<Length>)> {
+    let items: std::borrow::Cow<'_, [Value]> = match value {
+        Value::List(l) => std::borrow::Cow::Borrowed(l.as_slice()),
+        single => std::borrow::Cow::Owned(vec![single.clone()]),
+    };
+    let (parsed, consumed) = consume_cis_item(&items)?;
+    if consumed == items.len() {
+        Some(parsed)
+    } else {
+        None
+    }
+}
+
+pub(crate) type ContainIntrinsicPair = ((bool, Option<Length>), (bool, Option<Length>));
+
+/// Parses a `contain-intrinsic-size` shorthand value (`<longhand>{1,2}`).
+pub(crate) fn parse_contain_intrinsic_pair(value: &Value) -> Option<ContainIntrinsicPair> {
+    let items: &[Value] = match value {
+        Value::List(l) => l.as_slice(),
+        single => std::slice::from_ref(single),
+    };
+    let (first, c1) = consume_cis_item(items)?;
+    if c1 == items.len() {
+        return Some((first, first));
+    }
+    let (second, c2) = consume_cis_item(&items[c1..])?;
+    if c1 + c2 == items.len() {
+        Some((first, second))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::values::Value;
+    use mango_core::Color;
+
+    #[test]
+    fn color_longhands_reject_non_colors() {
+        for bad in ["4", "auto", "top", "current-Color"] {
+            let decls = crate::parse_declaration_list(&format!("color: {bad}"));
+            assert!(decls.is_empty(), "color: {bad} should be rejected");
+        }
+    }
+
+    #[test]
+    fn border_color_shorthand_accepts_one_to_four_colors() {
+        let two = Value::List(vec![
+            Value::Color(Color::rgb(255, 0, 0)),
+            Value::Color(Color::rgb(0, 0, 255)),
+        ]);
+        assert!(is_valid_property_value("border-color", &two));
+        let invalid = Value::List(vec![Value::Color(Color::rgb(1, 2, 3)), Value::Number(4.0)]);
+        assert!(!is_valid_property_value("border-color", &invalid));
+        assert!(is_valid_property_value(
+            "scrollbar-color",
+            &Value::Keyword("auto".into())
+        ));
     }
 }

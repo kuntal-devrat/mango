@@ -3,8 +3,9 @@ use crate::parser::declarations::gradient::{parse_gradient_fn, token_to_string};
 use crate::parser::declarations::value::parse_value_from_tokens;
 use crate::tokenizer::Token;
 use crate::values::{
-    BackgroundAttachment, BackgroundClip, BlendMode, BorderImage, BorderImageRepeat, ClipPath,
-    ClipRect, FilterFunction, Isolation, Length, MaskComposite, MaskMode, TextShadow, Value,
+    BackgroundAttachment, BackgroundClip, BackgroundOrigin, BlendMode, BorderImage,
+    BorderImageRepeat, BorderShape, ClipPath, ClipRect, CornerShape, FilterFunction, GeometryBox,
+    Isolation, Length, MaskComposite, MaskMode, TextShadow, Value,
 };
 
 /// Tries to parse `text-shadow: offset-x offset-y blur? color?` from token slice,
@@ -126,28 +127,35 @@ pub fn try_parse_filter_list(tokens: &[Token]) -> Option<Value> {
         let fn_name = remaining[..paren].trim().to_ascii_lowercase();
         let args_start = paren + 1;
         let mut depth = 1;
-        let mut end = args_start;
+        let mut end = None;
         for (i, ch) in remaining[args_start..].char_indices() {
             match ch {
                 '(' => depth += 1,
                 ')' => {
                     depth -= 1;
                     if depth == 0 {
-                        end = args_start + i;
+                        end = Some(args_start + i);
                         break;
                     }
                 }
                 _ => {}
             }
         }
-        let arg = remaining[args_start..end]
+        let (raw_args, rest) = match end {
+            Some(close_pos) => (
+                &remaining[args_start..close_pos],
+                &remaining[close_pos + 1..],
+            ),
+            None => (&remaining[args_start..], ""),
+        };
+        let arg = raw_args
             .trim()
             .trim_end_matches("px")
             .trim_end_matches('%')
             .trim_end_matches("deg");
         let val: f32 = arg.parse().unwrap_or(0.0);
         let norm = |v: f32, is_pct: bool| -> f32 {
-            if is_pct || remaining[args_start..end].contains('%') {
+            if is_pct || raw_args.contains('%') {
                 v / 100.0
             } else {
                 v
@@ -164,7 +172,7 @@ pub fn try_parse_filter_list(tokens: &[Token]) -> Option<Value> {
             "hue-rotate" => Some(FilterFunction::HueRotate(val)),
             "invert" => Some(FilterFunction::Invert(norm(val, false))),
             "drop-shadow" => {
-                let parts = split_shadow_args(remaining[args_start..end].trim());
+                let parts = split_shadow_args(raw_args.trim());
                 let parse_px = |s: &str| -> Option<f32> {
                     let s = s.trim();
                     if let Some(num) = s.strip_suffix("px") {
@@ -211,7 +219,7 @@ pub fn try_parse_filter_list(tokens: &[Token]) -> Option<Value> {
         } {
             funcs.push(f);
         }
-        remaining = remaining[end + 1..].trim_start_matches(|c: char| c.is_ascii_whitespace());
+        remaining = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
     }
     if funcs.is_empty() {
         return None;
@@ -276,6 +284,33 @@ pub fn try_parse_clip(tokens: &[Token]) -> Option<Value> {
 
 /// Tries to parse `clip-path` (e.g. `none`, `url(...)`, `circle(...)`, `ellipse(...)`, `inset(...)`, `polygon(...)`).
 pub fn try_parse_clip_path(tokens: &[Token]) -> Option<Value> {
+    let items = split_top_level_items(tokens);
+    if items.len() == 2 {
+        let mut shape_opt = None;
+        let mut box_opt = None;
+        for item in &items {
+            if let Some(gb) = GeometryBox::parse(item) {
+                if box_opt.is_none() {
+                    box_opt = Some(gb);
+                }
+            } else {
+                let sub = crate::tokenizer::CssTokenizer::tokenize(item);
+                if let Some(Value::ClipPath(cp)) = try_parse_clip_path_shape(&sub) {
+                    shape_opt = Some(cp);
+                }
+            }
+        }
+        if let (Some(cp), Some(gb)) = (shape_opt, box_opt) {
+            return Some(Value::List(vec![
+                Value::ClipPath(cp),
+                Value::Keyword(gb.to_css_string().to_string()),
+            ]));
+        }
+    }
+    try_parse_clip_path_shape(tokens)
+}
+
+fn try_parse_clip_path_shape(tokens: &[Token]) -> Option<Value> {
     let text: String = tokens.iter().map(token_to_string).collect();
     let trimmed = text.trim();
     let lower = trimmed.to_ascii_lowercase();
@@ -525,9 +560,151 @@ pub fn try_parse_background_clip(tokens: &[Token]) -> Option<Value> {
     let groups = split_commas(tokens);
     let mut list = Vec::new();
     for g in groups {
-        let text: String = g.iter().map(token_to_string).collect();
+        let parts: Vec<String> = g.iter().map(token_to_string).collect();
+        let text = parts.join(" ");
         if let Some(c) = BackgroundClip::parse(&text) {
             list.push(Value::BackgroundClip(c));
+        }
+    }
+    if list.is_empty() {
+        None
+    } else if list.len() == 1 {
+        Some(list.remove(0))
+    } else {
+        Some(Value::List(list))
+    }
+}
+
+/// Splits top-level whitespace-separated items while keeping parenthesized calls intact.
+fn split_top_level_items(tokens: &[Token]) -> Vec<String> {
+    let mut items = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0i32;
+    for tok in tokens {
+        match tok {
+            Token::OpenParen => {
+                depth += 1;
+                current.push('(');
+            }
+            Token::CloseParen => {
+                depth -= 1;
+                current.push(')');
+            }
+            Token::Whitespace | Token::Comment(_) => {
+                if depth > 0 {
+                    if !current.ends_with(' ') && !current.ends_with('(') {
+                        current.push(' ');
+                    }
+                } else {
+                    let trimmed = current.trim();
+                    if !trimmed.is_empty() {
+                        items.push(trimmed.to_string());
+                        current.clear();
+                    }
+                }
+            }
+            _ => current.push_str(&token_to_string(tok)),
+        }
+    }
+    let trimmed = current.trim();
+    if !trimmed.is_empty() {
+        items.push(trimmed.to_string());
+    }
+    items
+}
+
+/// Tries to parse `corner-shape` or `corner-*-shape` (`round | squircle | bevel | scoop | notch | superellipse(K)`).
+pub fn try_parse_corner_shape(tokens: &[Token]) -> Option<Value> {
+    let items = split_top_level_items(tokens);
+    if items.is_empty() || items.len() > 4 {
+        return None;
+    }
+    let mut shapes = Vec::with_capacity(items.len());
+    for item in items {
+        shapes.push(Value::CornerShape(CornerShape::parse(&item)?));
+    }
+    if shapes.len() == 1 {
+        Some(shapes.remove(0))
+    } else {
+        Some(Value::List(shapes))
+    }
+}
+
+/// Tries to parse `border-shape: none | <basic-shape> <geometry-box>? [ <basic-shape> <geometry-box>? ]?`.
+pub fn try_parse_border_shape(tokens: &[Token]) -> Option<Value> {
+    let items = split_top_level_items(tokens);
+    if items.is_empty() {
+        return None;
+    }
+    if items.len() == 1 && items[0].eq_ignore_ascii_case("none") {
+        return Some(Value::Keyword("none".to_string()));
+    }
+
+    let parse_shape_item = |s: &str| -> Option<ClipPath> {
+        let fake_tokens = crate::tokenizer::CssTokenizer::tokenize(s);
+        match try_parse_clip_path(&fake_tokens) {
+            Some(Value::ClipPath(cp)) if !matches!(cp, ClipPath::None | ClipPath::Url(_)) => {
+                Some(cp)
+            }
+            _ => None,
+        }
+    };
+
+    let mut pairs: Vec<(Option<ClipPath>, Option<GeometryBox>)> = Vec::new();
+    for item in &items {
+        if let Some(cp) = parse_shape_item(item) {
+            if let Some(last) = pairs.last_mut()
+                && last.0.is_none()
+            {
+                last.0 = Some(cp);
+            } else {
+                pairs.push((Some(cp), None));
+            }
+        } else {
+            let gb = GeometryBox::parse(item)?;
+            if let Some(last) = pairs.last_mut()
+                && last.1.is_none()
+            {
+                last.1 = Some(gb);
+            } else {
+                pairs.push((None, Some(gb)));
+            }
+        }
+    }
+
+    if pairs.is_empty() || pairs.len() > 2 {
+        return None;
+    }
+    let outer = pairs[0].0.clone()?;
+    if pairs.len() == 1 {
+        let outer_box = pairs[0].1.unwrap_or(GeometryBox::HalfBorderBox);
+        Some(Value::BorderShape(Box::new(BorderShape {
+            outer,
+            outer_box,
+            inner: None,
+            inner_box: GeometryBox::BorderBox,
+        })))
+    } else {
+        let inner = pairs[1].0.clone()?;
+        let outer_box = pairs[0].1.unwrap_or(GeometryBox::BorderBox);
+        let inner_box = pairs[1].1.unwrap_or(GeometryBox::BorderBox);
+        Some(Value::BorderShape(Box::new(BorderShape {
+            outer,
+            outer_box,
+            inner: Some(inner),
+            inner_box,
+        })))
+    }
+}
+
+/// Tries to parse `background-origin` (single or comma-separated list).
+pub fn try_parse_background_origin(tokens: &[Token]) -> Option<Value> {
+    let groups = split_commas(tokens);
+    let mut list = Vec::new();
+    for g in groups {
+        let text: String = g.iter().map(token_to_string).collect();
+        if let Some(c) = BackgroundOrigin::parse(&text) {
+            list.push(Value::BackgroundOrigin(c));
         }
     }
     if list.is_empty() {

@@ -28,6 +28,19 @@
     }
     try { globalThis._bumpDOMVersion = _bumpDOMVersion; } catch(e) {}
 
+    if (typeof globalThis._htmlCollectionInstances === 'undefined') {
+        globalThis._htmlCollectionInstances = (typeof WeakSet !== 'undefined') ? new WeakSet() : null;
+    }
+
+    function _isArrayIndex(prop) {
+        if (typeof prop === 'number') {
+            return Number.isInteger(prop) && prop >= 0 && prop < 4294967295;
+        }
+        if (typeof prop !== 'string') return false;
+        var idx = Number(prop);
+        return Number.isInteger(idx) && idx >= 0 && idx < 4294967295 && String(idx) === prop;
+    }
+
     function _createHTMLCollection(getItemsFn) {
         var proto = (typeof globalThis.HTMLCollection !== 'undefined') ? globalThis.HTMLCollection.prototype : Object.prototype;
         var base = Object.create(proto);
@@ -60,22 +73,23 @@
         };
         base[Symbol.toStringTag] = 'HTMLCollection';
 
-        return new Proxy(base, {
+        var proxy = new Proxy(base, {
             get: function(target, prop, receiver) {
+                if (prop === 'length') {
+                    if (receiver !== proxy) {
+                        throw new TypeError("Failed to read the 'length' property from 'HTMLCollection': Illegal invocation");
+                    }
+                    return getItems().length;
+                }
                 var desc = Object.getOwnPropertyDescriptor(target, prop);
                 if (desc) {
                     if (desc.get) return desc.get.call(receiver);
                     if ('value' in desc) return desc.value;
                 }
-                if (prop === 'length') {
-                    return getItems().length;
-                }
                 var items = getItems();
-                if (typeof prop === 'string') {
+                if (_isArrayIndex(prop)) {
                     var idx = Number(prop);
-                    if (Number.isInteger(idx) && idx >= 0 && String(idx) === prop) {
-                        return items[idx];
-                    }
+                    return items[idx];
                 }
                 if (prop in target) {
                     return target[prop];
@@ -87,23 +101,64 @@
                 return undefined;
             },
             set: function(target, prop, value, receiver) {
-                if (typeof prop === 'string') {
-                    var idx = Number(prop);
-                    if (Number.isInteger(idx) && idx >= 0 && String(idx) === prop) {
-                        return false;
-                    }
+                if (receiver !== proxy) {
+                    Object.defineProperty(receiver, prop, {
+                        value: value,
+                        writable: true,
+                        enumerable: true,
+                        configurable: true
+                    });
+                    return true;
+                }
+                if (_isArrayIndex(prop)) {
+                    return false;
+                }
+                var items = getItems();
+                if (!cachedNamed) cachedNamed = _getNamedMap(items);
+                if (typeof prop === 'string' && cachedNamed.map.hasOwnProperty(prop) && !Object.prototype.hasOwnProperty.call(target, prop)) {
+                    return false;
                 }
                 target[prop] = value;
+                return true;
+            },
+            defineProperty: function(target, prop, desc) {
+                if (_isArrayIndex(prop)) {
+                    return false;
+                }
+                var items = getItems();
+                if (!cachedNamed) cachedNamed = _getNamedMap(items);
+                if (typeof prop === 'string' && cachedNamed.map.hasOwnProperty(prop) && !Object.prototype.hasOwnProperty.call(target, prop)) {
+                    return false;
+                }
+                return Reflect.defineProperty(target, prop, desc);
+            },
+            deleteProperty: function(target, prop) {
+                var items = getItems();
+                if (_isArrayIndex(prop)) {
+                    var idx = Number(prop);
+                    if (idx < items.length) {
+                        return false;
+                    }
+                    return true;
+                }
+                if (Object.prototype.hasOwnProperty.call(target, prop)) {
+                    return delete target[prop];
+                }
+                if (!cachedNamed) cachedNamed = _getNamedMap(items);
+                if (typeof prop === 'string' && cachedNamed.map.hasOwnProperty(prop)) {
+                    return false;
+                }
                 return true;
             },
             has: function(target, prop) {
                 var items = getItems();
                 if (prop === 'length') return true;
-                if (typeof prop === 'string') {
+                if (_isArrayIndex(prop)) {
                     var idx = Number(prop);
-                    if (Number.isInteger(idx) && idx >= 0 && String(idx) === prop) {
-                        return idx < items.length;
-                    }
+                    return idx < items.length;
+                }
+                if (Object.prototype.hasOwnProperty.call(target, prop)) return true;
+                if (typeof prop === 'string') {
                     if (!cachedNamed) cachedNamed = _getNamedMap(items);
                     if (cachedNamed.map.hasOwnProperty(prop)) return true;
                 }
@@ -132,22 +187,28 @@
                 if (prop === 'length') {
                     return { value: items.length, writable: false, enumerable: false, configurable: true };
                 }
-                if (typeof prop === 'string') {
+                if (_isArrayIndex(prop)) {
                     var idx = Number(prop);
-                    if (Number.isInteger(idx) && idx >= 0 && String(idx) === prop) {
-                        if (idx < items.length) {
-                            return { value: items[idx], writable: false, enumerable: true, configurable: true };
-                        }
-                        return undefined;
+                    if (idx < items.length) {
+                        return { value: items[idx], writable: false, enumerable: true, configurable: true };
                     }
+                    return undefined;
+                }
+                if (typeof prop === 'string') {
                     if (!cachedNamed) cachedNamed = _getNamedMap(items);
                     if (cachedNamed.map.hasOwnProperty(prop)) {
                         return { value: cachedNamed.map[prop], writable: false, enumerable: false, configurable: true };
                     }
                 }
-                return Object.getOwnPropertyDescriptor(target, prop);
+                return undefined;
             }
         });
+
+        if (globalThis._htmlCollectionInstances) {
+            globalThis._htmlCollectionInstances.add(proxy);
+            globalThis._htmlCollectionInstances.add(base);
+        }
+        return proxy;
     }
     try { globalThis._createHTMLCollection = _createHTMLCollection; } catch(e) {}
 

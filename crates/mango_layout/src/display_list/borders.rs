@@ -1,10 +1,75 @@
 use mango_core::Rect;
 use mango_css::computed::ComputedStyle;
-use mango_paint::{BorderWidths, DisplayCommand, DisplayList};
+use mango_css::values::{BorderStyle, CornerShape};
+use mango_paint::{BorderClipGeometry, BorderWidths, DisplayCommand, DisplayList};
 
 use crate::box_tree::LayoutBox;
 
 use super::types::{apply_opacity, lookup_image_cached};
+
+pub(crate) fn build_border_clip_geometry(
+    box_node: &LayoutBox,
+    s: &ComputedStyle,
+    border_box: Rect,
+    pad_box: Rect,
+    content_box: Rect,
+) -> BorderClipGeometry {
+    let dx = border_box.x() - box_node.dimensions.border_box().x();
+    let dy = border_box.y() - box_node.dimensions.border_box().y();
+    let orig_margin = box_node.dimensions.margin_box();
+    let margin_box = Rect::new(
+        orig_margin.x() + dx,
+        orig_margin.y() + dy,
+        orig_margin.width(),
+        orig_margin.height(),
+    );
+    BorderClipGeometry {
+        border_box,
+        padding_box: pad_box,
+        content_box,
+        margin_box,
+        widths: BorderWidths {
+            top: box_node.dimensions.border.top,
+            right: box_node.dimensions.border.right,
+            bottom: box_node.dimensions.border.bottom,
+            left: box_node.dimensions.border.left,
+        },
+        radii: if s.has_border_radius() {
+            s.border_radius_with_size(border_box.width(), border_box.height())
+        } else {
+            [0.0; 4]
+        },
+        styles: [
+            s.border_top_style,
+            s.border_right_style,
+            s.border_bottom_style,
+            s.border_left_style,
+        ],
+        corner_shapes: s.corner_shape(),
+        border_shape: s.border_shape().cloned(),
+    }
+}
+
+pub(crate) fn geometry_has_non_default_shape_or_style(g: &BorderClipGeometry) -> bool {
+    g.border_shape.is_some()
+        || g.corner_shapes
+            .iter()
+            .any(|c| !matches!(c, CornerShape::Round))
+        || [
+            (g.widths.top, g.styles[0]),
+            (g.widths.right, g.styles[1]),
+            (g.widths.bottom, g.styles[2]),
+            (g.widths.left, g.styles[3]),
+        ]
+        .iter()
+        .any(|&(w, st)| {
+            w > 0.0
+                && !matches!(
+                    st,
+                    BorderStyle::None | BorderStyle::Hidden | BorderStyle::Solid
+                )
+        })
+}
 
 pub(crate) fn paint_borders(
     box_node: &LayoutBox,
@@ -23,6 +88,10 @@ pub(crate) fn paint_borders(
         };
 
         let has_borders = s.border_image.is_some()
+            || s.border_shape().is_some_and(|bs| {
+                bs.inner.is_some()
+                    && !matches!(s.border_top_style, BorderStyle::None | BorderStyle::Hidden)
+            })
             || widths.top > 0.0
             || widths.right > 0.0
             || widths.bottom > 0.0
@@ -78,99 +147,132 @@ pub(crate) fn paint_borders(
                 let s_left_color = apply_opacity(s.border_left_color, opacity);
 
                 let has_radii = s.has_border_radius();
-                let same_colors = s_top_color == s_right_color
-                    && s_top_color == s_bottom_color
-                    && s_top_color == s_left_color;
-
-                if has_radii || same_colors {
-                    let border_color = if widths.top > 0.0 {
-                        s_top_color
-                    } else if widths.bottom > 0.0 {
-                        s_bottom_color
-                    } else if widths.left > 0.0 {
-                        s_left_color
-                    } else {
-                        s_right_color
-                    };
-                    if border_color.a > 0 {
-                        let border_radii = if has_radii {
-                            s.border_radius_with_size(border_box.width(), border_box.height())
-                        } else {
-                            [0.0; 4]
-                        };
-                        list.push(DisplayCommand::DrawBorder {
-                            rect: border_box,
-                            color: border_color,
-                            widths,
-                            radii: border_radii,
-                        });
-                    }
+                let pad_box = Rect::new(
+                    border_box.x() + widths.left,
+                    border_box.y() + widths.top,
+                    (border_box.width() - widths.left - widths.right).max(0.0),
+                    (border_box.height() - widths.top - widths.bottom).max(0.0),
+                );
+                let content_box = Rect::new(
+                    pad_box.x() + box_node.dimensions.padding.left,
+                    pad_box.y() + box_node.dimensions.padding.top,
+                    (pad_box.width()
+                        - box_node.dimensions.padding.left
+                        - box_node.dimensions.padding.right)
+                        .max(0.0),
+                    (pad_box.height()
+                        - box_node.dimensions.padding.top
+                        - box_node.dimensions.padding.bottom)
+                        .max(0.0),
+                );
+                let geom =
+                    build_border_clip_geometry(box_node, s, border_box, pad_box, content_box);
+                let styled_active = geometry_has_non_default_shape_or_style(&geom);
+                let any_visible_color = s_top_color.a > 0
+                    || s_right_color.a > 0
+                    || s_bottom_color.a > 0
+                    || s_left_color.a > 0;
+                if styled_active && any_visible_color {
+                    list.push(DisplayCommand::DrawStyledBorder {
+                        geometry: Box::new(geom),
+                        color: s_top_color,
+                        side_colors: [s_top_color, s_right_color, s_bottom_color, s_left_color],
+                    });
                 } else {
-                    // Rectangular borders with distinct side colors: emit per-side DrawBorder.
-                    // If the element has zero (or near-zero) content dimensions, borders form CSS triangles
-                    // meeting at the apex; preserve adjacent widths so the triangle slope can be rasterized.
-                    let is_zero_content = box_node.dimensions.content.size.width <= 0.5
-                        && box_node.dimensions.content.size.height <= 0.5;
+                    let same_colors = s_top_color == s_right_color
+                        && s_top_color == s_bottom_color
+                        && s_top_color == s_left_color;
 
-                    if widths.top > 0.0
-                        && s.border_top_style != mango_css::values::BorderStyle::None
-                    {
-                        list.push(DisplayCommand::DrawBorder {
-                            rect: border_box,
-                            color: s_top_color,
-                            widths: BorderWidths {
-                                top: widths.top,
-                                right: if is_zero_content { widths.right } else { 0.0 },
-                                bottom: 0.0,
-                                left: if is_zero_content { widths.left } else { 0.0 },
-                            },
-                            radii: [0.0; 4],
-                        });
-                    }
-                    if widths.right > 0.0
-                        && s.border_right_style != mango_css::values::BorderStyle::None
-                    {
-                        list.push(DisplayCommand::DrawBorder {
-                            rect: border_box,
-                            color: s_right_color,
-                            widths: BorderWidths {
-                                top: if is_zero_content { widths.top } else { 0.0 },
-                                right: widths.right,
-                                bottom: if is_zero_content { widths.bottom } else { 0.0 },
-                                left: 0.0,
-                            },
-                            radii: [0.0; 4],
-                        });
-                    }
-                    if widths.bottom > 0.0
-                        && s.border_bottom_style != mango_css::values::BorderStyle::None
-                    {
-                        list.push(DisplayCommand::DrawBorder {
-                            rect: border_box,
-                            color: s_bottom_color,
-                            widths: BorderWidths {
-                                top: 0.0,
-                                right: if is_zero_content { widths.right } else { 0.0 },
-                                bottom: widths.bottom,
-                                left: if is_zero_content { widths.left } else { 0.0 },
-                            },
-                            radii: [0.0; 4],
-                        });
-                    }
-                    if widths.left > 0.0
-                        && s.border_left_style != mango_css::values::BorderStyle::None
-                    {
-                        list.push(DisplayCommand::DrawBorder {
-                            rect: border_box,
-                            color: s_left_color,
-                            widths: BorderWidths {
-                                top: if is_zero_content { widths.top } else { 0.0 },
-                                right: 0.0,
-                                bottom: if is_zero_content { widths.bottom } else { 0.0 },
-                                left: widths.left,
-                            },
-                            radii: [0.0; 4],
-                        });
+                    if has_radii || same_colors {
+                        let border_color = if widths.top > 0.0 {
+                            s_top_color
+                        } else if widths.bottom > 0.0 {
+                            s_bottom_color
+                        } else if widths.left > 0.0 {
+                            s_left_color
+                        } else {
+                            s_right_color
+                        };
+                        if border_color.a > 0 {
+                            let border_radii = if has_radii {
+                                s.border_radius_with_size(border_box.width(), border_box.height())
+                            } else {
+                                [0.0; 4]
+                            };
+                            list.push(DisplayCommand::DrawBorder {
+                                rect: border_box,
+                                color: border_color,
+                                widths,
+                                radii: border_radii,
+                            });
+                        }
+                    } else {
+                        // Rectangular borders with distinct side colors: emit per-side DrawBorder.
+                        // If the element has zero (or near-zero) content dimensions, borders form CSS triangles
+                        // meeting at the apex; preserve adjacent widths so the triangle slope can be rasterized.
+                        let is_zero_content = box_node.dimensions.content.size.width <= 0.5
+                            && box_node.dimensions.content.size.height <= 0.5;
+
+                        if widths.top > 0.0
+                            && s.border_top_style != mango_css::values::BorderStyle::None
+                        {
+                            list.push(DisplayCommand::DrawBorder {
+                                rect: border_box,
+                                color: s_top_color,
+                                widths: BorderWidths {
+                                    top: widths.top,
+                                    right: if is_zero_content { widths.right } else { 0.0 },
+                                    bottom: 0.0,
+                                    left: if is_zero_content { widths.left } else { 0.0 },
+                                },
+                                radii: [0.0; 4],
+                            });
+                        }
+                        if widths.right > 0.0
+                            && s.border_right_style != mango_css::values::BorderStyle::None
+                        {
+                            list.push(DisplayCommand::DrawBorder {
+                                rect: border_box,
+                                color: s_right_color,
+                                widths: BorderWidths {
+                                    top: if is_zero_content { widths.top } else { 0.0 },
+                                    right: widths.right,
+                                    bottom: if is_zero_content { widths.bottom } else { 0.0 },
+                                    left: 0.0,
+                                },
+                                radii: [0.0; 4],
+                            });
+                        }
+                        if widths.bottom > 0.0
+                            && s.border_bottom_style != mango_css::values::BorderStyle::None
+                        {
+                            list.push(DisplayCommand::DrawBorder {
+                                rect: border_box,
+                                color: s_bottom_color,
+                                widths: BorderWidths {
+                                    top: 0.0,
+                                    right: if is_zero_content { widths.right } else { 0.0 },
+                                    bottom: widths.bottom,
+                                    left: if is_zero_content { widths.left } else { 0.0 },
+                                },
+                                radii: [0.0; 4],
+                            });
+                        }
+                        if widths.left > 0.0
+                            && s.border_left_style != mango_css::values::BorderStyle::None
+                        {
+                            list.push(DisplayCommand::DrawBorder {
+                                rect: border_box,
+                                color: s_left_color,
+                                widths: BorderWidths {
+                                    top: if is_zero_content { widths.top } else { 0.0 },
+                                    right: 0.0,
+                                    bottom: if is_zero_content { widths.bottom } else { 0.0 },
+                                    left: widths.left,
+                                },
+                                radii: [0.0; 4],
+                            });
+                        }
                     }
                 }
             }

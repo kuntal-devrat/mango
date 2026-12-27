@@ -3,8 +3,8 @@
 
 use super::super::*;
 use super::{attr, hit_control};
-use mango_platform::input::{KeyEvent, KeyState, MangoKey, Modifiers, MouseButton};
 use mango_paint::DisplayCommand;
+use mango_platform::input::{KeyEvent, KeyState, MangoKey, Modifiers, MouseButton};
 
 #[test]
 fn test_google_search_textarea_caret_and_dynamic_value() {
@@ -632,6 +632,45 @@ fn test_google_search_bar_elevation_rounded_clip_and_100dvh_layout() {
 }
 
 #[test]
+fn test_indic_word_widths() {
+    let fm = mango_render::font_manager();
+    let words = [
+        "Google offered in: ",
+        "हिन्दी",
+        "বাংলা",
+        "తెలుగు",
+        "मराठी",
+        "தமிழ்",
+        "ગુજરાતી",
+        "ಕನ್ನಡ",
+        "മലയാളം",
+        "ਪੰਜਾਬੀ",
+    ];
+    let mut total_w = 0.0;
+    for w in words {
+        let (width, height) = fm.measure_text(
+            w,
+            13.0,
+            mango_render::FontWeight::Regular,
+            mango_render::FontFamily::SansSerif,
+        );
+        assert!(
+            width > 15.0,
+            "Word {w} width must be non-zero and measured, got {width}"
+        );
+        assert!(
+            height > 10.0,
+            "Word {w} height must be positive, got {height}"
+        );
+        total_w += width;
+    }
+    assert!(
+        total_w > 350.0,
+        "Multilingual total width must be >= 350px, got {total_w}"
+    );
+}
+
+#[test]
 fn test_google_offered_in_multilingual_script_measurement_and_rendering() {
     let text = "Google offered in: हिन्दी বাংলা తెలుగు मराठी தமிழ் ગુજરાતી ಕನ್ನಡ മലയാളം ਪੰਜਾਬੀ";
     let fm = mango_render::font_manager();
@@ -700,4 +739,91 @@ fn test_omnibox_url_clipping_bounds() {
     }
     assert!(has_push_clip, "Omnibox text must be bounded by PushClip");
     assert!(has_pop_clip, "Omnibox text must terminate with PopClip");
+}
+
+#[test]
+fn test_google_autofocus_on_load() {
+    let mut browser = BrowserChrome::new(1024, 768);
+    let html = r#"
+        <!DOCTYPE html>
+        <html>
+        <head><title>Google</title></head>
+        <body>
+            <form action="/search" method="GET">
+                <textarea name="q" class="gLFyf" autofocus=""></textarea>
+                <input type="submit" value="Google Search" />
+            </form>
+        </body>
+        </html>
+    "#;
+    browser.load_html(html.to_string(), "https://www.google.com/".to_string());
+    assert!(
+        browser.focused_control.is_some(),
+        "Textarea with autofocus must be focused automatically on page load"
+    );
+}
+
+#[test]
+fn test_form_submit_prevent_default() {
+    let mut browser = BrowserChrome::new(1024, 768);
+    let html = r#"
+        <!DOCTYPE html>
+        <html>
+        <body>
+            <form id="f1" action="/search" method="GET">
+                <input id="q" name="q" value="" />
+                <button id="btn" type="submit">Submit</button>
+            </form>
+            <script>
+                document.getElementById('f1').addEventListener('submit', function(e) {
+                    if (!document.getElementById('q').value) {
+                        e.preventDefault();
+                    }
+                });
+            </script>
+        </body>
+        </html>
+    "#;
+    browser.load_html(html.to_string(), "https://www.google.com/".to_string());
+    let doc = browser.active_document();
+    let btn_id = doc.get_element_by_id("btn").expect("btn found");
+    let old_address = browser.address_text.clone();
+    browser.submit_form(btn_id);
+    assert_eq!(
+        browser.address_text, old_address,
+        "Form submission must be prevented when submit event listener calls preventDefault"
+    );
+}
+
+#[test]
+fn test_chromium_botguard_fingerprint_parity() {
+    let mut browser = BrowserChrome::new(1024, 768);
+    browser.load_html(
+        "<html><body></body></html>".to_string(),
+        "https://www.google.com/".to_string(),
+    );
+    let rt = browser.js_runtime.as_mut().expect("js runtime");
+
+    // navigator.userAgent does not contain custom scraper strings like Mango
+    let ua = rt.eval("navigator.userAgent").unwrap();
+    assert!(ua.contains("Chrome/131.0.0.0"));
+    assert!(!ua.contains("Mango"));
+
+    // navigator.webdriver is false
+    let webdriver = rt.eval("navigator.webdriver").unwrap();
+    assert_eq!(webdriver, "false");
+
+    // navigator.pdfViewerEnabled is true
+    let pdf = rt.eval("navigator.pdfViewerEnabled").unwrap();
+    assert_eq!(pdf, "true");
+
+    // window.chrome exists with loadTimes and runtime
+    let has_chrome = rt
+        .eval("typeof window.chrome === 'object' && typeof window.chrome.loadTimes === 'function'")
+        .unwrap();
+    assert_eq!(has_chrome, "true");
+
+    // navigator.userAgentData brands match Chrome 131
+    let brands = rt.eval("navigator.userAgentData.brands.some(b => b.brand === 'Google Chrome' && b.version === '131')").unwrap();
+    assert_eq!(brands, "true");
 }

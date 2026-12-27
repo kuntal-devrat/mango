@@ -253,3 +253,52 @@ fn test_label_activation_and_checked_pseudo_selector() {
         "Dropdown content must be displayed when checkbox is checked via label click"
     );
 }
+
+#[test]
+fn test_clip_text_animated_text_finishes_and_renders() {
+    let mut browser = BrowserChrome::new(800, 600);
+    let html = r#"<!doctype html>
+<html class="reftest-wait">
+<style>
+  .text {
+    background-color: DeepPink;
+    background-clip: text;
+    font-size: 50px;
+    font-family: sans-serif;
+    font-weight: 600;
+    color: transparent;
+  }
+  .text p {
+    animation: fade-in 0.1s both;
+  }
+  @keyframes fade-in {
+    from { opacity: 0; }
+  }
+</style>
+<div class="text"><p>Text</p></div>
+<script>
+  const [animation] = document.querySelector(".text p").getAnimations();
+  animation.finished.then(() => {
+    document.documentElement.classList.remove("reftest-wait");
+  });
+</script>
+</html>"#;
+    browser.load_html(html.to_string(), "https://example.com/".to_string());
+    for _ in 0..15 {
+        let _ = browser.tick_animations(16.0);
+        let _ = browser.tick_js();
+        let _ = browser.flush_pending_layout();
+    }
+    let dl = browser.build_display_list((800, 600));
+    let has_text = dl.iter().any(|cmd| {
+        matches!(
+            cmd,
+            mango_render::display_list::DisplayCommand::DrawText { text, font_size, .. }
+                if text.as_str() == "Text" && (*font_size - 50.0).abs() < 1.0
+        )
+    });
+    assert!(
+        has_text,
+        "Display list must draw 'Text' after animation finishes"
+    );
+}

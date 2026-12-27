@@ -18,7 +18,10 @@ pub fn layout_flex_item(
     let c_disp = child.style.as_ref().map(|s| s.display);
     if matches!(c_disp, Some(Display::Flex) | Some(Display::InlineFlex)) {
         crate::flex_flow::layout_flex(child, item_cb, float_ctx);
-    } else if matches!(c_disp, Some(Display::Grid) | Some(Display::InlineGrid)) {
+    } else if matches!(
+        c_disp,
+        Some(Display::Grid | Display::InlineGrid | Display::GridLanes | Display::InlineGridLanes)
+    ) {
         crate::grid_flow::layout_grid(child, item_cb, float_ctx);
     } else if matches!(c_disp, Some(Display::Table)) || child.tag_name.as_deref() == Some("table") {
         child.is_independent_formatting_context = true;
@@ -63,7 +66,12 @@ pub fn layout_flex_item(
         let child_disp = child.style.as_ref().map(|s| s.display);
         if matches!(child_disp, Some(Display::Flex) | Some(Display::InlineFlex)) {
             crate::flex_flow::layout_flex(child, item_cb, float_ctx);
-        } else if matches!(child_disp, Some(Display::Grid) | Some(Display::InlineGrid)) {
+        } else if matches!(
+            child_disp,
+            Some(
+                Display::Grid | Display::InlineGrid | Display::GridLanes | Display::InlineGridLanes
+            )
+        ) {
             crate::grid_flow::layout_grid(child, item_cb, float_ctx);
         } else if child_disp == Some(Display::Table) || child.tag_name.as_deref() == Some("table") {
             crate::table_flow::layout_table(child, item_cb, float_ctx);
@@ -109,13 +117,20 @@ pub fn find_first_baseline_ascent(box_: &LayoutBox, default_fs: f32) -> Option<f
     find_first_baseline_ascent_internal(box_, default_fs)
 }
 
+fn synthesized_margin_bottom_baseline(box_: &LayoutBox) -> f32 {
+    box_.dimensions.content.height()
+        + box_.dimensions.padding.bottom
+        + box_.dimensions.border.bottom
+        + box_.dimensions.margin.bottom
+}
+
 fn find_first_baseline_ascent_internal(box_: &LayoutBox, default_fs: f32) -> Option<f32> {
-    if let Some(s) = &box_.style
-        && s.display == Display::InlineBlock
+    if box_.box_type.is_inline_block()
+        && let Some(s) = &box_.style
         && (s.overflow_x != mango_css::values::Overflow::Visible
             || s.overflow_y != mango_css::values::Overflow::Visible)
     {
-        return None;
+        return Some(synthesized_margin_bottom_baseline(box_));
     }
 
     if matches!(box_.box_type, BoxType::TextNode(_)) {
@@ -125,7 +140,8 @@ fn find_first_baseline_ascent_internal(box_: &LayoutBox, default_fs: f32) -> Opt
     if matches!(
         box_.tag_name.as_deref(),
         Some("input" | "select" | "textarea")
-    ) || (box_.tag_name.as_deref() == Some("button") && box_.children.is_empty()) {
+    ) || (box_.tag_name.as_deref() == Some("button") && box_.children.is_empty())
+    {
         let fs = box_
             .style
             .as_ref()
@@ -182,6 +198,21 @@ fn find_first_baseline_ascent_internal(box_: &LayoutBox, default_fs: f32) -> Opt
                 c.style.as_ref().map(|s| s.order()).unwrap_or(0)
             }
         });
+        if let Some(s) = &box_.style {
+            let reversed = match s.flex_direction() {
+                mango_css::values::FlexDirection::RowReverse => {
+                    s.direction != mango_css::values::Direction::Rtl
+                }
+                mango_css::values::FlexDirection::Row => {
+                    s.direction == mango_css::values::Direction::Rtl
+                }
+                mango_css::values::FlexDirection::ColumnReverse => true,
+                mango_css::values::FlexDirection::Column => false,
+            };
+            if reversed {
+                indices.reverse();
+            }
+        }
     }
 
     for &idx in &indices {
@@ -229,10 +260,11 @@ fn find_first_baseline_ascent_internal(box_: &LayoutBox, default_fs: f32) -> Opt
         };
         return Some(half_leading + fs * 0.8);
     }
+    if box_.box_type.is_inline_block() {
+        return Some(synthesized_margin_bottom_baseline(box_));
+    }
     None
 }
-
-/// Computes the last baseline ascent of a flex item according to CSS Flexbox §8.5 and Box Alignment 3.
 pub fn find_last_baseline_ascent(box_: &LayoutBox, default_fs: f32) -> Option<f32> {
     if let Some(s) = &box_.style
         && (s.overflow_x != mango_css::values::Overflow::Visible
@@ -244,12 +276,12 @@ pub fn find_last_baseline_ascent(box_: &LayoutBox, default_fs: f32) -> Option<f3
 }
 
 fn find_last_baseline_ascent_internal(box_: &LayoutBox, default_fs: f32) -> Option<f32> {
-    if let Some(s) = &box_.style
-        && s.display == Display::InlineBlock
+    if box_.box_type.is_inline_block()
+        && let Some(s) = &box_.style
         && (s.overflow_x != mango_css::values::Overflow::Visible
             || s.overflow_y != mango_css::values::Overflow::Visible)
     {
-        return None;
+        return Some(synthesized_margin_bottom_baseline(box_));
     }
 
     if matches!(box_.box_type, BoxType::TextNode(_)) {
@@ -259,7 +291,8 @@ fn find_last_baseline_ascent_internal(box_: &LayoutBox, default_fs: f32) -> Opti
     if matches!(
         box_.tag_name.as_deref(),
         Some("input" | "select" | "textarea")
-    ) || (box_.tag_name.as_deref() == Some("button") && box_.children.is_empty()) {
+    ) || (box_.tag_name.as_deref() == Some("button") && box_.children.is_empty())
+    {
         let fs = box_
             .style
             .as_ref()
@@ -316,6 +349,21 @@ fn find_last_baseline_ascent_internal(box_: &LayoutBox, default_fs: f32) -> Opti
                 c.style.as_ref().map(|s| s.order()).unwrap_or(0)
             }
         });
+        if let Some(s) = &box_.style {
+            let reversed = match s.flex_direction() {
+                mango_css::values::FlexDirection::RowReverse => {
+                    s.direction != mango_css::values::Direction::Rtl
+                }
+                mango_css::values::FlexDirection::Row => {
+                    s.direction == mango_css::values::Direction::Rtl
+                }
+                mango_css::values::FlexDirection::ColumnReverse => true,
+                mango_css::values::FlexDirection::Column => false,
+            };
+            if reversed {
+                indices.reverse();
+            }
+        }
     }
 
     for &idx in indices.iter().rev() {
@@ -362,6 +410,9 @@ fn find_last_baseline_ascent_internal(box_: &LayoutBox, default_fs: f32) -> Opti
             0.0
         };
         return Some(half_leading + fs * 0.8);
+    }
+    if box_.box_type.is_inline_block() {
+        return Some(synthesized_margin_bottom_baseline(box_));
     }
     None
 }

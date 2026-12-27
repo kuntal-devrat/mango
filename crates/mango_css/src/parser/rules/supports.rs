@@ -1,5 +1,6 @@
 use super::super::stream::CssParser;
 use crate::tokenizer::Token;
+use crate::values::Value;
 
 impl CssParser {
     pub(crate) fn eval_supports_condition(&self, tokens: &[Token]) -> bool {
@@ -121,16 +122,31 @@ impl CssParser {
                         return false;
                     }
 
+                    // Disallow delimiters like '|' or ';' which are invalid in CSS property values
+                    if val_tokens.iter().any(|t| {
+                        matches!(t, Token::Delim('|') | Token::Delim(';') | Token::BadString)
+                    }) {
+                        return false;
+                    }
+
                     let mut val_str = String::new();
                     for t in val_tokens {
                         val_str.push_str(&self.token_to_string(t));
                     }
-                    if val_str.contains("y|") {
-                        return false;
-                    }
                     let decls =
                         crate::parser::parse_declaration_list(&format!("{prop_name}: {val_str}"));
-                    return !decls.is_empty();
+                    if decls.is_empty() {
+                        return false;
+                    }
+                    if let Value::String(_) = &decls[0].value {
+                        if !matches!(
+                            prop_name.as_str(),
+                            "content" | "font-family" | "-webkit-line-clamp" | "container-name"
+                        ) {
+                            return false;
+                        }
+                    }
+                    return true;
                 }
 
                 return self.eval_supports_tokens(inner, depth + 1);
@@ -259,35 +275,48 @@ impl CssParser {
                     }
                 }
                 Token::Comma if p_depth == 0 && b_depth == 0 => return false,
+                // Disallow undeclared namespace prefixes (bare | outside brackets)
+                Token::Delim('|') if b_depth == 0 => return false,
                 _ => {}
             }
         }
         let sel_str: String = sel_tokens.iter().map(|t| self.token_to_string(t)).collect();
         let trimmed = sel_str.trim();
 
-        if let Some(idx) = trimmed.find("::-webkit-") {
-            let after = &trimmed[idx + 10..];
-            let name_end = after
-                .find(|c: char| !c.is_alphanumeric() && c != '-')
-                .unwrap_or(after.len());
-            let name = &after[..name_end];
-            if !matches!(
-                name,
-                "slider-thumb"
-                    | "slider-runnable-track"
-                    | "scrollbar"
-                    | "progress-bar"
-                    | "progress-value"
-                    | "meter-bar"
-            ) {
+        let Some(sel_list) = super::super::parse_selectors(trimmed) else {
+            return false;
+        };
+
+        for complex in &sel_list.selectors {
+            if !Self::is_supported_compound(&complex.head) {
                 return false;
+            }
+            for (_, comp) in &complex.tail {
+                if !Self::is_supported_compound(comp) {
+                    return false;
+                }
             }
         }
 
-        if trimmed.contains(":foo") || trimmed.contains("y|") {
-            return false;
-        }
+        true
+    }
 
-        super::super::parse_selectors(trimmed).is_some()
+    fn is_supported_compound(comp: &crate::selectors::CompoundSelector) -> bool {
+        for simple in &comp.simple_selectors {
+            match simple {
+                crate::selectors::SimpleSelector::PseudoClass(pc)
+                    if !crate::selectors::pseudo::is_supported_pseudo_class(pc) =>
+                {
+                    return false;
+                }
+                crate::selectors::SimpleSelector::PseudoElement(pe)
+                    if !crate::selectors::pseudo::is_supported_pseudo_element(pe) =>
+                {
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        true
     }
 }

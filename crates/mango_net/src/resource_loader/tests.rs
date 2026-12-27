@@ -20,7 +20,7 @@ fn test_fetch_image_data_uri_returns_bytes_without_network() {
 fn test_fetch_font_data_uri_returns_bytes_without_network() {
     let loader = ResourceLoader::new();
     let base_url = Url::parse("https://example.com/index.html").unwrap();
-    let font_data_uri = "data:font/woff2;base64,d09GMgABAAAAA";
+    let font_data_uri = "data:font/woff2;base64,d09GMgABAAAA";
 
     let result = loader.fetch_font_bytes(&base_url, font_data_uri);
     assert!(result.is_ok());
@@ -342,4 +342,47 @@ fn test_data_uri_size_cap_and_csp_enforcement() {
         script_res.is_err(),
         "CSP should block data: script when script-src is 'self'"
     );
+}
+
+#[test]
+fn test_cached_document_replays_csp_and_preserves_final_url() {
+    let loader = ResourceLoader::new();
+    let req_url = Url::parse("https://example.com/old").unwrap();
+    let final_url = "https://cdn.example.com/new";
+    let mut headers = std::collections::HashMap::new();
+    headers.insert(
+        "content-security-policy".to_string(),
+        "default-src 'none'".to_string(),
+    );
+    loader.cache.insert_with_final_url(
+        &req_url.as_str(),
+        final_url,
+        "text/html",
+        200,
+        headers,
+        b"<html><body>ok</body></html>".to_vec(),
+    );
+
+    let fetched = loader.fetch_document(&req_url).unwrap();
+    assert_eq!(fetched.url.as_str(), final_url);
+    assert!(
+        loader
+            .guard_subresource(
+                crate::security::ResourceDirective::Script,
+                &fetched.url,
+                "https://cdn.example.com/app.js",
+                true,
+            )
+            .is_err(),
+        "CSP must be restored on cached document hit for final_url origin"
+    );
+}
+
+#[test]
+fn test_hsts_upgrades_learned_host_before_fetch() {
+    let loader = ResourceLoader::new();
+    loader.record_hsts("hsts-test.example", "max-age=31536000");
+    let http_url = Url::parse("http://hsts-test.example/page").unwrap();
+    let upgraded = loader.resolve_hsts_url(&http_url);
+    assert_eq!(upgraded.scheme, "https");
 }

@@ -186,7 +186,12 @@ impl Http2Session {
         if self.streams.len() >= 100 {
             self.streams.retain(|_, s| s.state != StreamState::Closed);
             if self.streams.len() >= 100 {
-                let to_remove: Vec<u32> = self.streams.keys().take(self.streams.len() - 64).copied().collect();
+                let to_remove: Vec<u32> = self
+                    .streams
+                    .keys()
+                    .take(self.streams.len() - 64)
+                    .copied()
+                    .collect();
                 for id in to_remove {
                     self.streams.remove(&id);
                 }
@@ -396,7 +401,16 @@ impl Http2Session {
                 }
             }
             FrameType::Data => {
+                const MAX_H2_RESPONSE_BODY_BYTES: usize = 64 * 1024 * 1024;
                 if let Some(stream) = self.streams.get_mut(&frame.header.stream_id) {
+                    if stream
+                        .response_body
+                        .len()
+                        .saturating_add(frame.payload.len())
+                        > MAX_H2_RESPONSE_BODY_BYTES
+                    {
+                        return Err("HTTP/2 response body exceeds maximum allowed size".to_string());
+                    }
                     stream.response_body.extend_from_slice(&frame.payload);
                     if frame.header.flags & 0x1 != 0 {
                         // END_STREAM flag received
@@ -411,10 +425,20 @@ impl Http2Session {
                         | ((frame.payload[1] as i32) << 16)
                         | ((frame.payload[2] as i32) << 8)
                         | (frame.payload[3] as i32);
+                    if inc == 0 {
+                        return Err("Invalid WINDOW_UPDATE frame: increment is zero".to_string());
+                    }
                     if frame.header.stream_id == 0 {
-                        self.connection_window_size += inc;
+                        self.connection_window_size = self
+                            .connection_window_size
+                            .checked_add(inc)
+                            .ok_or_else(|| {
+                                "HTTP/2 connection flow-control window overflow".to_string()
+                            })?;
                     } else if let Some(stream) = self.streams.get_mut(&frame.header.stream_id) {
-                        stream.window_size += inc;
+                        stream.window_size = stream.window_size.checked_add(inc).ok_or_else(
+                            || "HTTP/2 stream flow-control window overflow".to_string(),
+                        )?;
                     }
                 }
                 Ok(None)
@@ -466,10 +490,12 @@ impl Http2Session {
                     if let Some(prio) = stream_prio {
                         stream.priority = prio;
                     }
-                    if let Ok(fields) = self.hpack_decoder.decode(payload) {
-                        for field in fields {
-                            stream.response_headers.insert(field.name, field.value);
-                        }
+                    let fields = self
+                        .hpack_decoder
+                        .decode(payload)
+                        .map_err(|e| format!("HPACK decode error: {e}"))?;
+                    for field in fields {
+                        stream.response_headers.insert(field.name, field.value);
                     }
                     if frame.header.flags & 0x1 != 0 {
                         // END_STREAM flag received
@@ -540,6 +566,8 @@ pub struct Http2ConnectionPool {
 }
 
 impl Http2ConnectionPool {
+    const MAX_SESSIONS: usize = 64;
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -547,10 +575,28 @@ impl Http2ConnectionPool {
     /// Retrieves an existing active session for origin or creates and initializes a new one.
     pub fn get_or_create(&mut self, origin: &str) -> Arc<Mutex<Http2Session>> {
         let key = origin.trim().to_ascii_lowercase();
-        self.sessions
-            .entry(key)
-            .or_insert_with(|| Arc::new(Mutex::new(Http2Session::new())))
-            .clone()
+        if let Some(existing) = self.sessions.get(&key) {
+            return existing.clone();
+        }
+        if self.sessions.len() >= Self::MAX_SESSIONS {
+            // Prefer evicting idle sessions (no open streams) first.
+            let idle_key = self
+                .sessions
+                .iter()
+                .find(|(_, s)| {
+                    s.lock()
+                        .map(|sess| sess.streams.is_empty())
+                        .unwrap_or(true)
+                })
+                .map(|(k, _)| k.clone())
+                .or_else(|| self.sessions.keys().next().cloned());
+            if let Some(evict) = idle_key {
+                self.sessions.remove(&evict);
+            }
+        }
+        let session = Arc::new(Mutex::new(Http2Session::new()));
+        self.sessions.insert(key, session.clone());
+        session
     }
 
     /// Retrieves an existing active session if one exists.

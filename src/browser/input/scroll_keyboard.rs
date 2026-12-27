@@ -241,7 +241,7 @@ impl BrowserChrome {
                         })
                     })
                     .unwrap_or_else(|| {
-                        let doc = self.active_document();
+                        let doc = self.document_view();
                         if let Some(node) = doc.get(node_id)
                             && let NodeData::Element(el) = &node.data
                             && el.tag_name.eq_ignore_ascii_case("textarea")
@@ -474,19 +474,21 @@ impl BrowserChrome {
                         return;
                     }
                     MangoKey::Enter => {
-                        let doc = self.active_document();
-                        let is_multiline_textarea = doc.get(node_id).is_some_and(|n| {
-                            if let NodeData::Element(ref el) = n.data {
-                                el.tag_name.eq_ignore_ascii_case("textarea")
-                                    && el
-                                        .get_attribute("rows")
-                                        .and_then(|r| r.parse::<u32>().ok())
-                                        .unwrap_or(2)
-                                        > 1
-                            } else {
-                                false
-                            }
-                        });
+                        let is_multiline_textarea = {
+                            let doc = self.document_view();
+                            doc.get(node_id).is_some_and(|n| {
+                                if let NodeData::Element(ref el) = n.data {
+                                    el.tag_name.eq_ignore_ascii_case("textarea")
+                                        && el
+                                            .get_attribute("rows")
+                                            .and_then(|r| r.parse::<u32>().ok())
+                                            .unwrap_or(2)
+                                            > 1
+                                } else {
+                                    false
+                                }
+                            })
+                        };
 
                         if is_multiline_textarea && !event.modifiers.ctrl {
                             let mut chars: Vec<char> = current_val.chars().collect();

@@ -651,13 +651,17 @@ pub fn layout_flex(
     );
 
     // Pre-calculate line cross sizes for align-content distribution
+    let is_intrinsic_width_kw = matches!(
+        style.width,
+        Length::MinContent | Length::MaxContent | Length::FitContent | Length::Content
+    );
     let container_cross_size = if is_row {
         if eff_content_height > 0.0 {
             eff_content_height
         } else {
             0.0
         }
-    } else if is_vertical_wm && is_width_auto {
+    } else if (is_vertical_wm && is_width_auto) || is_intrinsic_width_kw {
         0.0
     } else if style.overflow_y == mango_css::values::Overflow::Scroll {
         (content_width - 6.0).max(0.0)

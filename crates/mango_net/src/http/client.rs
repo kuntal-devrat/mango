@@ -221,10 +221,35 @@ impl HttpClient {
                 )
                 .header("Accept-Language", "en-US,en;q=0.9")
                 .header("Accept-Encoding", "gzip, deflate, br")
-                .header("sec-ch-ua", "\"Chromium\";v=\"128\", \"Not;A=Brand\";v=\"24\", \"Google Chrome\";v=\"128\"")
+                .header("sec-ch-ua", "\"Google Chrome\";v=\"131\", \"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\"")
                 .header("sec-ch-ua-mobile", "?0")
                 .header("sec-ch-ua-platform", "\"Windows\"")
                 .header("upgrade-insecure-requests", "1");
+
+            if is_top_level {
+                let sec_fetch_site = match (initiator_url, url) {
+                    (None, _) => "none",
+                    (Some(init), curr) if init.origin() == curr.origin() => "same-origin",
+                    (Some(init), curr) if init.host == curr.host => "same-site",
+                    _ => "cross-site",
+                };
+                req = req
+                    .header("Sec-Fetch-Dest", "document")
+                    .header("Sec-Fetch-Mode", "navigate")
+                    .header("Sec-Fetch-Site", sec_fetch_site)
+                    .header("Sec-Fetch-User", "?1");
+            } else {
+                let sec_fetch_site = match (initiator_url, url) {
+                    (None, _) => "same-origin",
+                    (Some(init), curr) if init.origin() == curr.origin() => "same-origin",
+                    (Some(init), curr) if init.host == curr.host => "same-site",
+                    _ => "cross-site",
+                };
+                req = req
+                    .header("Sec-Fetch-Dest", "empty")
+                    .header("Sec-Fetch-Mode", "cors")
+                    .header("Sec-Fetch-Site", sec_fetch_site);
+            }
 
             if let Ok(jar) = self.cookie_jar.lock()
                 && let Some(cookie_hdr) = jar.get_cookie_header_with_context(
@@ -298,12 +323,7 @@ impl HttpClient {
         self.record_alt_svc(url, &headers);
 
         let body = read_body_capped(response.into_body())?;
-
-        let version = if self.is_http2_active_for(url) {
-            crate::http2::HttpVersion::Http2
-        } else {
-            crate::http2::HttpVersion::Http11
-        };
+        let version = crate::http2::HttpVersion::Http11;
 
         Ok(HttpResponse {
             final_url: url.clone(),
@@ -322,30 +342,8 @@ impl HttpClient {
         initiator_url: Option<&Url>,
         is_top_level: bool,
         is_safe_method: bool,
-        priority: crate::http2::SubresourcePriority,
+        _priority: crate::http2::SubresourcePriority,
     ) -> Result<HttpResponse, NetworkError> {
-        let origin = url.origin();
-        if self.is_http2_active_for(url)
-            && let Ok(mut pool) = self.http2_pool.lock()
-        {
-            let session_arc = pool.get_or_create(&origin);
-            if let Ok(mut session) = session_arc.lock() {
-                let stream_prio = crate::http2::StreamPriority::for_resource_type(priority);
-                let path = url.path_and_query();
-                let authority = url.host.clone().unwrap_or_default();
-                let scheme = url.scheme.clone();
-                let req_headers = [
-                    (":method", "GET"),
-                    (":path", path.as_str()),
-                    (":scheme", scheme.as_str()),
-                    (":authority", authority.as_str()),
-                ];
-                let stream_id =
-                    session.send_request_with_priority(&req_headers, true, stream_prio);
-                let _ = session.schedule_outbound_frames();
-                session.close_stream(stream_id);
-            }
-        }
         self.get_single_with_context(url, initiator_url, is_top_level, is_safe_method)
     }
 
@@ -384,7 +382,7 @@ impl HttpClient {
     ) -> Result<HttpResponse, NetworkError> {
         let mut current_url = start_url.clone();
         let mut redirects_followed = 0;
-        let max_redirects = 5;
+        let max_redirects = 20;
         let mut visited_urls = Vec::new();
 
         loop {
@@ -414,7 +412,7 @@ impl HttpClient {
                 }
 
                 log::info!("Following redirect {} -> {}", current_url, next_url);
-                current_url = next_url;
+                current_url = crate::tls::maybe_upgrade_to_https(&next_url).unwrap_or(next_url);
                 redirects_followed += 1;
                 continue;
             }
@@ -446,7 +444,7 @@ impl HttpClient {
     ) -> Result<HttpResponse, NetworkError> {
         let mut current_url = start_url.clone();
         let mut redirects_followed = 0;
-        let max_redirects = 5;
+        let max_redirects = 20;
         let mut visited_urls = Vec::new();
 
         loop {
@@ -472,11 +470,36 @@ impl HttpClient {
                     .header("Accept-Encoding", "gzip, deflate, br")
                     .header(
                         "sec-ch-ua",
-                        "\"Chromium\";v=\"128\", \"Not;A=Brand\";v=\"24\", \"Google Chrome\";v=\"128\"",
+                        "\"Google Chrome\";v=\"131\", \"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\"",
                     )
                     .header("sec-ch-ua-mobile", "?0")
                     .header("sec-ch-ua-platform", "\"Windows\"")
                     .header("upgrade-insecure-requests", "1");
+
+                if is_top_level {
+                    let sec_fetch_site = match (initiator_url, &current_url) {
+                        (None, _) => "none",
+                        (Some(init), curr) if init.origin() == curr.origin() => "same-origin",
+                        (Some(init), curr) if init.host == curr.host => "same-site",
+                        _ => "cross-site",
+                    };
+                    req = req
+                        .header("Sec-Fetch-Dest", "document")
+                        .header("Sec-Fetch-Mode", "navigate")
+                        .header("Sec-Fetch-Site", sec_fetch_site)
+                        .header("Sec-Fetch-User", "?1");
+                } else {
+                    let sec_fetch_site = match (initiator_url, &current_url) {
+                        (None, _) => "same-origin",
+                        (Some(init), curr) if init.origin() == curr.origin() => "same-origin",
+                        (Some(init), curr) if init.host == curr.host => "same-site",
+                        _ => "cross-site",
+                    };
+                    req = req
+                        .header("Sec-Fetch-Dest", "empty")
+                        .header("Sec-Fetch-Mode", "cors")
+                        .header("Sec-Fetch-Site", sec_fetch_site);
+                }
 
                 if let Ok(jar) = self.cookie_jar.lock()
                     && let Some(cookie_hdr) = jar.get_cookie_header_with_context(
@@ -559,7 +582,7 @@ impl HttpClient {
                 }
 
                 log::info!("Following redirect {} -> {}", current_url, next_url);
-                current_url = next_url;
+                current_url = crate::tls::maybe_upgrade_to_https(&next_url).unwrap_or(next_url);
                 redirects_followed += 1;
                 continue;
             }
@@ -636,7 +659,7 @@ impl HttpClient {
             )
             .header("Accept-Language", "en-US,en;q=0.9")
             .header("Accept-Encoding", "gzip, deflate, br")
-            .header("sec-ch-ua", "\"Chromium\";v=\"128\", \"Not;A=Brand\";v=\"24\", \"Google Chrome\";v=\"128\"")
+            .header("sec-ch-ua", "\"Google Chrome\";v=\"131\", \"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\"")
             .header("sec-ch-ua-mobile", "?0")
             .header("sec-ch-ua-platform", "\"Windows\"")
             .header("upgrade-insecure-requests", "1")
@@ -739,109 +762,207 @@ impl HttpClient {
         is_top_level: bool,
         is_safe_method: bool,
     ) -> Result<HttpResponse, NetworkError> {
-        let url_str = url.as_str();
-        let upper_method = method.trim().to_uppercase();
+        let mut current_url = url.clone();
+        let mut active_headers: Vec<(String, String)> = custom_headers.to_vec();
+        let mut current_method = method.trim().to_uppercase();
+        let mut current_body = body;
+        let mut current_safe = is_safe_method;
+        let mut redirects_followed = 0usize;
+        const MAX_REDIRECTS: usize = 20;
+        let mut visited_urls = Vec::new();
 
-        let has_custom_referer = custom_headers
+        let has_custom_referer = active_headers
             .iter()
             .any(|(k, _)| k.eq_ignore_ascii_case("referer"));
-        let auto_referer = if !has_custom_referer {
-            self.compute_referrer_header(url, initiator_url)
-        } else {
-            None
-        };
+        let has_sec_ch_ua = active_headers
+            .iter()
+            .any(|(k, _)| k.as_str().eq_ignore_ascii_case("sec-ch-ua"));
+        let has_sec_fetch = active_headers.iter().any(|(k, _)| {
+            k.len() >= 10 && k[..10].eq_ignore_ascii_case("sec-fetch-")
+        });
 
-        let cookie_hdr = if let Ok(jar) = self.cookie_jar.lock() {
-            jar.get_cookie_header_with_context(url, initiator_url, is_top_level, is_safe_method)
-        } else {
-            None
-        };
-
-        let resp = match upper_method.as_str() {
-            "GET" | "HEAD" | "DELETE" | "OPTIONS" => {
-                let mut req = match upper_method.as_str() {
-                    "HEAD" => self.agent.head(&url_str),
-                    "DELETE" => self.agent.delete(&url_str),
-                    "OPTIONS" => self.agent.options(&url_str),
-                    _ => self.agent.get(&url_str),
-                };
-                req = req
-                    .header("User-Agent", &self.user_agent)
-                    .header("Accept", "*/*")
-                    .header("Accept-Language", "en-US,en;q=0.9")
-                    .header("Accept-Encoding", "gzip, deflate, br");
-                if let Some(ref c) = cookie_hdr {
-                    req = req.header("Cookie", c);
-                }
-                if let Some(ref r) = auto_referer {
-                    req = req.header("Referer", r);
-                }
-                for (k, v) in custom_headers {
-                    req = req.header(k.as_str(), v.as_str());
-                }
-                req.call()
+        loop {
+            if redirects_followed >= MAX_REDIRECTS {
+                return Err(NetworkError::TooManyRedirects);
             }
-            _ => {
-                let mut req = match upper_method.as_str() {
-                    "PUT" => self.agent.put(&url_str),
-                    "PATCH" => self.agent.patch(&url_str),
-                    _ => self.agent.post(&url_str),
-                };
-                req = req
-                    .header("User-Agent", &self.user_agent)
-                    .header("Accept", "*/*")
-                    .header("Accept-Language", "en-US,en;q=0.9")
-                    .header("Accept-Encoding", "gzip, deflate, br");
-                if let Some(ref c) = cookie_hdr {
-                    req = req.header("Cookie", c);
+            let url_str = current_url.as_str();
+            visited_urls.push(url_str.clone());
+
+            let auto_referer = if !has_custom_referer {
+                self.compute_referrer_header(&current_url, initiator_url)
+            } else {
+                None
+            };
+
+            let cookie_hdr = if let Ok(jar) = self.cookie_jar.lock() {
+                jar.get_cookie_header_with_context(
+                    &current_url,
+                    initiator_url,
+                    is_top_level,
+                    current_safe,
+                )
+            } else {
+                None
+            };
+
+            let sec_fetch_site = match (initiator_url, &current_url) {
+                (None, _) => "same-origin",
+                (Some(init), curr) if init.origin() == curr.origin() => "same-origin",
+                (Some(init), curr) if init.host == curr.host => "same-site",
+                _ => "cross-site",
+            };
+
+            let resp = match current_method.as_str() {
+                "GET" | "HEAD" | "DELETE" | "OPTIONS" => {
+                    let mut req = match current_method.as_str() {
+                        "HEAD" => self.agent.head(&url_str),
+                        "DELETE" => self.agent.delete(&url_str),
+                        "OPTIONS" => self.agent.options(&url_str),
+                        _ => self.agent.get(&url_str),
+                    };
+                    req = req
+                        .header("User-Agent", &self.user_agent)
+                        .header("Accept", "*/*")
+                        .header("Accept-Language", "en-US,en;q=0.9")
+                        .header("Accept-Encoding", "gzip, deflate, br");
+                    if !has_sec_ch_ua {
+                        req = req
+                            .header("sec-ch-ua", "\"Google Chrome\";v=\"131\", \"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\"")
+                            .header("sec-ch-ua-mobile", "?0")
+                            .header("sec-ch-ua-platform", "\"Windows\"");
+                    }
+                    if !has_sec_fetch {
+                        req = req
+                            .header("Sec-Fetch-Dest", "empty")
+                            .header("Sec-Fetch-Mode", "cors")
+                            .header("Sec-Fetch-Site", sec_fetch_site);
+                    }
+                    if let Some(ref c) = cookie_hdr {
+                        req = req.header("Cookie", c);
+                    }
+                    if let Some(ref r) = auto_referer {
+                        req = req.header("Referer", r);
+                    }
+                    for (k, v) in &active_headers {
+                        req = req.header(k.as_str(), v.as_str());
+                    }
+                    req.call()
                 }
-                if let Some(ref r) = auto_referer {
-                    req = req.header("Referer", r);
-                }
-                for (k, v) in custom_headers {
-                    req = req.header(k.as_str(), v.as_str());
-                }
-                match body {
-                    Some(b) => req.send(b),
-                    None => req.send_empty(),
+                _ => {
+                    let mut req = match current_method.as_str() {
+                        "PUT" => self.agent.put(&url_str),
+                        "PATCH" => self.agent.patch(&url_str),
+                        _ => self.agent.post(&url_str),
+                    };
+                    req = req
+                        .header("User-Agent", &self.user_agent)
+                        .header("Accept", "*/*")
+                        .header("Accept-Language", "en-US,en;q=0.9")
+                        .header("Accept-Encoding", "gzip, deflate, br");
+                    if !has_sec_ch_ua {
+                        req = req
+                            .header("sec-ch-ua", "\"Google Chrome\";v=\"131\", \"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\"")
+                            .header("sec-ch-ua-mobile", "?0")
+                            .header("sec-ch-ua-platform", "\"Windows\"");
+                    }
+                    if !has_sec_fetch {
+                        req = req
+                            .header("Sec-Fetch-Dest", "empty")
+                            .header("Sec-Fetch-Mode", "cors")
+                            .header("Sec-Fetch-Site", sec_fetch_site);
+                    }
+                    if let Some(ref c) = cookie_hdr {
+                        req = req.header("Cookie", c);
+                    }
+                    if let Some(ref r) = auto_referer {
+                        req = req.header("Referer", r);
+                    }
+                    for (k, v) in &active_headers {
+                        req = req.header(k.as_str(), v.as_str());
+                    }
+                    match current_body {
+                        Some(b) => req.send(b),
+                        None => req.send_empty(),
+                    }
                 }
             }
-        }
-        .map_err(|e| map_ureq_error(e, url))?;
+            .map_err(|e| map_ureq_error(e, &current_url))?;
 
-        // Extract Set-Cookie headers into the cookie jar
-        if let Ok(mut jar) = self.cookie_jar.lock() {
+            // Extract Set-Cookie headers into the cookie jar on every hop
+            if let Ok(mut jar) = self.cookie_jar.lock() {
+                for (name, val) in resp.headers() {
+                    if name.as_str().eq_ignore_ascii_case("set-cookie")
+                        && let Ok(v_str) = val.to_str()
+                        && let Some(cookie) = CookieJar::parse_set_cookie(v_str, &current_url)
+                    {
+                        jar.store_cookie(cookie);
+                    }
+                }
+            }
+
+            let status = resp.status().as_u16();
+            let status_text = resp.status().canonical_reason().unwrap_or("").to_string();
+
+            let mut headers = HashMap::new();
             for (name, val) in resp.headers() {
-                if name.as_str().eq_ignore_ascii_case("set-cookie")
-                    && let Ok(v_str) = val.to_str()
-                    && let Some(cookie) = CookieJar::parse_set_cookie(v_str, url)
-                {
-                    jar.store_cookie(cookie);
+                if let Ok(v_str) = val.to_str() {
+                    insert_response_header(&mut headers, name.as_str(), v_str);
                 }
             }
-        }
 
-        let status = resp.status().as_u16();
-        let status_text = resp.status().canonical_reason().unwrap_or("").to_string();
+            self.record_referrer_policy(&current_url, &headers);
+            self.record_alt_svc(&current_url, &headers);
 
-        let mut headers = HashMap::new();
-        for (name, val) in resp.headers() {
-            if let Ok(v_str) = val.to_str() {
-                insert_response_header(&mut headers, name.as_str(), v_str);
+            // Follow HTTP 3xx redirects (per Fetch spec: 301/302/303 rewrite POST -> GET)
+            if matches!(status, 301 | 302 | 303 | 307 | 308)
+                && let Some(loc) = headers.get("location").cloned()
+            {
+                let next_url = current_url
+                    .resolve(&loc)
+                    .map_err(|e| NetworkError::InvalidUrl(e.to_string()))?;
+                if !next_url.is_http_or_https() {
+                    return Err(NetworkError::InvalidUrl(format!(
+                        "Disallowed redirect scheme: {}",
+                        next_url.scheme
+                    )));
+                }
+                let next_url = crate::tls::maybe_upgrade_to_https(&next_url).unwrap_or(next_url);
+                if visited_urls.contains(&next_url.as_str()) {
+                    return Err(NetworkError::TooManyRedirects);
+                }
+                let is_cross_origin = next_url.origin() != current_url.origin();
+                let is_downgrade = current_url.scheme == "https" && next_url.scheme == "http";
+                if is_cross_origin || is_downgrade {
+                    active_headers.retain(|(k, _)| {
+                        !k.eq_ignore_ascii_case("authorization")
+                            && !k.eq_ignore_ascii_case("cookie")
+                            && !k.eq_ignore_ascii_case("proxy-authorization")
+                    });
+                }
+                if status == 303 || ((status == 301 || status == 302) && current_method == "POST") {
+                    current_method = "GET".to_string();
+                    current_body = None;
+                    current_safe = true;
+                    active_headers.retain(|(k, _)| {
+                        !k.eq_ignore_ascii_case("content-type")
+                            && !k.eq_ignore_ascii_case("content-length")
+                    });
+                }
+                current_url = next_url;
+                redirects_followed += 1;
+                continue;
             }
+
+            let body_bytes = read_body_capped(resp.into_body())?;
+
+            return Ok(HttpResponse {
+                final_url: current_url,
+                status,
+                status_text,
+                headers,
+                version: crate::http2::HttpVersion::Http11,
+                body: body_bytes,
+            });
         }
-
-        self.record_referrer_policy(url, &headers);
-
-        let body_bytes = read_body_capped(resp.into_body())?;
-
-        Ok(HttpResponse {
-            final_url: url.clone(),
-            status,
-            status_text,
-            headers,
-            version: crate::http2::HttpVersion::Http11,
-            body: body_bytes,
-        })
     }
 }

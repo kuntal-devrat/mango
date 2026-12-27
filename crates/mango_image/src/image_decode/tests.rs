@@ -258,3 +258,28 @@ fn test_bounded_image_store_lru_eviction() {
         "img3 should be in cache"
     );
 }
+
+#[test]
+fn test_resize_preserves_zero_alpha_rgb_and_low_alpha_color() {
+    // Fully transparent non-zero RGB must remain transparent instead of turning opaque.
+    let transparent_red = DecodedImage {
+        width: 2,
+        height: 2,
+        pixels: vec![0x00FF0000; 4].into(),
+    };
+    let scaled_transparent = transparent_red.resize(4, 4);
+    assert!(scaled_transparent.pixels.iter().all(|&p| (p >> 24) == 0));
+
+    // Low alpha (a = 1) must unpremultiply without sum_a.max(1.0) darkening RGB.
+    let dim_alpha = DecodedImage {
+        width: 2,
+        height: 2,
+        pixels: vec![0x01FF0000, 0x00000000, 0x01FF0000, 0x00000000].into(),
+    };
+    let scaled_dim = dim_alpha.resize(1, 1);
+    let p = scaled_dim.pixels[0];
+    let a = (p >> 24) & 0xFF;
+    let r = (p >> 16) & 0xFF;
+    assert_eq!(a, 1);
+    assert!(r >= 250, "expected unpremultiplied red near 255, got {r}");
+}

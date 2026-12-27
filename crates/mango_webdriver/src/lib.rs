@@ -9,6 +9,7 @@ pub use http::{read_http, respond};
 pub use router::route;
 
 use std::net::TcpListener;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Duration;
 
 /// Runs the WebDriver server on the given TCP port using the provided browser backend.
@@ -32,6 +33,13 @@ pub fn run_server<B: WebDriverBrowser>(port: u16, browser_backend: B) {
         let _ = stream.set_write_timeout(Some(Duration::from_secs(300)));
 
         let Some((header, body)) = read_http(&mut stream).ok().flatten() else {
+            // A peer that connected and left without a complete request gets a
+            // response instead of a silently dropped socket.
+            respond(
+                &mut stream,
+                400,
+                &serde_json::json!({"value": {"error": "invalid argument", "message": "malformed HTTP request", "stacktrace": ""}}),
+            );
             continue;
         };
         let mut lines = header.lines();
@@ -39,9 +47,25 @@ pub fn run_server<B: WebDriverBrowser>(port: u16, browser_backend: B) {
         let mut request_parts = request_line.split_whitespace();
         let method = request_parts.next().unwrap_or_default();
         let path = request_parts.next().unwrap_or_default();
-        let body: serde_json::Value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+        let body: serde_json::Value =
+            serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
 
-        let (status, payload) = route(method, path, &body, &mut driver);
+        // A panic while driving the page (a bad DOM op, a stack overflow in a
+        // deeply nested node tree) must fail this one command, not take down
+        // the harness and every test that shares this session.
+        let routed = catch_unwind(AssertUnwindSafe(|| route(method, path, &body, &mut driver)));
+        let (status, payload) = match routed {
+            Ok(result) => result,
+            Err(panic) => {
+                let detail = panic
+                    .downcast_ref::<&str>()
+                    .map(|s| (*s).to_string())
+                    .or_else(|| panic.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "panic in command handler".to_string());
+                eprintln!("Mango WebDriver: {method} {path} panicked: {detail}");
+                router::error(500, "unknown error", detail)
+            }
+        };
         respond(&mut stream, status, &payload);
     }
 }

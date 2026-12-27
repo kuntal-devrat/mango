@@ -1,9 +1,66 @@
 //! Parsing for the CSS `font` shorthand and zero-length normalization.
 
-use crate::parser::declarations::value::parse_single_value;
+use crate::parser::declarations::value::{parse_single_value, parse_value_from_tokens};
 use crate::properties::Declaration;
 use crate::tokenizer::Token;
 use crate::values::{FontStyle, FontWeight, Length, Value};
+
+fn parse_math_from_filtered(filtered: &[&Token], start: usize) -> Option<(Value, usize)> {
+    if start >= filtered.len() {
+        return None;
+    }
+    if let Token::Ident(s) = filtered[start] {
+        let lower = s.to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "calc"
+                | "min"
+                | "max"
+                | "clamp"
+                | "round"
+                | "mod"
+                | "rem"
+                | "abs"
+                | "sign"
+                | "sin"
+                | "cos"
+                | "tan"
+                | "asin"
+                | "acos"
+                | "atan"
+                | "atan2"
+                | "sqrt"
+                | "pow"
+                | "hypot"
+        ) && start + 1 < filtered.len()
+            && *filtered[start + 1] == Token::OpenParen
+        {
+            let mut depth = 0;
+            let mut end_idx = None;
+            for (j, tok) in filtered.iter().enumerate().skip(start + 1) {
+                match tok {
+                    Token::OpenParen => depth += 1,
+                    Token::CloseParen => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end_idx = Some(j);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(end) = end_idx {
+                let sub_tokens: Vec<Token> =
+                    filtered[start..=end].iter().map(|&t| t.clone()).collect();
+                if let Some(val) = parse_value_from_tokens(&sub_tokens) {
+                    return Some((val, end + 1));
+                }
+            }
+        }
+    }
+    None
+}
 
 /// Parses a CSS `font` shorthand declaration into constituent longhands:
 /// `font-style`, `font-weight`, `font-size`, `line-height`, and `font-family`.
@@ -56,7 +113,22 @@ pub fn parse_font_shorthand(tokens: &[Token], important: bool) -> Vec<Declaratio
                         _ => FontWeight::Lighter,
                     });
                     idx += 1;
-                } else if lower == "normal" {
+                } else if matches!(
+                    lower.as_str(),
+                    "normal"
+                        | "small-caps"
+                        | "all-small-caps"
+                        | "petite-caps"
+                        | "unicase"
+                        | "condensed"
+                        | "semi-condensed"
+                        | "extra-condensed"
+                        | "ultra-condensed"
+                        | "expanded"
+                        | "semi-expanded"
+                        | "extra-expanded"
+                        | "ultra-expanded"
+                ) {
                     idx += 1;
                 } else if font_size.is_none()
                     && matches!(
@@ -76,6 +148,14 @@ pub fn parse_font_shorthand(tokens: &[Token], important: bool) -> Vec<Declaratio
                     font_size = Some(Value::Keyword(lower));
                     idx += 1;
                     break;
+                } else if font_size.is_none() {
+                    if let Some((fs_val, next_idx)) = parse_math_from_filtered(&filtered, idx) {
+                        font_size = Some(fs_val);
+                        idx = next_idx;
+                        break;
+                    } else {
+                        break;
+                    }
                 } else {
                     break;
                 }
@@ -113,6 +193,12 @@ pub fn parse_font_shorthand(tokens: &[Token], important: bool) -> Vec<Declaratio
                 }
                 Token::Ident(s) if s.eq_ignore_ascii_case("normal") => {
                     idx += 1;
+                }
+                Token::Ident(_) => {
+                    if let Some((lh_val, next_idx)) = parse_math_from_filtered(&filtered, idx) {
+                        line_height = Some(lh_val);
+                        idx = next_idx;
+                    }
                 }
                 _ => {}
             }
@@ -219,6 +305,11 @@ pub fn normalize_unitless_zero_lengths(prop: &str, val: Value) -> Value {
             | "min-height"
             | "max-height"
             | "flex-basis"
+            | "contain-intrinsic-width"
+            | "contain-intrinsic-height"
+            | "contain-intrinsic-inline-size"
+            | "contain-intrinsic-block-size"
+            | "contain-intrinsic-size"
     );
     if !is_length_prop {
         return val;

@@ -23,7 +23,23 @@ pub(crate) fn pre_apply_font_size(
             Value::Length(Length::Em(em)) => style.font_size = *em * parent_fs,
             Value::Length(Length::Rem(rem)) => style.font_size = *rem * style.root_font_size,
             Value::Length(Length::Percent(pct)) => style.font_size = (*pct / 100.0) * parent_fs,
+            Value::Length(len) => {
+                style.font_size = len.to_px(parent_fs, style.root_font_size, parent_fs);
+            }
             Value::Number(n) => style.font_size = *n,
+            Value::Keyword(k) | Value::String(k) => match k.to_ascii_lowercase().as_str() {
+                "xx-small" => style.font_size = 9.0,
+                "x-small" => style.font_size = 10.0,
+                "small" => style.font_size = 13.0,
+                "medium" => style.font_size = 16.0,
+                "large" => style.font_size = 18.0,
+                "x-large" => style.font_size = 24.0,
+                "xx-large" => style.font_size = 32.0,
+                "xxx-large" => style.font_size = 48.0,
+                "larger" => style.font_size = parent_fs * 1.2,
+                "smaller" => style.font_size = parent_fs / 1.2,
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -85,14 +101,30 @@ pub(crate) fn apply_typography_property(
             _ => {}
         },
         "line-height" => match val {
+            Value::Keyword(k) if k.eq_ignore_ascii_case("normal") => style.line_height = None,
             Value::Number(n) => style.line_height = Some(*n * style.font_size),
             Value::Percentage(pct) => style.line_height = Some((*pct / 100.0) * style.font_size),
+            Value::Length(Length::Math(id))
+                if crate::values::get_math(*id)
+                    .as_ref()
+                    .is_some_and(|e| e.is_dimensionless_number()) =>
+            {
+                let (_, vp_h) = crate::values::get_current_viewport();
+                let mult = Length::Math(*id).to_px_with_viewport(
+                    style.font_size,
+                    style.root_font_size,
+                    style.font_size,
+                    vp_h,
+                );
+                style.line_height = Some(mult * style.font_size);
+            }
             Value::Length(len) => {
+                let (_, vp_h) = crate::values::get_current_viewport();
                 style.line_height = Some(len.to_px_with_viewport(
                     style.font_size,
                     style.root_font_size,
                     style.font_size,
-                    style.font_size,
+                    vp_h,
                 ))
             }
             _ => {}

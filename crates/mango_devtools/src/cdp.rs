@@ -167,9 +167,9 @@ impl CdpSession {
             }
 
             other => {
-                format!(
-                    r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32601,"message":"Method not found: {other}"}}}}"#
-                )
+                let msg = serde_json::to_string(&format!("Method not found: {other}"))
+                    .unwrap_or_else(|_| "\"Method not found\"".to_string());
+                format!(r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32601,"message":{msg}}}}}"#)
             }
         }
     }

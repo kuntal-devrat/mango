@@ -105,6 +105,19 @@ impl BoxType {
         matches!(self, BoxType::InlineBlock)
     }
 
+    /// Returns `true` if this box is a replaced element box (`img`, `iframe`, `video`, `audio`, `canvas`, etc.).
+    #[inline]
+    pub fn is_replaced(&self) -> bool {
+        matches!(
+            self,
+            BoxType::ReplacedElement { .. }
+                | BoxType::IFrame { .. }
+                | BoxType::Video { .. }
+                | BoxType::Audio { .. }
+                | BoxType::Canvas { .. }
+        )
+    }
+
     /// Returns `true` if this box is an atomic inline-level box (CSS 2.1 §9.2.2 / CSS Display 3).
     ///
     /// Atomic inlines participate in an inline formatting context as a single unbreakable
@@ -132,19 +145,6 @@ impl BoxType {
     #[inline]
     pub fn is_text(&self) -> bool {
         matches!(self, BoxType::TextNode(_))
-    }
-
-    /// Returns `true` if this box is a replaced element (e.g. `<img>`, `<iframe>`, `<video>`, `<audio>`, `<canvas>`).
-    #[inline]
-    pub fn is_replaced(&self) -> bool {
-        matches!(
-            self,
-            BoxType::ReplacedElement { .. }
-                | BoxType::IFrame { .. }
-                | BoxType::Video { .. }
-                | BoxType::Audio { .. }
-                | BoxType::Canvas { .. }
-        )
     }
 
     /// Returns `true` if this box is an `<iframe>` element.
@@ -250,5 +250,4 @@ impl BoxType {
             _ => None,
         }
     }
-
 }

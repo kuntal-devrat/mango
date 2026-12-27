@@ -258,7 +258,7 @@ pub fn place_grid_items(
             }
             (None, Some((rs, rspan))) => {
                 let cspan = col_auto_span;
-                let mut c = if is_dense { 0 } else { auto_col };
+                let mut c = 0;
                 loop {
                     let can_fit = (rs..rs + rspan)
                         .all(|ri| (c..c + cspan).all(|ci| !occupied.contains(&(ri, ci))));

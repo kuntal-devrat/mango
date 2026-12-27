@@ -45,10 +45,8 @@ fn layout_html_grid(
     grid.clone()
 }
 
-
 #[test]
 fn test_auto_fill_and_auto_fit_repeat() {
-
     // 1. auto-fill: repeat(auto-fill, 100px) with 500px container width and 10px gap
     // Space available: (500 + 10) / (100 + 10) = 510 / 110 = 4 columns (400px + 30px gap = 430px)
     let html = r#"<div class="grid"><div class="item">1</div><div class="item">2</div></div>"#;
@@ -411,4 +409,25 @@ fn test_primer_button_grid_minmax_auto_and_percentage_child() {
     );
     // Track 2: trailing-visual width = 16px
     assert_eq!(grid.children[2].dimensions.content.width(), 16.0);
+}
+
+#[test]
+fn test_grid_auto_columns_and_rows() {
+    let html = r#"<div class="grid"><div class="item">1</div><div class="item">2</div></div>"#;
+    let css = r#"
+        .grid {
+            display: grid;
+            grid-auto-flow: column;
+            grid-auto-columns: 80px;
+            grid-auto-rows: 60px;
+        }
+        .item {
+            display: block;
+        }
+    "#;
+    let grid = layout_html_grid(html, css, 400.0, 300.0);
+    assert_eq!(grid.children[0].dimensions.content.width(), 80.0);
+    assert_eq!(grid.children[0].dimensions.content.height(), 60.0);
+    assert_eq!(grid.children[1].dimensions.content.width(), 80.0);
+    assert_eq!(grid.children[1].dimensions.content.height(), 60.0);
 }

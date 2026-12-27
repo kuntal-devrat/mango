@@ -1,11 +1,18 @@
+pub mod canonical;
 pub mod convert;
 pub mod parse;
 pub mod pool;
+pub mod system;
 
+pub use canonical::{
+    canonical_color_component, canonical_specified_color, is_color_property, is_valid_color_string,
+    split_color_list,
+};
 pub use parse::{
     get_context_container_size, parse_color, parse_color_lightning, set_context_container_size,
 };
 pub use pool::{get_color_string, intern_color_string};
+pub use system::{is_system_color_keyword, resolve_system_color_light};
 
 fn format_alpha_str(a: u8) -> String {
     parse::format_alpha_float(a as f32 / 255.0)

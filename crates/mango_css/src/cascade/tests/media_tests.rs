@@ -205,3 +205,26 @@ fn test_media_query_rem_range() {
     assert!(matches_media_query("(width>=63.25rem)", 1280.0));
     assert!(!matches_media_query("(width>=63.25rem)", 800.0));
 }
+
+#[test]
+fn test_container_name_without_type_does_not_establish_size_container() {
+    let html = r#"
+        <div style="container-name: card; width: 500px;">
+            <div id="target" class="card">Hello</div>
+        </div>
+    "#;
+    let doc = parse_html(html);
+    let target_id = doc.find_element_by_id(doc.root(), "target").unwrap();
+    let css = r#"
+        .card { color: red; }
+        @container card (min-width: 400px) {
+            .card { color: green; }
+        }
+    "#;
+    let sheet = parse_stylesheet(css);
+    let cascaded = resolve_cascade(target_id, &doc, &[&sheet]);
+    assert_eq!(
+        cascaded.get("color"),
+        Some(&Value::Color(Color::rgb(255, 0, 0)))
+    );
+}

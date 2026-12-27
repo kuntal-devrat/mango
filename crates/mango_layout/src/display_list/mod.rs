@@ -13,14 +13,17 @@ pub mod paint_layer;
 pub mod progress;
 pub mod scrollbars;
 pub mod stacking;
+pub mod table_parts;
 pub mod text;
 pub mod types;
 
 #[cfg(test)]
 mod tests;
 
+pub use box_rects::collect_box_rects_with_scroll;
 pub use builder::{
-    build_display_list, build_display_list_with_scroll, build_display_list_with_scroll_xy,
+    build_display_list, build_display_list_with_scroll, build_display_list_with_scroll_into,
+    build_display_list_with_scroll_xy,
 };
 pub use paint_layer::promotion_reason_for_box;
 pub use types::{COLOR_SWATCHES, DisplayListCache};

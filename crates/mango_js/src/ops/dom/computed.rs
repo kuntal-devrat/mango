@@ -1,13 +1,11 @@
 //! Computed style extraction and formatting op.
 
-use deno_core::{OpState, op2};
+use crate::op_compat::OpState;
 use mango_html::dom::{NodeData, NodeId, node_id_from_js};
 
 use super::computed_format::*;
-use crate::dom_bindings::{LayoutBounds, LayoutMargins, SharedDocument};
+use crate::dom_bindings::{LayoutBounds, LayoutGridTracks, LayoutMargins, SharedDocument};
 
-#[op2]
-#[serde]
 pub fn op_mango_get_computed_style(
     state: &mut OpState,
     node_id: u32,
@@ -37,12 +35,50 @@ pub fn op_mango_get_computed_style(
                 if el.tag_name.eq_ignore_ascii_case("noscript") {
                     continue;
                 }
+                if el.tag_name.eq_ignore_ascii_case("template") {
+                    continue;
+                }
                 if el.tag_name.eq_ignore_ascii_case("style") {
                     let css_text = d.text_content(child.id);
                     if !css_text.trim().is_empty() {
                         let mut sheet = mango_css::parser::parse_stylesheet(&css_text);
                         let base_dir = mango_css::current_document_base_dir();
-                        sheet.resolve_imports(base_dir.as_deref(), None);
+                        let ext_cache = (!d.imported_stylesheet_texts.is_empty())
+                            .then_some(&d.imported_stylesheet_texts);
+                        sheet.resolve_imports_with_cache(
+                            base_dir.as_deref(),
+                            d.document_url.as_deref(),
+                            ext_cache,
+                            None,
+                        );
+                        sheet.scoping_element = d
+                            .get_enclosing_shadow_root(child.id)
+                            .and_then(|sr| d.get_host_for_shadow_root(sr));
+                        sheet.owner_parent = child.parent;
+                        out.push(sheet);
+                    }
+                } else if el.tag_name.eq_ignore_ascii_case("link") {
+                    let is_stylesheet = el
+                        .get_attribute("rel")
+                        .map(|rel| {
+                            rel.split_whitespace()
+                                .any(|part| part.eq_ignore_ascii_case("stylesheet"))
+                        })
+                        .unwrap_or(false);
+                    if is_stylesheet
+                        && let Some(css_text) = d.dynamic_link_stylesheets.get(&child.id)
+                        && !css_text.trim().is_empty()
+                    {
+                        let mut sheet = mango_css::parser::parse_stylesheet(css_text);
+                        let base_dir = mango_css::current_document_base_dir();
+                        let ext_cache = (!d.imported_stylesheet_texts.is_empty())
+                            .then_some(&d.imported_stylesheet_texts);
+                        sheet.resolve_imports_with_cache(
+                            base_dir.as_deref(),
+                            d.document_url.as_deref(),
+                            ext_cache,
+                            None,
+                        );
                         sheet.scoping_element = d
                             .get_enclosing_shadow_root(child.id)
                             .and_then(|sr| d.get_host_for_shadow_root(sr));
@@ -56,7 +92,11 @@ pub fn op_mango_get_computed_style(
     }
 
     let mut root_of_nid = nid;
-    while let Some(parent) = d.get(root_of_nid).and_then(|n| n.parent) {
+    while let Some(parent) = d
+        .get(root_of_nid)
+        .and_then(|n| n.parent)
+        .or_else(|| d.get_host_for_shadow_root(root_of_nid))
+    {
         root_of_nid = parent;
     }
 
@@ -71,10 +111,15 @@ pub fn op_mango_get_computed_style(
     let cs;
     let cs_borrow;
     let local_index;
-    let author_index: &mango_css::RuleIndex = if root_is_doc && let Some(sheet_cache) = cached_sheets {
+    let author_index: &mango_css::RuleIndex = if root_is_doc
+        && let Some(sheet_cache) = cached_sheets
+    {
         cs = sheet_cache;
         if cs.borrow().is_none() {
-            let mut collected = Vec::new();
+            let mut collected = state
+                .try_borrow::<crate::dom_bindings::ExternalStylesheets>()
+                .map(|ext| ext.borrow().clone())
+                .unwrap_or_default();
             collect_styles_recursive(&d, d.root(), &mut collected);
             for text in &d.adopted_stylesheets {
                 let mut sheet = mango_css::parser::parse_stylesheet(text);
@@ -142,11 +187,18 @@ pub fn op_mango_get_computed_style(
     let shadow_index = if !shadow_refs.is_empty() {
         Some(mango_css::cascade::RuleIndex::from_stylesheets(
             &shadow_refs,
-            mango_css::cascade::Origin::Author,
+            mango_css::cascade::Origin::Shadow,
             &mut shadow_order,
         ))
     } else {
         None
+    };
+
+    let in_shadow = d.get_enclosing_shadow_root(nid).is_some();
+    let part_indexes: Vec<&mango_css::RuleIndex> = if in_shadow {
+        vec![author_index]
+    } else {
+        Vec::new()
     };
 
     let mut ancestors = Vec::new();
@@ -180,11 +232,12 @@ pub fn op_mango_get_computed_style(
         .unwrap_or(100.0);
     mango_css::set_context_container_size(container_w);
 
-    let style = mango_css::compute_style_with_shadow_index(
+    let style = mango_css::compute_style_with_shadow_and_part_indexes(
         nid,
         &d,
         author_index,
         shadow_index.as_ref(),
+        &part_indexes,
         parent_style.as_ref(),
     );
 
@@ -265,7 +318,10 @@ pub fn op_mango_get_computed_style(
         mango_css::values::Display::InlineFlex => "inline-flex",
         mango_css::values::Display::Grid => "grid",
         mango_css::values::Display::InlineGrid => "inline-grid",
+        mango_css::values::Display::GridLanes => "grid-lanes",
+        mango_css::values::Display::InlineGridLanes => "inline grid-lanes",
         mango_css::values::Display::Table => "table",
+        mango_css::values::Display::InlineTable => "inline-table",
         mango_css::values::Display::TableRow => "table-row",
         mango_css::values::Display::TableCell => "table-cell",
         mango_css::values::Display::ListItem => "list-item",
@@ -280,6 +336,10 @@ pub fn op_mango_get_computed_style(
         mango_css::values::Visibility::Collapse => "collapse",
     };
     map.insert("visibility".to_string(), vis_str.to_string());
+    map.insert(
+        "frame-sizing".to_string(),
+        style.frame_sizing().as_str().to_string(),
+    );
 
     // Opacity
     map.insert("opacity".to_string(), style.opacity.to_string());
@@ -398,6 +458,96 @@ pub fn op_mango_get_computed_style(
     map.insert("inset-inline-end".to_string(), iie_str);
     let inset_shorthand = serialize_4_box(&top_str, &right_str, &bottom_str, &left_str);
     map.insert("inset".to_string(), inset_shorthand);
+    if style.position == mango_css::values::Position::Sticky
+        && (style.top.has_percent()
+            || style.right.has_percent()
+            || style.bottom.has_percent()
+            || style.left.has_percent())
+    {
+        let (vp_w, vp_h) = mango_css::get_current_viewport();
+        let bounds_ref = state.try_borrow::<LayoutBounds>();
+        let mut sticky_w: Option<f32> = None;
+        let mut sticky_h: Option<f32> = None;
+        let mut cur = d.get(nid).and_then(|n| n.parent);
+        while let Some(anc_id) = cur {
+            if sticky_w.is_some() && sticky_h.is_some() {
+                break;
+            }
+            let is_root_el = d.get(anc_id).and_then(|n| match &n.data {
+                mango_html::dom::NodeData::Element(el) => Some(
+                    el.tag_name.eq_ignore_ascii_case("html")
+                        || el.tag_name.eq_ignore_ascii_case("body"),
+                ),
+                _ => None,
+            }) == Some(true);
+            let anc_style = mango_css::compute_style_with_index(anc_id, &d, author_index, None);
+            let is_scroll = |ov: mango_css::values::Overflow| {
+                matches!(
+                    ov,
+                    mango_css::values::Overflow::Hidden
+                        | mango_css::values::Overflow::Scroll
+                        | mango_css::values::Overflow::Auto
+                )
+            };
+            if sticky_w.is_none() && !is_root_el && is_scroll(anc_style.overflow_x) {
+                let rect_w = bounds_ref.as_ref().and_then(|b| {
+                    b.borrow().get(&anc_id.raw()).map(|r| {
+                        (r[2] - anc_style.border_left_width - anc_style.border_right_width).max(0.0)
+                    })
+                });
+                sticky_w = rect_w.or(match anc_style.width {
+                    mango_css::values::Length::Px(px) if px >= 0.0 => Some(px),
+                    _ => None,
+                });
+            }
+            if sticky_h.is_none() && !is_root_el && is_scroll(anc_style.overflow_y) {
+                let rect_h = bounds_ref.as_ref().and_then(|b| {
+                    b.borrow().get(&anc_id.raw()).map(|r| {
+                        (r[3] - anc_style.border_top_width - anc_style.border_bottom_width).max(0.0)
+                    })
+                });
+                sticky_h = rect_h.or(match anc_style.height {
+                    mango_css::values::Length::Px(px) if px >= 0.0 => Some(px),
+                    _ => None,
+                });
+            }
+            cur = d.get(anc_id).and_then(|n| n.parent);
+        }
+        let eff_w = sticky_w.unwrap_or(vp_w);
+        let eff_h = sticky_h.unwrap_or(vp_h);
+        let t_str = format_css_length(
+            &style.top,
+            style.font_size,
+            style.root_font_size,
+            Some(eff_h),
+        );
+        let r_str = format_css_length(
+            &style.right,
+            style.font_size,
+            style.root_font_size,
+            Some(eff_w),
+        );
+        let b_str = format_css_length(
+            &style.bottom,
+            style.font_size,
+            style.root_font_size,
+            Some(eff_h),
+        );
+        let l_str = format_css_length(
+            &style.left,
+            style.font_size,
+            style.root_font_size,
+            Some(eff_w),
+        );
+        map.insert("top".to_string(), t_str.clone());
+        map.insert("right".to_string(), r_str.clone());
+        map.insert("bottom".to_string(), b_str.clone());
+        map.insert("left".to_string(), l_str.clone());
+        map.insert(
+            "inset".to_string(),
+            serialize_4_box(&t_str, &r_str, &b_str, &l_str),
+        );
+    }
     map.insert("overlay".to_string(), "none".to_string());
 
     // Float & Clear & Z-Index
@@ -501,6 +651,91 @@ pub fn op_mango_get_computed_style(
     };
     map.insert("max-height".to_string(), max_h);
 
+    let cv_auto = style.content_visibility() == mango_css::values::ContentVisibility::Auto;
+    let format_cis = |len_opt: Option<mango_css::values::Length>, is_auto: bool| -> String {
+        let base = match len_opt {
+            Some(ref l) => format_css_length(l, style.font_size, style.root_font_size, None),
+            None => "none".to_string(),
+        };
+        if is_auto || cv_auto {
+            format!("auto {base}")
+        } else {
+            base
+        }
+    };
+    let ciw = format_cis(
+        style.contain_intrinsic_width(),
+        style.contain_intrinsic_width_auto(),
+    );
+    let cih = format_cis(
+        style.contain_intrinsic_height(),
+        style.contain_intrinsic_height_auto(),
+    );
+    let (ci_inline, ci_block) = if style.writing_mode.is_vertical() {
+        (&cih, &ciw)
+    } else {
+        (&ciw, &cih)
+    };
+    let cis = if ciw == cih {
+        ciw.clone()
+    } else {
+        format!("{ciw} {cih}")
+    };
+    map.insert("contain-intrinsic-width".to_string(), ciw.clone());
+    map.insert("contain-intrinsic-height".to_string(), cih.clone());
+    map.insert(
+        "contain-intrinsic-inline-size".to_string(),
+        ci_inline.clone(),
+    );
+    map.insert("contain-intrinsic-block-size".to_string(), ci_block.clone());
+    map.insert("contain-intrinsic-size".to_string(), cis);
+    let cv_str = match style.content_visibility() {
+        mango_css::values::ContentVisibility::Visible => "visible",
+        mango_css::values::ContentVisibility::Auto => "auto",
+        mango_css::values::ContentVisibility::Hidden => "hidden",
+    };
+    map.insert("content-visibility".to_string(), cv_str.to_string());
+    let contain_str = match style.contain() {
+        mango_css::values::Contain::None => "none".to_string(),
+        mango_css::values::Contain::Strict => "strict".to_string(),
+        mango_css::values::Contain::Content => "content".to_string(),
+        mango_css::values::Contain::Size => "size".to_string(),
+        mango_css::values::Contain::InlineSize => "inline-size".to_string(),
+        mango_css::values::Contain::Layout => "layout".to_string(),
+        mango_css::values::Contain::Style => "style".to_string(),
+        mango_css::values::Contain::Paint => "paint".to_string(),
+        mango_css::values::Contain::Compound {
+            size,
+            inline_size,
+            layout,
+            style: c_style,
+            paint,
+        } => {
+            let mut parts = Vec::new();
+            if size {
+                parts.push("size");
+            }
+            if inline_size {
+                parts.push("inline-size");
+            }
+            if layout {
+                parts.push("layout");
+            }
+            if c_style {
+                parts.push("style");
+            }
+            if paint {
+                parts.push("paint");
+            }
+            if parts.is_empty() {
+                "none".to_string()
+            } else {
+                parts.join(" ")
+            }
+        }
+    };
+    map.insert("contain".to_string(), contain_str);
+
     // Box sizing
     let bs_str = match style.box_sizing {
         mango_css::values::BoxSizing::BorderBox => "border-box",
@@ -512,8 +747,36 @@ pub fn op_mango_get_computed_style(
     let used_margins = state
         .try_borrow::<LayoutMargins>()
         .and_then(|m| m.borrow().get(&nid.raw()).copied());
+    let is_replaced_or_widget = node_elem
+        .map(|el| {
+            matches!(
+                el.tag_name.to_ascii_lowercase().as_str(),
+                "img"
+                    | "svg"
+                    | "canvas"
+                    | "video"
+                    | "iframe"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "button"
+            )
+        })
+        .unwrap_or(false);
+    let ignore_inline_block_margins =
+        style.display == mango_css::values::Display::Inline && !is_replaced_or_widget;
     let (used_mt, used_mr, used_mb, used_ml) = match used_margins {
-        Some([t, r, b, l]) => (Some(t), Some(r), Some(b), Some(l)),
+        Some([t, r, b, l]) => {
+            if ignore_inline_block_margins {
+                if style.writing_mode.is_vertical() {
+                    (Some(t), None, Some(b), None)
+                } else {
+                    (None, Some(r), None, Some(l))
+                }
+            } else {
+                (Some(t), Some(r), Some(b), Some(l))
+            }
+        }
         None => (None, None, None, None),
     };
     let format_margin =
@@ -537,6 +800,43 @@ pub fn op_mango_get_computed_style(
     map.insert("margin-right".to_string(), mr.clone());
     map.insert("margin-bottom".to_string(), mb.clone());
     map.insert("margin-left".to_string(), ml.clone());
+    let (mbs, mbe) =
+        match style.writing_mode {
+            mango_css::values::WritingMode::HorizontalTb => (&mt, &mb),
+            mango_css::values::WritingMode::VerticalRl
+            | mango_css::values::WritingMode::SidewaysRl => (&mr, &ml),
+            mango_css::values::WritingMode::VerticalLr
+            | mango_css::values::WritingMode::SidewaysLr => (&ml, &mr),
+        };
+    let (mis, mie) = match style.writing_mode {
+        mango_css::values::WritingMode::HorizontalTb => {
+            if style.direction == mango_css::values::Direction::Rtl {
+                (&mr, &ml)
+            } else {
+                (&ml, &mr)
+            }
+        }
+        mango_css::values::WritingMode::SidewaysLr => {
+            if style.direction == mango_css::values::Direction::Rtl {
+                (&mt, &mb)
+            } else {
+                (&mb, &mt)
+            }
+        }
+        mango_css::values::WritingMode::VerticalLr
+        | mango_css::values::WritingMode::VerticalRl
+        | mango_css::values::WritingMode::SidewaysRl => {
+            if style.direction == mango_css::values::Direction::Rtl {
+                (&mb, &mt)
+            } else {
+                (&mt, &mb)
+            }
+        }
+    };
+    map.insert("margin-block-start".to_string(), mbs.clone());
+    map.insert("margin-block-end".to_string(), mbe.clone());
+    map.insert("margin-inline-start".to_string(), mis.clone());
+    map.insert("margin-inline-end".to_string(), mie.clone());
     let margin_shorthand = serialize_4_box(&mt, &mr, &mb, &ml);
     map.insert("margin".to_string(), margin_shorthand);
     map.insert("margin-trim".to_string(), style.margin_trim().to_string());
@@ -573,33 +873,33 @@ pub fn op_mango_get_computed_style(
     let padding_shorthand = serialize_4_box(&pt, &pr, &pb, &pl);
     map.insert("padding".to_string(), padding_shorthand);
 
-#[inline]
-fn format_border_or_outline_width(w: f32) -> String {
-    if w <= 0.0 {
-        "0px".to_string()
-    } else if w < 1.0 {
-        "1px".to_string()
-    } else {
-        format!("{}px", w.floor() as u32)
-    }
-}
-
-#[inline]
-fn snap_as_line_width(val: f32) -> String {
-    let sign = if val < 0.0 { -1.0 } else { 1.0 };
-    let mag = val.abs();
-    if mag == 0.0 {
-        "0px".to_string()
-    } else if mag < 1.0 {
-        if sign < 0.0 {
-            "-1px".to_string()
-        } else {
+    #[inline]
+    fn format_border_or_outline_width(w: f32) -> String {
+        if w <= 0.0 {
+            "0px".to_string()
+        } else if w < 1.0 {
             "1px".to_string()
+        } else {
+            format!("{}px", w.floor() as u32)
         }
-    } else {
-        format!("{}px", (sign * mag.floor()) as i32)
     }
-}
+
+    #[inline]
+    fn snap_as_line_width(val: f32) -> String {
+        let sign = if val < 0.0 { -1.0 } else { 1.0 };
+        let mag = val.abs();
+        if mag == 0.0 {
+            "0px".to_string()
+        } else if mag < 1.0 {
+            if sign < 0.0 {
+                "-1px".to_string()
+            } else {
+                "1px".to_string()
+            }
+        } else {
+            format!("{}px", (sign * mag.floor()) as i32)
+        }
+    }
 
     // Borders
     let btw = format_border_or_outline_width(style.border_top_width);
@@ -610,7 +910,10 @@ fn snap_as_line_width(val: f32) -> String {
     map.insert("border-right-width".to_string(), brw.clone());
     map.insert("border-bottom-width".to_string(), bbw.clone());
     map.insert("border-left-width".to_string(), blw.clone());
-    map.insert("border-width".to_string(), serialize_4_box(&btw, &brw, &bbw, &blw));
+    map.insert(
+        "border-width".to_string(),
+        serialize_4_box(&btw, &brw, &bbw, &blw),
+    );
     map.insert(
         "border-top-color".to_string(),
         format_css_color(&style.border_top_color),
@@ -784,7 +1087,144 @@ fn snap_as_line_width(val: f32) -> String {
     map.insert("flex-line-count".to_string(), flc_str);
     map.insert("order".to_string(), style.order().to_string());
 
+    // CSS Grid resolved track lists (CSS Grid §7.2.6)
+    let resolved_grid = state
+        .try_borrow::<LayoutGridTracks>()
+        .and_then(|t| t.borrow().get(&nid.raw()).cloned());
+    if let Some((cols_str, rows_str)) = resolved_grid {
+        map.insert("grid-template-columns".to_string(), cols_str);
+        map.insert("grid-template-rows".to_string(), rows_str);
+    } else {
+        fn format_specified_tracks(
+            tracks: &[mango_css::values::GridTrackSize],
+            fs: f32,
+            rfs: f32,
+            cb: Option<f32>,
+        ) -> String {
+            if tracks.is_empty() {
+                return "none".to_string();
+            }
+            tracks
+                .iter()
+                .map(|t| match t {
+                    mango_css::values::GridTrackSize::Length(l) => {
+                        format_css_length(l, fs, rfs, cb)
+                    }
+                    mango_css::values::GridTrackSize::Fr(f) => format!("{f}fr"),
+                    mango_css::values::GridTrackSize::Auto => "auto".to_string(),
+                    mango_css::values::GridTrackSize::MinContent => "min-content".to_string(),
+                    mango_css::values::GridTrackSize::MaxContent => "max-content".to_string(),
+                    mango_css::values::GridTrackSize::Subgrid => "subgrid".to_string(),
+                    mango_css::values::GridTrackSize::FitContent(l) => {
+                        format!("fit-content({})", format_css_length(l, fs, rfs, cb))
+                    }
+                    mango_css::values::GridTrackSize::MinMax(min_t, max_t) => {
+                        let a = format_specified_tracks(
+                            std::slice::from_ref(min_t.as_ref()),
+                            fs,
+                            rfs,
+                            cb,
+                        );
+                        let b = format_specified_tracks(
+                            std::slice::from_ref(max_t.as_ref()),
+                            fs,
+                            rfs,
+                            cb,
+                        );
+                        format!("minmax({a}, {b})")
+                    }
+                    mango_css::values::GridTrackSize::RepeatAutoFill(inner) => {
+                        let a = format_specified_tracks(
+                            std::slice::from_ref(inner.as_ref()),
+                            fs,
+                            rfs,
+                            cb,
+                        );
+                        format!("repeat(auto-fill, {a})")
+                    }
+                    mango_css::values::GridTrackSize::RepeatAutoFit(inner) => {
+                        let a = format_specified_tracks(
+                            std::slice::from_ref(inner.as_ref()),
+                            fs,
+                            rfs,
+                            cb,
+                        );
+                        format!("repeat(auto-fit, {a})")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+        map.insert(
+            "grid-template-columns".to_string(),
+            format_specified_tracks(
+                style.grid_template_columns(),
+                style.font_size,
+                style.root_font_size,
+                cb_w,
+            ),
+        );
+        map.insert(
+            "grid-template-rows".to_string(),
+            format_specified_tracks(
+                style.grid_template_rows(),
+                style.font_size,
+                style.root_font_size,
+                None,
+            ),
+        );
+    }
+
     format_flex_alignment_and_overflow(&style, cb_w, &mut map);
+
+    let anims = style.animations();
+    if anims.is_empty() {
+        map.insert("animation-name".to_string(), "none".to_string());
+        map.insert("animation-duration".to_string(), "0s".to_string());
+        map.insert("animation-delay".to_string(), "0s".to_string());
+        map.insert("animation-iteration-count".to_string(), "1".to_string());
+        map.insert("animation-fill-mode".to_string(), "none".to_string());
+    } else {
+        let names: Vec<String> = anims
+            .iter()
+            .map(|a| {
+                if a.name.is_empty() {
+                    "none".to_string()
+                } else {
+                    a.name.clone()
+                }
+            })
+            .collect();
+        let durs: Vec<String> = anims
+            .iter()
+            .map(|a| format!("{}s", a.duration_ms / 1000.0))
+            .collect();
+        let delays: Vec<String> = anims
+            .iter()
+            .map(|a| format!("{}s", a.delay_ms / 1000.0))
+            .collect();
+        let iters: Vec<String> = anims
+            .iter()
+            .map(|a| match a.iteration_count {
+                mango_css::values::AnimationIterationCount::Infinite => "infinite".to_string(),
+                mango_css::values::AnimationIterationCount::Finite(n) => format!("{n}"),
+            })
+            .collect();
+        let fills: Vec<String> = anims
+            .iter()
+            .map(|a| match a.fill_mode {
+                mango_css::values::AnimationFillMode::None => "none".to_string(),
+                mango_css::values::AnimationFillMode::Forwards => "forwards".to_string(),
+                mango_css::values::AnimationFillMode::Backwards => "backwards".to_string(),
+                mango_css::values::AnimationFillMode::Both => "both".to_string(),
+            })
+            .collect();
+        map.insert("animation-name".to_string(), names.join(", "));
+        map.insert("animation-duration".to_string(), durs.join(", "));
+        map.insert("animation-delay".to_string(), delays.join(", "));
+        map.insert("animation-iteration-count".to_string(), iters.join(", "));
+        map.insert("animation-fill-mode".to_string(), fills.join(", "));
+    }
 
     for (k, v) in style.custom_properties.iter() {
         map.insert(k.clone(), v.to_css_string());

@@ -53,6 +53,14 @@ pub fn measure_and_layout_cells(
         }
     }
 
+    let table_has_explicit_h = table_box
+        .style
+        .as_ref()
+        .is_some_and(|s| s.height != Length::Auto)
+        || table_box.get_attribute("height").is_some()
+        || (table_box.is_independent_formatting_context
+            && table_box.dimensions.content.height() > 0.0);
+
     // Layout single-row cells first to determine row heights.
     for cell_ref in all_cells {
         let col_start = cell_ref.start_col;
@@ -80,6 +88,10 @@ pub fn measure_and_layout_cells(
         let mut cell_cb = Dimensions::new(Rect::new(0.0, 0.0, cell_w, cb_h));
         cell_cb.content.size.width = cell_w;
         cell_cb.content.size.height = cb_h;
+        if definite_row_h <= 0.0 {
+            cell_cb.height_indefinite = true;
+            cell_cb.in_table_first_pass = table_has_explicit_h;
+        }
         let mut cell_float_ctx = FloatContext::new();
         crate::block_flow::layout_block(cell, &cell_cb, &mut cell_float_ctx);
 
@@ -143,7 +155,7 @@ pub fn distribute_row_percentage_and_surplus(
     captions_h: f32,
     border_spacing: f32,
     num_rows: usize,
-) {
+) -> bool {
     let mut explicit_table_h = None;
     if table_box.is_independent_formatting_context && table_box.dimensions.content.height() > 0.0 {
         explicit_table_h = Some(table_box.dimensions.content.height());
@@ -151,8 +163,8 @@ pub fn distribute_row_percentage_and_surplus(
     if explicit_table_h.is_none() {
         if let Some(s) = &table_box.style {
             match s.height {
-                Length::Px(px) if px > 0.0 => explicit_table_h = Some(px),
-                Length::Percent(pct) if pct > 0.0 => {
+                Length::Px(px) if px >= 0.0 => explicit_table_h = Some(px),
+                Length::Percent(pct) if pct >= 0.0 => {
                     let cb_h = containing_block.content.height();
                     if cb_h > 0.0 {
                         explicit_table_h = Some(cb_h * (pct / 100.0));
@@ -176,7 +188,7 @@ pub fn distribute_row_percentage_and_surplus(
         } else {
             let num_str = h_str.strip_suffix("px").unwrap_or(h_str).trim();
             if let Ok(px) = num_str.parse::<f32>()
-                && px > 0.0
+                && px >= 0.0
             {
                 explicit_table_h = Some(px);
             }
@@ -218,6 +230,7 @@ pub fn distribute_row_percentage_and_surplus(
             }
         }
     }
+    explicit_table_h.is_some()
 }
 
 pub fn position_rows_and_cells(
@@ -233,6 +246,7 @@ pub fn position_rows_and_cells(
     grid_start_y: f32,
     border_spacing: f32,
     has_row_groups: bool,
+    table_has_definite_h: bool,
 ) -> f32 {
     let mut row_y = grid_start_y + border_spacing;
     let mut row_positions_y = Vec::with_capacity(num_rows);
@@ -276,6 +290,69 @@ pub fn position_rows_and_cells(
                 group.dimensions.content.origin = Point::new(table_x, first_row_y);
                 group.dimensions.content.size.width = table_w;
                 group.dimensions.content.size.height = last_row_bottom - first_row_y;
+            }
+        }
+    }
+
+    // Set <col> and <colgroup> dimensions across the table grid so their backgrounds match cell columns.
+    if !col_widths.is_empty() && num_rows > 0 {
+        let grid_top_y = row_positions_y[0];
+        let grid_bottom_y = row_positions_y[num_rows - 1] + row_natural_heights[num_rows - 1];
+        let grid_h = (grid_bottom_y - grid_top_y).max(0.0);
+        let col_x_and_w = |start: usize, span: usize| -> (f32, f32) {
+            let s = start.min(col_widths.len());
+            let e = (start + span).min(col_widths.len());
+            let x = table_x
+                + border_spacing
+                + (0..s).map(|k| col_widths[k] + border_spacing).sum::<f32>();
+            let w = if e > s {
+                (s..e).map(|k| col_widths[k]).sum::<f32>() + (e - s - 1) as f32 * border_spacing
+            } else {
+                0.0
+            };
+            (x, w.max(0.0))
+        };
+        let parse_span = |node: &LayoutBox| -> usize {
+            node.get_attribute("span")
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .unwrap_or(1)
+                .max(1)
+        };
+        let mut cur_col = 0usize;
+        for child in &mut table_box.children {
+            if super::types::is_table_col(child) {
+                let span = parse_span(child);
+                let (cx, cw) = col_x_and_w(cur_col, span);
+                child.dimensions.content.origin = Point::new(cx, grid_top_y);
+                child.dimensions.content.size.width = cw;
+                child.dimensions.content.size.height = grid_h;
+                cur_col += span;
+            } else if super::types::is_table_colgroup(child) {
+                let group_start = cur_col;
+                let has_col_children = child.children.iter().any(super::types::is_table_col);
+                if has_col_children {
+                    for col in &mut child.children {
+                        if super::types::is_table_col(col) {
+                            let span = parse_span(col);
+                            let (cx, cw) = col_x_and_w(cur_col, span);
+                            col.dimensions.content.origin = Point::new(cx, grid_top_y);
+                            col.dimensions.content.size.width = cw;
+                            col.dimensions.content.size.height = grid_h;
+                            cur_col += span;
+                        }
+                    }
+                    let (gx, gw) = col_x_and_w(group_start, cur_col.saturating_sub(group_start));
+                    child.dimensions.content.origin = Point::new(gx, grid_top_y);
+                    child.dimensions.content.size.width = gw;
+                    child.dimensions.content.size.height = grid_h;
+                } else {
+                    let span = parse_span(child);
+                    let (gx, gw) = col_x_and_w(cur_col, span);
+                    child.dimensions.content.origin = Point::new(gx, grid_top_y);
+                    child.dimensions.content.size.width = gw;
+                    child.dimensions.content.size.height = grid_h;
+                    cur_col += span;
+                }
             }
         }
     }
@@ -336,7 +413,39 @@ pub fn position_rows_and_cells(
             + cell.dimensions.border.top
             + cell.dimensions.border.bottom;
         let allocated_h = (spanned_h - non_content_v).max(0.0);
-        let natural_h = cell.dimensions.content.size.height;
+        let cell_has_definite_h = cell.style.as_ref().is_some_and(|s| {
+            matches!(s.height, Length::Px(px) if px >= 0.0)
+                || (table_has_definite_h && matches!(s.height, Length::Percent(_)))
+        });
+        let relaid_out_pct = if allocated_h > 0.0
+            && (table_has_definite_h || cell_has_definite_h)
+            && has_percent_height_descendant(cell)
+        {
+            cell.dimensions.content.size.width = (cell_w
+                - cell.dimensions.padding.left
+                - cell.dimensions.padding.right
+                - cell.dimensions.border.left
+                - cell.dimensions.border.right)
+                .max(1.0);
+            cell.dimensions.content.size.height = allocated_h.max(1.0);
+            let mut final_cb = cell.dimensions;
+            final_cb.height_indefinite = false;
+            final_cb.in_table_first_pass = false;
+            let mut float_ctx = FloatContext::new();
+            crate::block_flow::layout_block_contents(cell, &final_cb, &mut float_ctx);
+            cell.dimensions.content.size.height = allocated_h.max(1.0);
+            true
+        } else {
+            false
+        };
+        let natural_h = if relaid_out_pct {
+            cell.children
+                .iter()
+                .map(|c| c.dimensions.margin_box().bottom() - cell.dimensions.content.y())
+                .fold(0.0f32, f32::max)
+        } else {
+            cell.dimensions.content.size.height
+        };
         let extra_h = (allocated_h - natural_h).max(0.0);
 
         cell.dimensions.content.size.height = allocated_h.max(1.0);
@@ -404,18 +513,34 @@ pub fn position_rows_and_cells(
             (0.0, shift_y)
         };
 
-        if (dx + va_dx).abs() > 0.001 || (dy + va_dy).abs() > 0.001 {
-            crate::block_flow::shift_descendants(cell, dx + va_dx, dy + va_dy);
+        let shift_x = if relaid_out_pct { va_dx } else { dx + va_dx };
+        let shift_y = if relaid_out_pct { va_dy } else { dy + va_dy };
+        if shift_x.abs() > 0.001 || shift_y.abs() > 0.001 {
+            crate::block_flow::shift_descendants(cell, shift_x, shift_y);
         }
     }
 
     row_y
 }
 
-pub fn cell_intrinsic_metrics(
+fn has_percent_height_descendant(box_node: &LayoutBox) -> bool {
+    for child in &box_node.children {
+        if let Some(s) = &child.style
+            && (s.height.has_percent() || s.min_height.has_percent() || s.max_height.has_percent())
+        {
+            return true;
+        }
+        if has_percent_height_descendant(child) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn cell_intrinsic_metrics<S: std::hash::BuildHasher>(
     cell: &LayoutBox,
     table_width: f32,
-    memo: &mut HashMap<usize, (f32, f32)>,
+    memo: &mut HashMap<usize, (f32, f32), S>,
     is_table_auto_width: bool,
 ) -> (f32, f32, Option<f32>) {
     let mut explicit_w = None;
@@ -471,7 +596,37 @@ pub fn cell_intrinsic_metrics(
     let min_content = content_min.max(0.0);
     let max_content = content_max.max(min_content);
 
-    let (final_min, final_max) = if let Some(ew) = explicit_w {
+    let (min_w, max_w) = if let Some(style) = &cell.style {
+        let mn = match style.min_width {
+            Length::Px(px) if px >= 0.0 => Some(px),
+            Length::Percent(pct) if pct > 0.0 && !is_table_auto_width => {
+                Some(table_width * (pct / 100.0))
+            }
+            _ => None,
+        };
+        let mx = match style.max_width {
+            Length::Px(px) if px >= 0.0 => Some(px),
+            Length::Percent(pct) if pct > 0.0 && !is_table_auto_width => {
+                Some(table_width * (pct / 100.0))
+            }
+            _ => None,
+        };
+        (mn, mx)
+    } else {
+        (None, None)
+    };
+    if let Some(ew) = explicit_w.as_mut() {
+        if let Some(mx) = max_w {
+            *ew = (*ew).min(mx);
+        }
+        if let Some(mn) = min_w {
+            *ew = (*ew).max(mn);
+        }
+    } else if min_w.is_some() || max_w.is_some() {
+        // Record min/max constraint if explicit_w absent and max < content or min > content below.
+    }
+
+    let (mut final_min, mut final_max) = if let Some(ew) = explicit_w {
         let is_pct = cell
             .style
             .as_ref()
@@ -489,6 +644,15 @@ pub fn cell_intrinsic_metrics(
     } else {
         (min_content, max_content)
     };
+    if let Some(mn) = min_w {
+        final_min = final_min.max(mn);
+        final_max = final_max.max(mn);
+    }
+    if let Some(mx) = max_w {
+        let eff_mx = min_w.map_or(mx, |mn| mx.max(mn));
+        final_max = final_max.min(eff_mx);
+        final_min = final_min.min(eff_mx);
+    }
 
     (final_min, final_max, explicit_w)
 }

@@ -50,7 +50,12 @@ impl AnimatedImage {
     /// Returns the frame corresponding to elapsed time `elapsed_ms`.
     pub fn frame_at_time(&self, elapsed_ms: u64) -> &DecodedImage {
         if self.frames.is_empty() {
-            panic!("AnimatedImage has no frames");
+            static EMPTY: std::sync::OnceLock<DecodedImage> = std::sync::OnceLock::new();
+            return EMPTY.get_or_init(|| DecodedImage {
+                width: 0,
+                height: 0,
+                pixels: std::sync::Arc::from([]),
+            });
         }
         if self.frames.len() == 1 || self.total_duration_ms == 0 {
             return &self.frames[0].image;
@@ -88,17 +93,19 @@ impl DecodedImage {
         if self.width == target_w && self.height == target_h {
             return self.clone();
         }
+        let dst_pixels = (target_w as usize).checked_mul(target_h as usize);
         if target_w == 0
             || target_h == 0
             || self.width == 0
             || self.height == 0
             || self.pixels.is_empty()
-            || (self.width as usize) * (self.height as usize) != self.pixels.len()
+            || (self.width as usize).checked_mul(self.height as usize) != Some(self.pixels.len())
+            || dst_pixels.is_none_or(|n| n > 16 * 1024 * 1024)
         {
             return DecodedImage {
-                width: target_w,
-                height: target_h,
-                pixels: vec![0; (target_w * target_h) as usize].into(),
+                width: 0,
+                height: 0,
+                pixels: std::sync::Arc::from([]),
             };
         }
 
@@ -106,24 +113,16 @@ impl DecodedImage {
         let src_h = self.height as usize;
         let dst_w = target_w as usize;
         let dst_h = target_h as usize;
-
-        let mut has_alpha = false;
-        let mut any_non_zero_alpha = false;
-        let mut any_rgb = false;
-        for &p in self.pixels.iter() {
-            let a = (p >> 24) & 0xFF;
-            if a > 0 && a < 255 {
-                has_alpha = true;
-                break;
+        let inter_len = match dst_w.checked_mul(src_h) {
+            Some(n) if n <= 16 * 1024 * 1024 => n,
+            _ => {
+                return DecodedImage {
+                    width: 0,
+                    height: 0,
+                    pixels: std::sync::Arc::from([]),
+                };
             }
-            if a != 0 {
-                any_non_zero_alpha = true;
-            }
-            if (p & 0x00FF_FFFF) != 0 {
-                any_rgb = true;
-            }
-        }
-        let all_zero_alpha = !has_alpha && !any_non_zero_alpha && any_rgb;
+        };
 
         // Precompute horizontal weights
         let h_contribs = compute_resample_weights(src_w, dst_w);
@@ -131,7 +130,7 @@ impl DecodedImage {
         let v_contribs = compute_resample_weights(src_h, dst_h);
 
         // Intermediate buffer: (dst_w x src_h) with 4 float channels [pr, pg, pb, a]
-        let mut intermediate = vec![[0.0f32; 4]; dst_w * src_h];
+        let mut intermediate = vec![[0.0f32; 4]; inter_len];
 
         for sy in 0..src_h {
             let row_offset = sy * src_w;
@@ -146,11 +145,7 @@ impl DecodedImage {
 
                 for (idx, &w) in (contrib.start..contrib.end).zip(contrib.weights.iter()) {
                     let pixel = src_row[idx];
-                    let a = if all_zero_alpha {
-                        255.0
-                    } else {
-                        ((pixel >> 24) & 0xFF) as f32
-                    };
+                    let a = ((pixel >> 24) & 0xFF) as f32;
                     let r = ((pixel >> 16) & 0xFF) as f32;
                     let g = ((pixel >> 8) & 0xFF) as f32;
                     let b = (pixel & 0xFF) as f32;
@@ -186,13 +181,9 @@ impl DecodedImage {
                     sum_a += sample[3] * w;
                 }
 
-                let final_a = if all_zero_alpha && !has_alpha {
-                    255
-                } else {
-                    sum_a.clamp(0.0, 255.0).round() as u32
-                };
-                let (final_r, final_g, final_b) = if final_a > 0 {
-                    let alpha_norm = sum_a.max(1.0) / 255.0;
+                let final_a = sum_a.clamp(0.0, 255.0).round() as u32;
+                let (final_r, final_g, final_b) = if final_a > 0 && sum_a > 1e-4 {
+                    let alpha_norm = sum_a / 255.0;
                     (
                         (sum_pr / alpha_norm).clamp(0.0, 255.0).round() as u32,
                         (sum_pg / alpha_norm).clamp(0.0, 255.0).round() as u32,

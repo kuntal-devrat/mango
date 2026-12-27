@@ -84,6 +84,47 @@ fn test_parse_box_shadow() {
 }
 
 #[test]
+fn test_parse_box_shadow_arbitrary_order() {
+    let css = r#"
+        .card1 { box-shadow: inset 10px 20px 5px #ff0000; }
+        .card2 { box-shadow: #00ff00 5px 15px inset; }
+    "#;
+    let sheet = CssParser::parse_stylesheet(css);
+    assert_eq!(sheet.rules.len(), 2);
+    if let Rule::Style(sr) = &sheet.rules[0] {
+        let shadow = sr
+            .declarations
+            .iter()
+            .find(|d| d.name == "box-shadow")
+            .unwrap();
+        if let Value::BoxShadow(bs) = &shadow.value {
+            assert_eq!(bs.offset_x, 10.0);
+            assert_eq!(bs.offset_y, 20.0);
+            assert_eq!(bs.blur_radius, 5.0);
+            assert!(bs.inset);
+            assert_eq!(bs.color, mango_core::Color::rgba(255, 0, 0, 255));
+        } else {
+            panic!("expected BoxShadow");
+        }
+    }
+    if let Rule::Style(sr) = &sheet.rules[1] {
+        let shadow = sr
+            .declarations
+            .iter()
+            .find(|d| d.name == "box-shadow")
+            .unwrap();
+        if let Value::BoxShadow(bs) = &shadow.value {
+            assert_eq!(bs.offset_x, 5.0);
+            assert_eq!(bs.offset_y, 15.0);
+            assert!(bs.inset);
+            assert_eq!(bs.color, mango_core::Color::rgba(0, 255, 0, 255));
+        } else {
+            panic!("expected BoxShadow");
+        }
+    }
+}
+
+#[test]
 fn test_parse_multiple_box_shadow() {
     let css = r#"
         .card {
@@ -466,4 +507,52 @@ fn test_transition_longhands_and_cubic_bezier() {
     } else {
         panic!("expected style rule");
     }
+}
+
+#[test]
+fn test_font_shorthand_with_calc() {
+    let css = r#"
+        .text {
+            font: italic bold calc(12px + 2vw) / calc(1.2 + 0.2) "Open Sans", sans-serif;
+        }
+    "#;
+    let sheet = CssParser::parse_stylesheet(css);
+    assert_eq!(sheet.rules.len(), 1);
+    if let Rule::Style(sr) = &sheet.rules[0] {
+        let size = sr
+            .declarations
+            .iter()
+            .find(|d| d.name == "font-size")
+            .unwrap();
+        match &size.value {
+            Value::Length(Length::Calc(c)) => {
+                assert_eq!(c.px, 12.0);
+                assert_eq!(c.vw, 2.0);
+            }
+            other => panic!("expected calc font-size, got {:?}", other),
+        }
+        let family = sr
+            .declarations
+            .iter()
+            .find(|d| d.name == "font-family")
+            .unwrap();
+        assert_eq!(family.value, Value::String("Open Sans, sans-serif".into()));
+    } else {
+        panic!("expected style rule");
+    }
+}
+
+#[test]
+fn test_unclosed_transform_and_filter_functions_no_panic() {
+    let sheet = CssParser::parse_stylesheet(
+        r#"
+        .a { transform: translate(10px; }
+        .b { transform: translate(; }
+        .c { transform: translate(😀; }
+        .d { filter: blur(5px; }
+        .e { filter: blur(; }
+        .f { filter: blur(😀; }
+    "#,
+    );
+    assert_eq!(sheet.rules.len(), 6);
 }

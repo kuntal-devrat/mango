@@ -8,7 +8,6 @@ impl BrowserChrome {
     /// Handles mouse movement and updates hovered target. Returns `true` if hover state changed.
     pub fn handle_mouse_move(&mut self, x: f32, y: f32) -> bool {
         let old_hovered = self.hovered_target;
-        let old_status = self.status_text.clone();
         let old_menu_hover = self.context_menu.as_ref().map(|m| m.hovered_idx);
 
         self.mouse_x = x;
@@ -50,7 +49,6 @@ impl BrowserChrome {
                     menu.hovered_idx = None;
                 }
                 return old_hovered != self.hovered_target
-                    || old_status != self.status_text
                     || old_menu_hover != Some(menu.hovered_idx);
             } else {
                 menu.hovered_idx = None;
@@ -111,7 +109,6 @@ impl BrowserChrome {
                 self.hovered_target = Some(HoverTarget::SidebarToggle);
                 return hover_changed
                     || old_hovered != self.hovered_target
-                    || old_status != self.status_text
                     || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
             }
 
@@ -123,7 +120,6 @@ impl BrowserChrome {
                 self.hovered_target = Some(HoverTarget::Workspace(ws_idx));
                 return hover_changed
                     || old_hovered != self.hovered_target
-                    || old_status != self.status_text
                     || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
             }
 
@@ -132,7 +128,6 @@ impl BrowserChrome {
                 self.hovered_target = Some(HoverTarget::NewTab);
                 return hover_changed
                     || old_hovered != self.hovered_target
-                    || old_status != self.status_text
                     || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
             }
 
@@ -150,7 +145,6 @@ impl BrowserChrome {
                     }
                     return hover_changed
                         || old_hovered != self.hovered_target
-                        || old_status != self.status_text
                         || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
                 }
             }
@@ -168,14 +162,12 @@ impl BrowserChrome {
                 }
                 return hover_changed
                     || old_hovered != self.hovered_target
-                    || old_status != self.status_text
                     || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
             }
 
             self.hovered_target = None;
             return hover_changed
                 || old_hovered != self.hovered_target
-                || old_status != self.status_text
                 || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
         }
 
@@ -186,7 +178,6 @@ impl BrowserChrome {
                 self.hovered_target = Some(HoverTarget::SidebarToggle);
                 return hover_changed
                     || old_hovered != self.hovered_target
-                    || old_status != self.status_text
                     || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
             }
 
@@ -195,21 +186,18 @@ impl BrowserChrome {
                 self.hovered_target = Some(HoverTarget::Menu);
                 return hover_changed
                     || old_hovered != self.hovered_target
-                    || old_status != self.status_text
                     || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
             }
             if x >= w - 68.0 && x < w - 36.0 && (4.0..=32.0).contains(&y) {
                 self.hovered_target = Some(HoverTarget::DevToolsToggle);
                 return hover_changed
                     || old_hovered != self.hovered_target
-                    || old_status != self.status_text
                     || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
             }
             if x >= w - 100.0 && x < w - 70.0 && (4.0..=32.0).contains(&y) {
                 self.hovered_target = Some(HoverTarget::NewTab);
                 return hover_changed
                     || old_hovered != self.hovered_target
-                    || old_status != self.status_text
                     || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
             }
 
@@ -224,7 +212,6 @@ impl BrowserChrome {
                 self.hovered_target = Some(HoverTarget::NewTab);
                 return hover_changed
                     || old_hovered != self.hovered_target
-                    || old_status != self.status_text
                     || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
             }
 
@@ -239,7 +226,6 @@ impl BrowserChrome {
                     }
                     return hover_changed
                         || old_hovered != self.hovered_target
-                        || old_status != self.status_text
                         || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
                 }
             }
@@ -257,7 +243,6 @@ impl BrowserChrome {
                     }
                     return hover_changed
                         || old_hovered != self.hovered_target
-                        || old_status != self.status_text
                         || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
                 }
             }
@@ -265,7 +250,6 @@ impl BrowserChrome {
             self.hovered_target = None;
             return hover_changed
                 || old_hovered != self.hovered_target
-                || old_status != self.status_text
                 || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
         }
 
@@ -282,28 +266,24 @@ impl BrowserChrome {
                     self.hovered_target = Some(HoverTarget::Back);
                     return hover_changed
                         || old_hovered != self.hovered_target
-                        || old_status != self.status_text
                         || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
                 }
                 if (nav_start_x + 30.0..=nav_start_x + 56.0).contains(&x) {
                     self.hovered_target = Some(HoverTarget::Forward);
                     return hover_changed
                         || old_hovered != self.hovered_target
-                        || old_status != self.status_text
                         || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
                 }
                 if (nav_start_x + 60.0..=nav_start_x + 86.0).contains(&x) {
                     self.hovered_target = Some(HoverTarget::Reload);
                     return hover_changed
                         || old_hovered != self.hovered_target
-                        || old_status != self.status_text
                         || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
                 }
                 if (nav_start_x + 90.0..=nav_start_x + 116.0).contains(&x) {
                     self.hovered_target = Some(HoverTarget::Home);
                     return hover_changed
                         || old_hovered != self.hovered_target
-                        || old_status != self.status_text
                         || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
                 }
                 let menu_x = w - 34.0;
@@ -311,7 +291,6 @@ impl BrowserChrome {
                     self.hovered_target = Some(HoverTarget::Menu);
                     return hover_changed
                         || old_hovered != self.hovered_target
-                        || old_status != self.status_text
                         || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
                 }
             }
@@ -323,14 +302,12 @@ impl BrowserChrome {
                 self.hovered_target = Some(HoverTarget::AddressBar);
                 return hover_changed
                     || old_hovered != self.hovered_target
-                    || old_status != self.status_text
                     || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
             }
 
             self.hovered_target = None;
             return hover_changed
                 || old_hovered != self.hovered_target
-                || old_status != self.status_text
                 || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
         }
 
@@ -356,10 +333,10 @@ impl BrowserChrome {
             }
             return hover_changed
                 || old_hovered != self.hovered_target
-                || old_status != self.status_text
                 || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx);
         }
 
+        let mut status_changed = false;
         // 4. Content area hit testing (hovered links or form controls)
         if y > HEADER_HEIGHT && y < self.height as f32 - STATUS_BAR_HEIGHT && x >= content_x_offset
         {
@@ -373,57 +350,86 @@ impl BrowserChrome {
                 hover_changed = true;
             }
 
-            if let Some(target_href) = self
-                .root_box
-                .as_ref()
-                .and_then(|root| root.hit_test_link(pt))
-            {
-                if let Some(base) = &self.base_url
-                    && let Ok(resolved) = base.resolve(target_href)
+            // When pointer remains on the exact same non-imagemap DOM node and status already
+            // reflects a hover/ready state, skip the 3 extra layout-tree walks and formatting.
+            let skip_status_recheck = !hover_changed
+                && (self.status_text == "Ready"
+                    || self.status_text.starts_with("Link: ")
+                    || self.status_text.starts_with("Form control: ")
+                    || self.status_text.starts_with("Media <"))
+                && (self.js_runtime.is_some() || self.cached_document.is_some())
+                && hovered_node.is_some_and(|nid| {
+                    let doc = self.document_view();
+                    !matches!(
+                        doc.get(nid).map(|n| &n.data),
+                        Some(mango_html::dom::NodeData::Element(el))
+                            if el.tag_name.eq_ignore_ascii_case("img")
+                                && el.get_attribute("usemap").is_some()
+                    )
+                });
+
+            if !skip_status_recheck {
+                let next_status: Option<String> = if let Some(target_href) = self
+                    .root_box
+                    .as_ref()
+                    .and_then(|root| root.hit_test_link(pt))
                 {
-                    self.status_text = format!("Link: {}", resolved);
+                    if let Some(base) = &self.base_url
+                        && let Ok(resolved) = base.resolve(target_href)
+                    {
+                        Some(format!("Link: {}", resolved))
+                    } else {
+                        Some(format!("Link: {}", target_href))
+                    }
+                } else if let Some(hit) = self
+                    .root_box
+                    .as_ref()
+                    .and_then(|root| root.hit_test_form_control(pt))
+                {
+                    Some(format!(
+                        "Form control: <{} type=\"{}\">",
+                        hit.tag_name, hit.form_type
+                    ))
+                } else if let Some(media) = self
+                    .root_box
+                    .as_ref()
+                    .and_then(|root| root.hit_test_media_control(pt))
+                {
+                    let tag = if media.is_video { "video" } else { "audio" };
+                    let play_state = if media.is_playing {
+                        "Playing"
+                    } else {
+                        "Paused"
+                    };
+                    let cur_m = (media.current_time as u32) / 60;
+                    let cur_s = (media.current_time as u32) % 60;
+                    let dur_m = (media.duration as u32) / 60;
+                    let dur_s = (media.duration as u32) % 60;
+                    Some(format!(
+                        "Media <{}>: {} ({:02}:{:02} / {:02}:{:02}){}",
+                        tag,
+                        play_state,
+                        cur_m,
+                        cur_s,
+                        dur_m,
+                        dur_s,
+                        if media.is_muted { " [Muted]" } else { "" }
+                    ))
+                } else if self.status_text.starts_with("Link: ")
+                    || self.status_text.starts_with("Form control: ")
+                    || self.status_text.starts_with("Media <")
+                {
+                    Some("Ready".to_string())
                 } else {
-                    self.status_text = format!("Link: {}", target_href);
-                }
-            } else if let Some(hit) = self
-                .root_box
-                .as_ref()
-                .and_then(|root| root.hit_test_form_control(pt))
-            {
-                self.status_text = format!(
-                    "Form control: <{} type=\"{}\">",
-                    hit.tag_name, hit.form_type
-                );
-            } else if let Some(media) = self
-                .root_box
-                .as_ref()
-                .and_then(|root| root.hit_test_media_control(pt))
-            {
-                let tag = if media.is_video { "video" } else { "audio" };
-                let play_state = if media.is_playing {
-                    "Playing"
-                } else {
-                    "Paused"
+                    None
                 };
-                let cur_m = (media.current_time as u32) / 60;
-                let cur_s = (media.current_time as u32) % 60;
-                let dur_m = (media.duration as u32) / 60;
-                let dur_s = (media.duration as u32) % 60;
-                self.status_text = format!(
-                    "Media <{}>: {} ({:02}:{:02} / {:02}:{:02}){}",
-                    tag,
-                    play_state,
-                    cur_m,
-                    cur_s,
-                    dur_m,
-                    dur_s,
-                    if media.is_muted { " [Muted]" } else { "" }
-                );
-            } else if self.status_text.starts_with("Link: ")
-                || self.status_text.starts_with("Form control: ")
-                || self.status_text.starts_with("Media <")
-            {
-                self.status_text = "Ready".to_string();
+
+                if let Some(new_status) = next_status
+                    && self.status_text != new_status
+                {
+                    self.status_text = new_status;
+                    status_changed = true;
+                }
             }
         } else {
             if self.set_hover_node(None) {
@@ -434,6 +440,7 @@ impl BrowserChrome {
                 || self.status_text.starts_with("Media <")
             {
                 self.status_text = "Ready".to_string();
+                status_changed = true;
             }
         }
 
@@ -450,8 +457,8 @@ impl BrowserChrome {
         }
 
         hover_changed
+            || status_changed
             || old_hovered != self.hovered_target
-            || old_status != self.status_text
             || old_menu_hover != self.context_menu.as_ref().map(|m| m.hovered_idx)
     }
 }

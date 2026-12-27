@@ -38,7 +38,9 @@ impl TimingFunction {
             TimingFunction::Steps(n, pos) => {
                 let steps = (*n).max(1) as f32;
                 match pos {
-                    StepPosition::JumpStart | StepPosition::Start => ((t * steps).ceil() / steps).clamp(0.0, 1.0),
+                    StepPosition::JumpStart | StepPosition::Start => {
+                        ((t * steps).ceil() / steps).clamp(0.0, 1.0)
+                    }
                     StepPosition::JumpEnd => ((t * steps).floor() / steps).clamp(0.0, 1.0),
                     StepPosition::JumpNone => {
                         if t <= 0.0 || t >= 1.0 {
@@ -261,10 +263,50 @@ impl Default for Animation {
     }
 }
 
+use lightningcss::traits::Parse;
+use lightningcss::values::easing::{
+    EasingFunction as LcEasingFunction, StepPosition as LcStepPosition,
+};
+
 /// Parses a CSS `<easing-function>` keyword or function call (e.g. `ease-in`, `steps(4, end)`).
 pub fn parse_timing_function(s: &str) -> Option<TimingFunction> {
-    let t = s.trim().to_ascii_lowercase();
-    match t.as_str() {
+    let t = s.trim();
+    let t_lower = t.to_ascii_lowercase();
+
+    if let Ok(lc_easing) = LcEasingFunction::parse_string(t) {
+        match lc_easing {
+            LcEasingFunction::Linear => return Some(TimingFunction::Linear),
+            LcEasingFunction::Ease => return Some(TimingFunction::Ease),
+            LcEasingFunction::EaseIn => return Some(TimingFunction::EaseIn),
+            LcEasingFunction::EaseOut => return Some(TimingFunction::EaseOut),
+            LcEasingFunction::EaseInOut => return Some(TimingFunction::EaseInOut),
+            LcEasingFunction::CubicBezier { x1, y1, x2, y2 } => {
+                if (0.0..=1.0).contains(&x1) && (0.0..=1.0).contains(&x2) {
+                    return Some(TimingFunction::CubicBezier(x1, y1, x2, y2));
+                }
+            }
+            LcEasingFunction::Steps { count, position } => {
+                if count >= 1 {
+                    let pos = if t_lower.contains("jump-start") || t_lower == "step-start" {
+                        StepPosition::JumpStart
+                    } else {
+                        match position {
+                            LcStepPosition::Start => StepPosition::Start,
+                            LcStepPosition::End => StepPosition::JumpEnd,
+                            LcStepPosition::JumpNone => StepPosition::JumpNone,
+                            LcStepPosition::JumpBoth => StepPosition::JumpBoth,
+                        }
+                    };
+                    if pos == StepPosition::JumpNone && count < 2 {
+                        return None;
+                    }
+                    return Some(TimingFunction::Steps(count as u32, pos));
+                }
+            }
+        }
+    }
+
+    match t_lower.as_str() {
         "linear" => return Some(TimingFunction::Linear),
         "ease" => return Some(TimingFunction::Ease),
         "ease-in" => return Some(TimingFunction::EaseIn),

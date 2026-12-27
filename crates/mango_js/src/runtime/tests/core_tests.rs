@@ -48,23 +48,6 @@ fn test_timers_set_timeout() {
 }
 
 #[test]
-fn test_snapshot_creation_and_restoration() {
-    let snapshot = crate::runtime::snapshot::get_or_create_v8_snapshot();
-    assert!(!snapshot.is_empty());
-
-    let mut runtime = deno_core::JsRuntime::new(deno_core::RuntimeOptions {
-        startup_snapshot: Some(snapshot),
-        extensions: vec![crate::ops::init_extension()],
-        ..Default::default()
-    });
-    let res = runtime.execute_script(
-        "<test>",
-        "typeof window !== 'undefined' && typeof HTMLElement === 'function' && typeof EventTarget === 'function'",
-    );
-    assert!(res.is_ok());
-}
-
-#[test]
 fn test_core_js_engine() {
     let doc = parse_html("<!DOCTYPE html><html><body><div id='out'>initial</div></body></html>");
     let mut rt = JsRuntime::new(doc, 800.0, 600.0);

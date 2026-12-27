@@ -49,10 +49,22 @@ pub struct ConnectionId {
 }
 
 impl ConnectionId {
+    /// Maximum QUIC v1 Connection ID length in octets (RFC 9000 §17.2).
+    pub const MAX_LEN: usize = 20;
+
+    /// Validates and constructs a QUIC Connection ID from untrusted wire bytes.
+    pub fn try_new(bytes: impl Into<Vec<u8>>) -> Option<Self> {
+        let b = bytes.into();
+        if b.len() > Self::MAX_LEN {
+            return None;
+        }
+        Some(Self { bytes: b })
+    }
+
     pub fn new(bytes: impl Into<Vec<u8>>) -> Self {
         let b = bytes.into();
         assert!(
-            b.len() <= 20,
+            b.len() <= Self::MAX_LEN,
             "Connection ID length must not exceed 20 octets"
         );
         Self { bytes: b }
@@ -125,18 +137,18 @@ impl LongHeaderPacket {
 
         let dcid_len = buf[5] as usize;
         let mut idx = 6;
-        if buf.len() < idx + dcid_len + 1 {
+        if dcid_len > ConnectionId::MAX_LEN || buf.len() < idx + dcid_len + 1 {
             return None;
         }
-        let dcid = ConnectionId::new(&buf[idx..idx + dcid_len]);
+        let dcid = ConnectionId::try_new(&buf[idx..idx + dcid_len])?;
         idx += dcid_len;
 
         let scid_len = buf[idx] as usize;
         idx += 1;
-        if buf.len() < idx + scid_len {
+        if scid_len > ConnectionId::MAX_LEN || buf.len() < idx + scid_len {
             return None;
         }
-        let scid = ConnectionId::new(&buf[idx..idx + scid_len]);
+        let scid = ConnectionId::try_new(&buf[idx..idx + scid_len])?;
         idx += scid_len;
 
         let mut token = Vec::new();
@@ -205,7 +217,7 @@ impl ShortHeaderPacket {
 
     /// Parses a 1-RTT short header packet assuming known DCID length.
     pub fn parse(buf: &[u8], dcid_len: usize) -> Option<Self> {
-        if buf.len() < 1 + dcid_len + 2 {
+        if dcid_len > ConnectionId::MAX_LEN || buf.len() < 1 + dcid_len + 2 {
             return None;
         }
         let first = buf[0];
@@ -216,7 +228,7 @@ impl ShortHeaderPacket {
         let key_phase = (first & 0x04) != 0;
 
         let mut idx = 1;
-        let dcid = ConnectionId::new(&buf[idx..idx + dcid_len]);
+        let dcid = ConnectionId::try_new(&buf[idx..idx + dcid_len])?;
         idx += dcid_len;
 
         let packet_number = u16::from_be_bytes([buf[idx], buf[idx + 1]]) as u64;
@@ -497,5 +509,22 @@ mod tests {
         } else {
             panic!("Expected PathChallenge frame");
         }
+    }
+
+    #[test]
+    fn test_quic_rejects_oversized_connection_ids_without_panic() {
+        // Long Header packet claiming DCID len = 255 (> RFC 9000 20-byte limit)
+        let mut buf = vec![0xC0, 0x00, 0x00, 0x00, 0x01, 255];
+        buf.extend(std::iter::repeat_n(0xAA, 260));
+        assert!(LongHeaderPacket::parse(&buf).is_none());
+
+        // Valid DCID (4), invalid SCID len = 21
+        let mut buf2 = vec![0xC0, 0x00, 0x00, 0x00, 0x01, 4, 1, 2, 3, 4, 21];
+        buf2.extend(std::iter::repeat_n(0xBB, 32));
+        assert!(LongHeaderPacket::parse(&buf2).is_none());
+
+        // Short Header with dcid_len > 20
+        assert!(ShortHeaderPacket::parse(&buf, 21).is_none());
+        assert!(ConnectionId::try_new(vec![0u8; 21]).is_none());
     }
 }

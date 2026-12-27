@@ -28,6 +28,7 @@ pub mod bidi;
 pub mod block_flow;
 pub mod box_model;
 pub mod box_tree;
+pub mod containment;
 pub mod dimensions;
 pub mod display_list;
 pub mod flex_flow;
@@ -43,6 +44,66 @@ pub mod taffy_adapter;
 
 use std::sync::Arc;
 
+/// Snapshot of thread-local CSS and layout context propagated into Rayon workers.
+#[derive(Clone)]
+pub(crate) struct ParallelLayoutContext {
+    viewport: (f32, f32),
+    container_size: f32,
+    doc_base_dir: Option<std::path::PathBuf>,
+    doc_url: Option<String>,
+    subframes: Vec<(String, String)>,
+    subframe_policies: Vec<(String, Option<String>)>,
+}
+
+impl ParallelLayoutContext {
+    /// Captures the active thread-local layout context on the parent thread.
+    pub(crate) fn capture(capture_subframes: bool) -> Self {
+        Self {
+            viewport: mango_css::get_current_viewport(),
+            container_size: mango_css::get_context_container_size(),
+            doc_base_dir: crate::style_tree::current_document_base_dir(),
+            doc_url: crate::box_tree::iframe_sizing::current_document_url(),
+            subframes: if capture_subframes {
+                crate::box_tree::media::snapshot_subframe_cache()
+            } else {
+                Vec::new()
+            },
+            subframe_policies: if capture_subframes {
+                crate::box_tree::iframe_sizing::snapshot_subframe_policies()
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    /// Runs `f` with this context installed on the current Rayon thread, returning any anchors registered.
+    pub(crate) fn run<R>(&self, f: impl FnOnce() -> R) -> (R, Vec<(String, mango_core::Rect)>) {
+        let saved_vp = mango_css::get_current_viewport();
+        let saved_cs = mango_css::get_context_container_size();
+        let saved_dir = crate::style_tree::current_document_base_dir();
+        let saved_url = crate::box_tree::iframe_sizing::current_document_url();
+        let saved_anchors = crate::block_flow::anchor::take_thread_anchors();
+
+        mango_css::set_current_viewport(self.viewport.0, self.viewport.1);
+        mango_css::set_context_container_size(self.container_size);
+        crate::style_tree::set_current_document_base_dir(self.doc_base_dir.clone());
+        crate::box_tree::iframe_sizing::set_current_document_url(self.doc_url.clone());
+        crate::box_tree::media::apply_subframe_cache_snapshot(&self.subframes);
+        crate::box_tree::iframe_sizing::apply_subframe_policies_snapshot(&self.subframe_policies);
+
+        let result = f();
+
+        let produced_anchors = crate::block_flow::anchor::take_thread_anchors();
+        crate::block_flow::anchor::extend_anchors(saved_anchors);
+        crate::box_tree::iframe_sizing::set_current_document_url(saved_url);
+        crate::style_tree::set_current_document_base_dir(saved_dir);
+        mango_css::set_context_container_size(saved_cs);
+        mango_css::set_current_viewport(saved_vp.0, saved_vp.1);
+
+        (result, produced_anchors)
+    }
+}
+
 pub use a11y::{A11yNode, A11yRole, A11yState, A11yTree, CheckedState, PressedState};
 pub use bidi::{BidiRun, bidi_visual_runs};
 pub use block_flow::layout_block;
@@ -53,7 +114,8 @@ pub use box_model::{
 };
 pub use box_tree::{
     CompactAttributes, FormControlHit, LayoutBox, MediaClickAction, MediaControlHit,
-    build_box_tree, build_box_tree_with_maps,
+    build_box_tree, build_box_tree_with_maps, clear_subframe_cache, get_subframe_html,
+    register_subframe_html,
 };
 pub use dimensions::Dimensions;
 pub use display_list::{
@@ -91,12 +153,24 @@ pub fn apply_box_style_overrides<F>(root: &mut LayoutBox, f: &mut F)
 where
     F: FnMut(Option<mango_html::dom::NodeId>, &mut mango_css::computed::ComputedStyle),
 {
-    if let Some(style_arc) = root.style.as_mut() {
+    apply_box_style_overrides_filtered(root, &|_| true, f);
+}
+
+/// Visits boxes whose `node_id` matches `predicate`, only calling `Arc::make_mut`
+/// on matching boxes so unaffected nodes keep shared styles with zero copies.
+pub fn apply_box_style_overrides_filtered<P, F>(root: &mut LayoutBox, predicate: &P, f: &mut F)
+where
+    P: Fn(Option<mango_html::dom::NodeId>) -> bool,
+    F: FnMut(Option<mango_html::dom::NodeId>, &mut mango_css::computed::ComputedStyle),
+{
+    if predicate(root.node_id)
+        && let Some(style_arc) = root.style.as_mut()
+    {
         let style = std::sync::Arc::make_mut(style_arc);
         f(root.node_id, style);
     }
     for child in &mut root.children {
-        apply_box_style_overrides(child, f);
+        apply_box_style_overrides_filtered(child, predicate, f);
     }
 }
 
@@ -116,6 +190,19 @@ pub fn relayout_box_tree_with_scroll_xy(
     scroll_x: f32,
     scroll_y: f32,
 ) -> DisplayList {
+    let mut list = DisplayList::with_capacity(64);
+    relayout_box_tree_into(root, viewport, scroll_x, scroll_y, &mut list);
+    list
+}
+
+/// Re-runs layout for an already-built box tree and refills `list` in place.
+pub fn relayout_box_tree_into(
+    root: &mut LayoutBox,
+    viewport: Size,
+    scroll_x: f32,
+    scroll_y: f32,
+    list: &mut DisplayList,
+) {
     mango_css::set_current_viewport(viewport.width, viewport.height);
     let containing_block = Dimensions::new(Rect::new(0.0, 0.0, viewport.width, viewport.height));
     let mut float_ctx = FloatContext::new();
@@ -123,7 +210,7 @@ pub fn relayout_box_tree_with_scroll_xy(
 
     // Explicitly reset children before the traversal so that a re-layout of an
     // already laid-out tree does not accumulate stale offsets.
-    build_display_list_with_scroll_xy(root, scroll_x, scroll_y)
+    display_list::build_display_list_with_scroll_into(root, scroll_x, scroll_y, list);
 }
 
 /// Collects `(DOM node id, computed style)` pairs for every styled box in the tree.
@@ -138,6 +225,8 @@ pub fn collect_box_styles(
         collect_box_styles(child, out);
     }
 }
+
+pub use display_list::collect_box_rects_with_scroll;
 
 /// Collects the border-box geometry of every box backed by a DOM node.
 ///
@@ -185,12 +274,62 @@ pub fn collect_box_rects_and_margins(
             border.height(),
         ]);
         let m = &root.dimensions.margin;
-        margins
-            .entry(node_id.raw())
-            .or_insert([m.top, m.right, m.bottom, m.left]);
+        margins.entry(node_id.raw()).or_insert([
+            m.top,
+            m.right,
+            root.own_margin_bottom.unwrap_or(m.bottom),
+            m.left,
+        ]);
     }
     for child in &root.children {
         collect_box_rects_and_margins(child, rects, margins);
+    }
+}
+
+/// Collects border-box geometry, used margins, and resolved grid track lists in one traversal.
+pub fn collect_box_metrics(
+    root: &LayoutBox,
+    rects: &mut std::collections::HashMap<u32, [f32; 4]>,
+    margins: &mut std::collections::HashMap<u32, [f32; 4]>,
+    grid_tracks: &mut std::collections::HashMap<u32, (String, String)>,
+) {
+    if let Some(node_id) = root.node_id {
+        let border = root.dimensions.border_box();
+        rects.entry(node_id.raw()).or_insert([
+            border.x(),
+            border.y(),
+            border.width(),
+            border.height(),
+        ]);
+        let m = &root.dimensions.margin;
+        margins.entry(node_id.raw()).or_insert([
+            m.top,
+            m.right,
+            root.own_margin_bottom.unwrap_or(m.bottom),
+            m.left,
+        ]);
+        if let Some(ref tracks) = root.resolved_grid_tracks {
+            grid_tracks
+                .entry(node_id.raw())
+                .or_insert_with(|| tracks.clone());
+        }
+    }
+    for child in &root.children {
+        collect_box_metrics(child, rects, margins, grid_tracks);
+    }
+}
+
+/// Collects `[scroll_width, scroll_height]` extents for every box backed by a DOM node.
+pub fn collect_box_scroll_sizes(
+    root: &LayoutBox,
+    out: &mut std::collections::HashMap<u32, [f32; 2]>,
+) {
+    if let Some(node_id) = root.node_id {
+        let (ew, eh) = root.scrollable_extent();
+        out.entry(node_id.raw()).or_insert([ew, eh]);
+    }
+    for child in &root.children {
+        collect_box_scroll_sizes(child, out);
     }
 }
 
@@ -274,6 +413,13 @@ pub fn layout_styled_document_ref(
     scroll_y: f32,
 ) -> (LayoutBox, DisplayList) {
     crate::block_flow::anchor::clear_anchors();
+    crate::box_tree::set_current_document_url(doc.document_url.clone());
+    for (url, html) in &doc.subframe_htmls {
+        register_subframe_html(url.clone(), html.clone());
+    }
+    for (url, policy) in &doc.subframe_policies {
+        crate::box_tree::register_subframe_policy(url.clone(), policy.clone());
+    }
     let t_box_start = std::time::Instant::now();
     with_layout_scratchpad(|_scratch| {
         let maps = collect_image_maps(doc);
@@ -321,6 +467,72 @@ pub fn layout_styled_document_ref(
 
         (root_box, display_list)
     })
+}
+
+/// Re-lays out an isolated subtree rooted at `boundary_node_id` in-place within an existing `root_box`.
+///
+/// Under Blink LayoutNG and CSS Containment Level 2, layout boundaries (`contain: layout`,
+/// fixed-size containers with `overflow != visible`) guarantee that internal geometry changes
+/// do not affect the surrounding document tree. Rebuilding and reflowing only the dirty subtree
+/// avoids full-document layout walks and box reconstruction passes.
+pub fn relayout_subtree_in_place(
+    root_box: &mut LayoutBox,
+    boundary_node_id: mango_html::dom::NodeId,
+    doc: &Document,
+    styled_root: &StyledNode,
+    _env: &mango_css::MediaEnvironment,
+) -> bool {
+    let Some(styled_boundary) = styled_root.find_node(boundary_node_id) else {
+        return false;
+    };
+    let Some(box_boundary) = root_box.find_node_mut(boundary_node_id) else {
+        return false;
+    };
+
+    let saved_origin = box_boundary.dimensions.content.origin;
+    let saved_margin = box_boundary.dimensions.margin;
+    let saved_padding = box_boundary.dimensions.padding;
+    let saved_border = box_boundary.dimensions.border;
+    let saved_w = box_boundary.dimensions.content.size.width;
+    let saved_h = box_boundary.dimensions.content.size.height;
+
+    // Update style and attributes on the boundary box
+    box_boundary.style = Some(styled_boundary.style.clone());
+    box_boundary.attributes = styled_boundary.attributes.clone();
+
+    crate::box_tree::set_current_document_url(doc.document_url.clone());
+    for (url, html) in &doc.subframe_htmls {
+        register_subframe_html(url.clone(), html.clone());
+    }
+    for (url, policy) in &doc.subframe_policies {
+        crate::box_tree::register_subframe_policy(url.clone(), policy.clone());
+    }
+    let maps = collect_image_maps(doc);
+    let new_box = build_box_tree_with_maps(styled_boundary, Some(&maps));
+    box_boundary.children = new_box.children;
+
+    let cb = Dimensions::new(Rect::new(saved_origin.x, saved_origin.y, saved_w, saved_h));
+    let mut float_ctx = FloatContext::new();
+    layout_block(box_boundary, &cb, &mut float_ctx);
+
+    // Restore boundary origin and fixed dimensions so ancestors and siblings remain intact
+    box_boundary.dimensions.content.origin = saved_origin;
+    box_boundary.dimensions.margin = saved_margin;
+    box_boundary.dimensions.padding = saved_padding;
+    box_boundary.dimensions.border = saved_border;
+    if saved_w > 0.0 && !styled_boundary.style.width.is_auto() {
+        box_boundary.dimensions.content.size.width = saved_w;
+    }
+    if saved_h > 0.0 && !styled_boundary.style.height.is_auto() {
+        box_boundary.dimensions.content.size.height = saved_h;
+    }
+
+    clamp_scroll_offsets(box_boundary);
+    box_boundary.prune_raw_children();
+    box_boundary.is_dirty = true;
+    root_box.is_dirty = true;
+
+    true
 }
 
 fn clamp_scroll_offsets(box_node: &mut LayoutBox) {
@@ -506,5 +718,44 @@ p { font-family: Ahem; margin: 1em 0; width: 200px; }
             Some(mango_css::values::Display::TableCell)
         );
         assert_eq!(test_box.dimensions.content.size.width, 0.0);
+    }
+
+    #[test]
+    fn test_parallel_grid_layout_propagates_viewport_units() {
+        // With 6 grid items, format_grid_item runs across Rayon worker threads;
+        // `width: 25vw` inside items must see the active 1200px viewport, not 800px.
+        let items: String = (0..6)
+            .map(|i| {
+                format!(
+                    r#"<div class="cell" id="cell-{i}" style="width: 25vw; height: 20px;">x</div>"#
+                )
+            })
+            .collect();
+        let html = format!(
+            r#"<!DOCTYPE html><body><div style="display: grid; grid-template-columns: repeat(3, 400px); width: 1200px;">{items}</div></body>"#
+        );
+        let doc = mango_html::parse_html(&html);
+        let (root_box, _dl) = layout_document(&doc, &[], Size::new(1200.0, 700.0));
+
+        fn collect_cells<'a>(b: &'a LayoutBox, out: &mut Vec<&'a LayoutBox>) {
+            if b.get_attribute("id")
+                .is_some_and(|id| id.starts_with("cell-"))
+            {
+                out.push(b);
+            }
+            for c in &b.children {
+                collect_cells(c, out);
+            }
+        }
+        let mut cells = Vec::new();
+        collect_cells(&root_box, &mut cells);
+        assert_eq!(cells.len(), 6);
+        for cell in cells {
+            assert!(
+                (cell.dimensions.content.width() - 300.0).abs() < 1.0,
+                "expected 25vw of 1200px = 300px, got {}",
+                cell.dimensions.content.width()
+            );
+        }
     }
 }

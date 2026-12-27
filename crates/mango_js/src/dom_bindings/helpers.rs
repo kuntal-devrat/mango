@@ -15,7 +15,7 @@ pub(crate) fn clone_subtree(doc: &mut Document, node_id: NodeId, deep: bool) -> 
             public_id,
             system_id,
         } => doc.create_doctype(&name, &public_id, &system_id),
-        NodeData::Document => return None,
+        NodeData::Document => doc.create_document_node(),
     };
     if deep {
         let children: Vec<NodeId> = doc.children(node_id).map(|n| n.id).collect();
@@ -39,6 +39,63 @@ pub(crate) fn clone_subtree(doc: &mut Document, node_id: NodeId, deep: bool) -> 
     Some(new_id)
 }
 
+fn attach_adopted_node(
+    target: &mut Document,
+    parent: NodeId,
+    new_id: NodeId,
+    before: Option<NodeId>,
+) {
+    if let Some(b) = before {
+        let _ = target.insert_before(parent, new_id, b);
+    } else {
+        target.append_child(parent, new_id);
+    }
+}
+
+fn adopt_children_impl(
+    source: &Document,
+    source_id: NodeId,
+    target: &mut Document,
+    parent: NodeId,
+    before_node: Option<NodeId>,
+) {
+    for child in source.children(source_id) {
+        match &child.data {
+            NodeData::Element(el) => {
+                let new_id = target.create_element(&el.tag_name, el.attributes.clone());
+                attach_adopted_node(target, parent, new_id, before_node);
+                if let Some(src_sr) = el.shadow_root {
+                    let mode = el.shadow_root_mode.as_deref().unwrap_or("open");
+                    if let Some(dst_sr) = target.attach_shadow_with_options(
+                        new_id,
+                        mode,
+                        el.shadow_root_clonable,
+                        el.shadow_root_delegates_focus,
+                    ) {
+                        adopt_children_impl(source, src_sr, target, dst_sr, None);
+                    }
+                }
+                if el.tag_name.eq_ignore_ascii_case("template") {
+                    if let Some(src_frag) = source.template_contents(child.id) {
+                        let dst_frag = target.get_or_create_template_contents(new_id);
+                        adopt_children_impl(source, src_frag, target, dst_frag, None);
+                    }
+                }
+                adopt_children_impl(source, child.id, target, new_id, None);
+            }
+            NodeData::Text(t) => {
+                let new_id = target.create_text(t);
+                attach_adopted_node(target, parent, new_id, before_node);
+            }
+            NodeData::Comment(c) => {
+                let new_id = target.create_comment(c);
+                attach_adopted_node(target, parent, new_id, before_node);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Copies all element/text/comment children of `source` into `target` under `parent`.
 ///
 /// Used by `innerHTML`/`outerHTML` setters: the fragment is parsed into a temporary
@@ -49,30 +106,7 @@ pub(crate) fn adopt_children(
     target: &mut Document,
     parent: NodeId,
 ) {
-    for child in source.children(source_id) {
-        match &child.data {
-            NodeData::Element(el) => {
-                let new_id = target.create_element(&el.tag_name, el.attributes.clone());
-                target.append_child(parent, new_id);
-                if el.tag_name.eq_ignore_ascii_case("template") {
-                    if let Some(src_frag) = source.template_contents(child.id) {
-                        let dst_frag = target.get_or_create_template_contents(new_id);
-                        adopt_children(source, src_frag, target, dst_frag);
-                    }
-                }
-                adopt_children(source, child.id, target, new_id);
-            }
-            NodeData::Text(t) => {
-                let new_id = target.create_text(t);
-                target.append_child(parent, new_id);
-            }
-            NodeData::Comment(c) => {
-                let new_id = target.create_comment(c);
-                target.append_child(parent, new_id);
-            }
-            _ => {}
-        }
-    }
+    adopt_children_impl(source, source_id, target, parent, None);
 }
 
 /// Copies all element/text/comment children of `source` into `target` under `parent`,
@@ -84,30 +118,7 @@ pub(crate) fn adopt_children_before(
     parent: NodeId,
     before_node: NodeId,
 ) {
-    for child in source.children(source_id) {
-        match &child.data {
-            NodeData::Element(el) => {
-                let new_id = target.create_element(&el.tag_name, el.attributes.clone());
-                let _ = target.insert_before(parent, new_id, before_node);
-                if el.tag_name.eq_ignore_ascii_case("template") {
-                    if let Some(src_frag) = source.template_contents(child.id) {
-                        let dst_frag = target.get_or_create_template_contents(new_id);
-                        adopt_children(source, src_frag, target, dst_frag);
-                    }
-                }
-                adopt_children(source, child.id, target, new_id);
-            }
-            NodeData::Text(t) => {
-                let new_id = target.create_text(t);
-                let _ = target.insert_before(parent, new_id, before_node);
-            }
-            NodeData::Comment(c) => {
-                let new_id = target.create_comment(c);
-                let _ = target.insert_before(parent, new_id, before_node);
-            }
-            _ => {}
-        }
-    }
+    adopt_children_impl(source, source_id, target, parent, Some(before_node));
 }
 
 /// Collects document-level collections (`document.forms`, `document.images`, …).
@@ -137,5 +148,3 @@ pub(crate) fn collect_elements_by_kind(
         collect_elements_by_kind(doc, child.id, kind, out);
     }
 }
-
-

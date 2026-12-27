@@ -226,7 +226,8 @@ pub(crate) fn layout_table_contents(
         let has_inlines = table_box.children.iter().any(|c| c.is_inline());
         if has_inlines {
             let mut inline_float_ctx = FloatContext::new();
-            let inline_h = crate::inline_flow::layout_inline_children(table_box, &mut inline_float_ctx);
+            let inline_h =
+                crate::inline_flow::layout_inline_children(table_box, &mut inline_float_ctx);
             current_y += inline_h;
             max_child_w = table_box.dimensions.content.width();
         } else {
@@ -245,7 +246,8 @@ pub(crate) fn layout_table_contents(
                     bottom_captions_h += ch;
                     max_child_w = max_child_w.max(child.dimensions.margin_box().width());
                 } else {
-                    let mut child_cb = Dimensions::new(Rect::new(table_x, current_y, table_w, 10000.0));
+                    let mut child_cb =
+                        Dimensions::new(Rect::new(table_x, current_y, table_w, 10000.0));
                     child_cb.content.size.width = table_w;
                     let mut child_float_ctx = FloatContext::new();
                     crate::block_flow::layout_block(child, &child_cb, &mut child_float_ctx);
@@ -436,7 +438,7 @@ pub(crate) fn layout_table_contents(
     let total_spacing = (num_cols + 1) as f32 * border_spacing;
     let available_w = (table_w - total_spacing).max(0.0);
 
-    let col_widths = if is_fixed {
+    let mut col_widths = if is_fixed {
         compute_fixed_column_widths(num_cols, &col_specs, &row_refs, table_box, available_w)
     } else {
         compute_auto_column_widths(
@@ -449,6 +451,36 @@ pub(crate) fn layout_table_contents(
             border_spacing,
         )
     };
+
+    let non_content_w = table_box.dimensions.border.left
+        + table_box.dimensions.border.right
+        + table_box.dimensions.padding.left
+        + table_box.dimensions.padding.right;
+    let mut cap_min_w = 0.0f32;
+    {
+        let mut cap_memo = std::collections::HashMap::new();
+        let cap_font_size = style.font_size;
+        let cap_weight = if crate::inline_flow::is_bold_weight(style.font_weight, style.font_size) {
+            mango_paint::FontWeight::Bold
+        } else {
+            mango_paint::FontWeight::Regular
+        };
+        let cap_family = mango_text::resolve_family(&style.font_family);
+        for &cap_idx in top_caption_indices
+            .iter()
+            .chain(bottom_caption_indices.iter())
+        {
+            let (c_min, _) = super::intrinsic::measure_box_intrinsic_widths(
+                &table_box.children[cap_idx],
+                cap_font_size,
+                cap_weight,
+                cap_family,
+                &mut cap_memo,
+            );
+            cap_min_w = cap_min_w.max(c_min);
+        }
+    }
+    let min_grid_w_from_cap = (cap_min_w - non_content_w).max(0.0);
 
     let actual_table_w = col_widths.iter().sum::<f32>() + total_spacing;
     let is_auto_table_width = (style.width == Length::Auto
@@ -470,18 +502,25 @@ pub(crate) fn layout_table_contents(
         } else {
             f32::INFINITY
         };
-        let clamped_w = actual_table_w.max(min_w);
+        let clamped_w = actual_table_w.max(min_w).max(min_grid_w_from_cap);
         if max_w >= actual_table_w {
             clamped_w.min(max_w)
         } else {
             clamped_w
         }
     } else {
-        // A specified width may still be widened by columns whose min-content
-        // widths cannot be satisfied (CSS 2.1 §17.5.2).
-        table_w.max(actual_table_w)
+        // A specified width may still be widened by columns or captions whose min-content
+        // widths cannot be satisfied (CSS 2.1 §17.5.2, CSS Tables 3).
+        table_w.max(actual_table_w).max(min_grid_w_from_cap)
     };
     if (new_table_w - table_w).abs() > 0.01 {
+        if new_table_w > actual_table_w && !col_widths.is_empty() {
+            let extra = new_table_w - actual_table_w;
+            let per_col = extra / col_widths.len() as f32;
+            for cw in &mut col_widths {
+                *cw += per_col;
+            }
+        }
         table_w = new_table_w;
         table_box.dimensions.content.size.width = table_w;
 
@@ -537,7 +576,7 @@ pub(crate) fn layout_table_contents(
         bottom_captions_h += h;
     }
     let total_captions_h = top_captions_h + bottom_captions_h;
-    distribute_row_percentage_and_surplus(
+    let table_has_definite_h = distribute_row_percentage_and_surplus(
         table_box,
         containing_block,
         &row_refs,
@@ -561,6 +600,7 @@ pub(crate) fn layout_table_contents(
         grid_start_y,
         border_spacing,
         has_row_groups,
+        table_has_definite_h,
     );
 
     current_y = row_y;

@@ -2,6 +2,16 @@
 (function() {
     if (typeof globalThis.test_driver !== 'undefined') return;
 
+    var _dispatchTrusted = function(target, evt) {
+        if (!target) return;
+        evt._isTrusted = true;
+        if (typeof globalThis._dispatchDOMEvent === 'function') {
+            globalThis._dispatchDOMEvent(target, evt);
+        } else if (typeof target.dispatchEvent === 'function') {
+            target.dispatchEvent(evt);
+        }
+    };
+
     var test_driver = {
         click: function(element) {
             return new Promise(function(resolve, reject) {
@@ -18,11 +28,11 @@
                     var mouseup = new MouseEvent('mouseup', { bubbles: true, cancelable: true, clientX: clientX, clientY: clientY });
                     var click = new MouseEvent('click', { bubbles: true, cancelable: true, clientX: clientX, clientY: clientY });
 
-                    element.dispatchEvent(pointerdown);
-                    element.dispatchEvent(mousedown);
-                    element.dispatchEvent(pointerup);
-                    element.dispatchEvent(mouseup);
-                    element.dispatchEvent(click);
+                    _dispatchTrusted(element, pointerdown);
+                    _dispatchTrusted(element, mousedown);
+                    _dispatchTrusted(element, pointerup);
+                    _dispatchTrusted(element, mouseup);
+                    _dispatchTrusted(element, click);
                     resolve();
                 } catch(e) {
                     reject(e);
@@ -40,15 +50,15 @@
                         var char = keyStr[i];
                         var kd = new KeyboardEvent('keydown', { key: char, bubbles: true, cancelable: true });
                         var kp = new KeyboardEvent('keypress', { key: char, bubbles: true, cancelable: true });
-                        element.dispatchEvent(kd);
-                        element.dispatchEvent(kp);
+                        _dispatchTrusted(element, kd);
+                        _dispatchTrusted(element, kp);
                         if ('value' in element && typeof element.value === 'string') {
                             element.value += char;
                             var inp = new Event('input', { bubbles: true, cancelable: true });
-                            element.dispatchEvent(inp);
+                            _dispatchTrusted(element, inp);
                         }
                         var ku = new KeyboardEvent('keyup', { key: char, bubbles: true, cancelable: true });
-                        element.dispatchEvent(ku);
+                        _dispatchTrusted(element, ku);
                     }
                     resolve();
                 } catch(e) {
@@ -68,7 +78,7 @@
                         deltaY: deltaY || 0,
                         deltaMode: 0
                     });
-                    if (target && target.dispatchEvent) target.dispatchEvent(evt);
+                    _dispatchTrusted(target, evt);
                     resolve();
                 } catch(e) {
                     reject(e);

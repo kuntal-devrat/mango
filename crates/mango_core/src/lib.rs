@@ -14,12 +14,14 @@
 pub mod arena;
 pub mod atom;
 pub mod color;
+pub mod encoding;
 pub mod geometry;
 pub mod types;
 
 pub use arena::{Arena, Id, Ids, IntoIter, Iter, IterMut, Values, ValuesMut};
 pub use atom::Atom;
 pub use color::Color;
+pub use encoding::{base64_decode, base64_encode, html_escape};
 pub use geometry::{CornerRadii, EdgeSizes, Point, Rect, Size};
 
 use std::sync::{Arc, OnceLock};

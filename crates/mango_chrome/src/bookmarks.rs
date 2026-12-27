@@ -150,9 +150,10 @@ impl BookmarkStore {
 
         let target_parent = parent_id.unwrap_or(1);
         if !self.insert_into_folder(target_parent, folder.clone())
-            && let Some(BookmarkNode::Folder { children, .. }) = self.roots.first_mut() {
-                children.push(folder);
-            }
+            && let Some(BookmarkNode::Folder { children, .. }) = self.roots.first_mut()
+        {
+            children.push(folder);
+        }
 
         id
     }
@@ -284,6 +285,10 @@ impl BookmarkStore {
         out
     }
 
+    fn escape_html(s: &str) -> String {
+        mango_core::html_escape(s)
+    }
+
     fn export_node_html(node: &BookmarkNode, indent: usize, out: &mut String) {
         let pad = "    ".repeat(indent);
         match node {
@@ -296,10 +301,12 @@ impl BookmarkStore {
             } => {
                 let icon_attr = icon
                     .as_ref()
-                    .map(|i| format!(" ICON=\"{i}\""))
+                    .map(|i| format!(" ICON=\"{}\"", Self::escape_html(i)))
                     .unwrap_or_default();
                 out.push_str(&format!(
-                    "{pad}<DT><A HREF=\"{url}\" ADD_DATE=\"{date_added}\"{icon_attr}>{title}</A>\n"
+                    "{pad}<DT><A HREF=\"{}\" ADD_DATE=\"{date_added}\"{icon_attr}>{}</A>\n",
+                    Self::escape_html(url),
+                    Self::escape_html(title),
                 ));
             }
             BookmarkNode::Folder {
@@ -309,7 +316,8 @@ impl BookmarkStore {
                 ..
             } => {
                 out.push_str(&format!(
-                    "{pad}<DT><H3 ADD_DATE=\"{date_added}\">{title}</H3>\n{pad}<DL><p>\n"
+                    "{pad}<DT><H3 ADD_DATE=\"{date_added}\">{}</H3>\n{pad}<DL><p>\n",
+                    Self::escape_html(title),
                 ));
                 for child in children {
                     Self::export_node_html(child, indent + 1, out);
@@ -339,16 +347,17 @@ impl BookmarkStore {
 
             // Folder start: <DT><H3 ...>Folder Title</H3>
             if let Some(h3_idx) = trimmed.find("<H3")
-                && let Some(title_start) = trimmed[h3_idx..].find('>') {
-                    let rest = &trimmed[h3_idx + title_start + 1..];
-                    if let Some(title_end) = rest.find("</H3>") {
-                        let folder_title = &rest[..title_end];
-                        let parent = folder_stack.last().copied();
-                        let new_folder_id = self.add_folder(parent, folder_title);
-                        folder_stack.push(new_folder_id);
-                        continue;
-                    }
+                && let Some(title_start) = trimmed[h3_idx..].find('>')
+            {
+                let rest = &trimmed[h3_idx + title_start + 1..];
+                if let Some(title_end) = rest.find("</H3>") {
+                    let folder_title = &rest[..title_end];
+                    let parent = folder_stack.last().copied();
+                    let new_folder_id = self.add_folder(parent, folder_title);
+                    folder_stack.push(new_folder_id);
+                    continue;
                 }
+            }
 
             // Bookmark item: <DT><A HREF="url" ...>Title</A>
             if let Some(a_idx) = trimmed.find("<A ") {
@@ -393,7 +402,11 @@ impl BookmarkStore {
                 .map_err(|e| format!("Failed to create bookmarks directory: {e}"))?;
         }
 
-        let temp_path = PathBuf::from(format!("{}.tmp", path.to_string_lossy()));
+        let temp_path = PathBuf::from(format!(
+            "{}.{}.tmp",
+            path.to_string_lossy(),
+            std::process::id()
+        ));
         {
             let file = File::create(&temp_path)
                 .map_err(|e| format!("Failed to create temp bookmarks file: {e}"))?;
@@ -401,6 +414,10 @@ impl BookmarkStore {
             serde_json::to_writer_pretty(&mut writer, self)
                 .map_err(|e| format!("Failed to serialize bookmarks: {e}"))?;
             writer.flush().map_err(|e| format!("Flush failed: {e}"))?;
+            writer
+                .get_ref()
+                .sync_all()
+                .map_err(|e| format!("Sync failed: {e}"))?;
         }
 
         fs::rename(&temp_path, path)
@@ -460,5 +477,19 @@ mod tests {
                 .find_by_url("https://duckduckgo.com")
                 .is_some()
         );
+    }
+
+    #[test]
+    fn test_netscape_html_export_escapes_xss() {
+        let mut store = BookmarkStore::new();
+        let xss_title = "<script>alert('xss')</script>";
+        let xss_url = "https://example.com/?q=\"onload=\"alert(1)";
+        store.add_bookmark(Some(1), xss_title, xss_url);
+
+        let html = store.export_netscape_html();
+        assert!(!html.contains("<script>"));
+        assert!(!html.contains("\"onload=\""));
+        assert!(html.contains("&lt;script&gt;"));
+        assert!(html.contains("&quot;onload=&quot;"));
     }
 }

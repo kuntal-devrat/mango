@@ -273,4 +273,3 @@ fn test_typography_balance_and_pretty_wrapping() {
 
     assert!(!pretty_container.children.is_empty());
 }
-

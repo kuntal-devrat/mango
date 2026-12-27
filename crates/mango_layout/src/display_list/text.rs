@@ -7,6 +7,159 @@ use crate::box_tree::LayoutBox;
 
 use super::types::apply_opacity;
 
+/// Resolved paint source established by an ancestor or box with `background-clip: text`.
+#[derive(Debug, Clone)]
+pub(crate) struct ClipTextPaint {
+    pub(crate) solid_color: Option<mango_core::Color>,
+    pub(crate) gradient: Option<Box<mango_css::values::Gradient>>,
+    pub(crate) gradient_rect: Rect,
+    pub(crate) bg_commands: Vec<DisplayCommand>,
+}
+
+/// Extracts a `ClipTextPaint` if `style` uses `background-clip: text` with a visible color, gradient, or image.
+pub(crate) fn extract_clip_text_paint(
+    style: &ComputedStyle,
+    border_box: Rect,
+    opacity: f32,
+) -> Option<ClipTextPaint> {
+    let has_clip_text_bg = style.background_clip == mango_css::values::BackgroundClip::Text;
+    let has_clip_text_layer = style
+        .background_layers
+        .iter()
+        .any(|l| l.clip == mango_css::values::BackgroundClip::Text);
+    if !has_clip_text_bg && !has_clip_text_layer {
+        return None;
+    }
+
+    let has_image = style.background_image.is_some()
+        || style.background_layers.iter().any(|l| l.image.is_some());
+    let has_multi_or_blend = style.background_layers.len() > 1
+        || style.background_blend_mode() != mango_css::values::BlendMode::Normal
+        || style
+            .background_blend_modes()
+            .iter()
+            .any(|&m| m != mango_css::values::BlendMode::Normal)
+        || style
+            .background_layers
+            .iter()
+            .any(|l| l.blend_mode != mango_css::values::BlendMode::Normal);
+
+    let has_solid_and_grad = has_clip_text_bg
+        && style.background_color.a > 0
+        && (style.background_gradient().is_some()
+            || style.background_layers.iter().any(|l| {
+                l.clip == mango_css::values::BackgroundClip::Text && l.gradient.is_some()
+            }));
+
+    if has_image || has_multi_or_blend || has_solid_and_grad {
+        let paint_rect = Rect::new(
+            border_box.x(),
+            border_box.y(),
+            border_box.width().max(1.0),
+            border_box.height().max(1.0),
+        );
+        let bg_commands =
+            super::background::paint_background_for_clip_text(style, paint_rect, opacity);
+        if !bg_commands.is_empty() {
+            return Some(ClipTextPaint {
+                solid_color: None,
+                gradient: None,
+                gradient_rect: paint_rect,
+                bg_commands,
+            });
+        }
+    }
+
+    let layer_grad = style.background_layers.iter().find_map(|l| {
+        if l.clip == mango_css::values::BackgroundClip::Text {
+            l.gradient.as_deref()
+        } else {
+            None
+        }
+    });
+    let raw_grad = if has_clip_text_bg {
+        layer_grad.or_else(|| style.background_gradient())
+    } else {
+        layer_grad
+    };
+    if !has_clip_text_bg && raw_grad.is_none() {
+        return None;
+    }
+
+    let solid_color = if has_clip_text_bg && style.background_color.a > 0 {
+        Some(apply_opacity(style.background_color, opacity))
+    } else {
+        None
+    };
+    let gradient = raw_grad.map(|g| {
+        let mut resolved = g.clone();
+        resolved.resolve_current_color(style.color);
+        Box::new(resolved)
+    });
+    if solid_color.is_none() && gradient.is_none() {
+        return None;
+    }
+    Some(ClipTextPaint {
+        solid_color,
+        gradient,
+        gradient_rect: border_box,
+        bg_commands: Vec::new(),
+    })
+}
+
+fn push_draw_text_run(
+    text: &mango_html::Atom,
+    content_x: f32,
+    content_y: f32,
+    box_width: f32,
+    color: mango_core::Color,
+    s: &ComputedStyle,
+    is_bold: bool,
+    family: mango_paint::FontFamily,
+    style_font: mango_paint::FontStyle,
+    decoration: mango_paint::TextDecoration,
+    list: &mut DisplayList,
+) {
+    let weight = if is_bold {
+        FontWeight::Bold
+    } else {
+        FontWeight::Regular
+    };
+    if s.writing_mode == mango_css::values::WritingMode::VerticalRl
+        || s.writing_mode == mango_css::values::WritingMode::VerticalLr
+    {
+        let glyph_advance = s.font_size;
+        for (idx, ch) in text.chars().enumerate() {
+            list.push(DisplayCommand::DrawText {
+                text: ch.into(),
+                x: content_x,
+                y: content_y + idx as f32 * glyph_advance,
+                color,
+                font_size: s.font_size,
+                weight,
+                family,
+                style: style_font,
+                decoration,
+                letter_spacing: 0.0,
+            });
+        }
+    } else {
+        list.push(DisplayCommand::DrawText {
+            text: text.clone(),
+            x: content_x,
+            y: content_y,
+            color,
+            font_size: s.font_size,
+            weight,
+            family,
+            style: style_font,
+            decoration,
+            letter_spacing: s.letter_spacing().to_px(s.font_size, 16.0, box_width),
+        });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_text(
     box_node: &LayoutBox,
     style: Option<&ComputedStyle>,
@@ -14,6 +167,7 @@ pub(crate) fn paint_text(
     content_x: f32,
     content_y: f32,
     opacity: f32,
+    clip_text: Option<&ClipTextPaint>,
     list: &mut DisplayList,
 ) {
     // 3. Paint Text (for text nodes)
@@ -22,6 +176,8 @@ pub(crate) fn paint_text(
         && !text.is_empty()
         && s.font_size > 0.5
         && (s.color.a > 0
+            || clip_text.is_some()
+            || s.background_clip == mango_css::values::BackgroundClip::Text
             || !s.text_decoration.is_none()
             || s.text_emphasis_style().mark_char().is_some()
             || !s.all_text_shadows().is_empty())
@@ -173,70 +329,64 @@ pub(crate) fn paint_text(
                 });
             }
         }
-        let is_clip_text = s.background_clip == mango_css::values::BackgroundClip::Text;
-        let text_gradient = if is_clip_text {
-            s.background_gradient().or_else(|| {
-                s.background_layers
-                    .iter()
-                    .find_map(|l| l.gradient.as_deref())
-            })
+        let own_clip = if clip_text.is_none() {
+            extract_clip_text_paint(s, border_box, opacity)
         } else {
             None
         };
+        let active_clip = clip_text.or(own_clip.as_ref());
 
-        if let Some(grad) = text_gradient {
-            let mut resolved_grad = grad.clone();
-            resolved_grad.resolve_current_color(s.color);
-            list.push(DisplayCommand::DrawTextWithGradient {
-                text: text.clone(),
-                x: content_x,
-                y: content_y,
-                gradient: Box::new(resolved_grad),
-                gradient_rect: border_box,
-                font_size: s.font_size,
-                weight: if is_bold {
-                    FontWeight::Bold
-                } else {
-                    FontWeight::Regular
-                },
-                family,
-                style: style_font,
-                decoration,
-                letter_spacing: s.letter_spacing().to_px(
-                    s.font_size,
-                    16.0,
-                    box_node.dimensions.content.width(),
-                ),
-            });
-        } else if s.color.a > 0 {
-            if s.writing_mode == mango_css::values::WritingMode::VerticalRl
-                || s.writing_mode == mango_css::values::WritingMode::VerticalLr
-            {
-                let glyph_advance = s.font_size;
-                for (idx, ch) in text.chars().enumerate() {
-                    list.push(DisplayCommand::DrawText {
-                        text: ch.into(),
-                        x: content_x,
-                        y: content_y + idx as f32 * glyph_advance,
-                        color: apply_opacity(s.color, opacity),
-                        font_size: s.font_size,
-                        weight: if is_bold {
-                            FontWeight::Bold
-                        } else {
-                            FontWeight::Regular
-                        },
-                        family,
-                        style: style_font,
-                        decoration,
-                        letter_spacing: 0.0,
-                    });
-                }
-            } else {
-                list.push(DisplayCommand::DrawText {
+        let fg_color = apply_opacity(s.color, opacity);
+        if let Some(clip) = active_clip {
+            if !clip.bg_commands.is_empty() {
+                list.push(DisplayCommand::DrawTextClipped {
                     text: text.clone(),
                     x: content_x,
                     y: content_y,
-                    color: apply_opacity(s.color, opacity),
+                    bg_rect: clip.gradient_rect,
+                    bg_commands: Box::new(clip.bg_commands.clone()),
+                    fg_color,
+                    font_size: s.font_size,
+                    weight: if is_bold {
+                        FontWeight::Bold
+                    } else {
+                        FontWeight::Regular
+                    },
+                    family,
+                    style: style_font,
+                    decoration,
+                    letter_spacing: s.letter_spacing().to_px(
+                        s.font_size,
+                        16.0,
+                        box_node.dimensions.content.width(),
+                    ),
+                });
+                return;
+            }
+            if fg_color.a < 255 {
+                if let Some(bg_color) = clip.solid_color {
+                    push_draw_text_run(
+                        text,
+                        content_x,
+                        content_y,
+                        box_node.dimensions.content.width(),
+                        bg_color,
+                        s,
+                        is_bold,
+                        family,
+                        style_font,
+                        decoration,
+                        list,
+                    );
+                }
+            }
+            if let Some(grad) = &clip.gradient {
+                list.push(DisplayCommand::DrawTextWithGradient {
+                    text: text.clone(),
+                    x: content_x,
+                    y: content_y,
+                    gradient: grad.clone(),
+                    gradient_rect: clip.gradient_rect,
                     font_size: s.font_size,
                     weight: if is_bold {
                         FontWeight::Bold
@@ -253,6 +403,65 @@ pub(crate) fn paint_text(
                     ),
                 });
             }
+        }
+        if fg_color.a > 0 {
+            push_draw_text_run(
+                text,
+                content_x,
+                content_y,
+                box_node.dimensions.content.width(),
+                fg_color,
+                s,
+                is_bold,
+                family,
+                style_font,
+                decoration,
+                list,
+            );
+        }
+    }
+}
+
+/// Collects descendant text runs inside `box_node` for `background-clip: border-area text`.
+pub(crate) fn collect_clip_text_runs(
+    box_node: &LayoutBox,
+    offset_x: f32,
+    offset_y: f32,
+    out: &mut Vec<mango_paint::ClipTextRun>,
+) {
+    for child in &box_node.children {
+        if let BoxType::TextNode(text) = &child.box_type
+            && !text.is_empty()
+            && let Some(s) = &child.style
+            && s.font_size > 0.5
+        {
+            let is_bold = crate::inline_flow::is_bold_weight(s.font_weight, s.font_size);
+            let weight = if is_bold {
+                FontWeight::Bold
+            } else {
+                FontWeight::Regular
+            };
+            let family = mango_text::resolve_family(&s.font_family);
+            let style_font = match s.font_style {
+                mango_css::values::FontStyle::Italic => FontStyle::Italic,
+                mango_css::values::FontStyle::Oblique => FontStyle::Oblique,
+                mango_css::values::FontStyle::Normal => FontStyle::Normal,
+            };
+            let letter_spacing =
+                s.letter_spacing()
+                    .to_px(s.font_size, 16.0, child.dimensions.content.width());
+            out.push(mango_paint::ClipTextRun {
+                text: text.clone(),
+                x: child.dimensions.content.x() + offset_x,
+                y: child.dimensions.content.y() + offset_y,
+                font_size: s.font_size,
+                weight,
+                family,
+                style: style_font,
+                letter_spacing,
+            });
+        } else {
+            collect_clip_text_runs(child, offset_x, offset_y, out);
         }
     }
 }

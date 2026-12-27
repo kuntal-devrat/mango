@@ -1,16 +1,14 @@
-use deno_core::{OpState, op2};
+use crate::op_compat::OpState;
 use mango_html::dom::{NodeData, node_id_from_js};
 
 use crate::dom_bindings::{DomDirtyFlag, SharedDocument};
 
 // ── DOM Attributes Ops ───────────────────────────────────────────────────────
 
-#[op2]
-#[string]
 pub fn op_mango_get_attribute(
     state: &mut OpState,
     node_id: u32,
-    #[string] name: String,
+    name: String,
 ) -> Option<String> {
     let doc = state.try_borrow::<SharedDocument>()?;
     let d = doc.borrow();
@@ -20,12 +18,11 @@ pub fn op_mango_get_attribute(
     })
 }
 
-#[op2(fast)]
 pub fn op_mango_set_attribute(
     state: &mut OpState,
     node_id: u32,
-    #[string] name: String,
-    #[string] val: String,
+    name: String,
+    val: String,
 ) {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
@@ -37,13 +34,17 @@ pub fn op_mango_set_attribute(
     if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
         *dirty.borrow_mut() = true;
     }
-    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+    if (name.eq_ignore_ascii_case("href")
+        || name.eq_ignore_ascii_case("rel")
+        || name.eq_ignore_ascii_case("media")
+        || name.eq_ignore_ascii_case("disabled"))
+        && let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>()
+    {
         *cs.borrow_mut() = None;
     }
 }
 
-#[op2(fast)]
-pub fn op_mango_remove_attribute(state: &mut OpState, node_id: u32, #[string] name: String) {
+pub fn op_mango_remove_attribute(state: &mut OpState, node_id: u32, name: String) {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
         None => return,
@@ -54,13 +55,17 @@ pub fn op_mango_remove_attribute(state: &mut OpState, node_id: u32, #[string] na
     if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
         *dirty.borrow_mut() = true;
     }
-    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+    if (name.eq_ignore_ascii_case("href")
+        || name.eq_ignore_ascii_case("rel")
+        || name.eq_ignore_ascii_case("media")
+        || name.eq_ignore_ascii_case("disabled"))
+        && let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>()
+    {
         *cs.borrow_mut() = None;
     }
 }
 
-#[op2(fast)]
-pub fn op_mango_has_attribute(state: &mut OpState, node_id: u32, #[string] name: String) -> bool {
+pub fn op_mango_has_attribute(state: &mut OpState, node_id: u32, name: String) -> bool {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d,
         None => return false,
@@ -74,8 +79,6 @@ pub fn op_mango_has_attribute(state: &mut OpState, node_id: u32, #[string] name:
         .unwrap_or(false)
 }
 
-#[op2]
-#[serde]
 pub fn op_mango_get_attribute_names(state: &mut OpState, node_id: u32) -> Vec<String> {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d,
@@ -92,12 +95,10 @@ pub fn op_mango_get_attribute_names(state: &mut OpState, node_id: u32) -> Vec<St
 
 // ── DOM Dataset Ops ──────────────────────────────────────────────────────────
 
-#[op2]
-#[string]
 pub fn op_mango_get_dataset_value(
     state: &mut OpState,
     node_id: u32,
-    #[string] key: String,
+    key: String,
 ) -> Option<String> {
     let doc = state.try_borrow::<SharedDocument>()?;
     let d = doc.borrow();
@@ -116,12 +117,11 @@ pub fn op_mango_get_dataset_value(
     })
 }
 
-#[op2(fast)]
 pub fn op_mango_set_dataset_value(
     state: &mut OpState,
     node_id: u32,
-    #[string] key: String,
-    #[string] val: String,
+    key: String,
+    val: String,
 ) {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
@@ -151,8 +151,7 @@ pub fn op_mango_set_dataset_value(
     }
 }
 
-#[op2(fast)]
-pub fn op_mango_remove_dataset_value(state: &mut OpState, node_id: u32, #[string] key: String) {
+pub fn op_mango_remove_dataset_value(state: &mut OpState, node_id: u32, key: String) {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
         None => return,
@@ -177,8 +176,6 @@ pub fn op_mango_remove_dataset_value(state: &mut OpState, node_id: u32, #[string
     }
 }
 
-#[op2]
-#[serde]
 pub fn op_mango_get_dataset_keys(state: &mut OpState, node_id: u32) -> Vec<String> {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d,
@@ -191,14 +188,18 @@ pub fn op_mango_get_dataset_keys(state: &mut OpState, node_id: u32) -> Vec<Strin
             .iter()
             .filter_map(|(k, _)| {
                 k.strip_prefix("data-").map(|rest| {
-                    let mut camel = String::new();
-                    let mut cap_next = false;
-                    for ch in rest.chars() {
+                    let mut camel = String::with_capacity(rest.len());
+                    let mut chars = rest.chars().peekable();
+                    while let Some(ch) = chars.next() {
                         if ch == '-' {
-                            cap_next = true;
-                        } else if cap_next {
-                            camel.push(ch.to_ascii_uppercase());
-                            cap_next = false;
+                            if let Some(&next) = chars.peek() {
+                                if next.is_ascii_lowercase() {
+                                    chars.next();
+                                    camel.push(next.to_ascii_uppercase());
+                                    continue;
+                                }
+                            }
+                            camel.push('-');
                         } else {
                             camel.push(ch);
                         }

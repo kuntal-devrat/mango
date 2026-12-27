@@ -6,7 +6,9 @@ use super::nav::{
     is_descendant_of, next_element_sibling, parent_element, prev_element_sibling,
     subsequent_element_siblings,
 };
-use super::types::{Combinator, ComplexSelector, CompoundSelector, SelectorList, SimpleSelector};
+use super::types::{
+    AttributeOperator, Combinator, ComplexSelector, CompoundSelector, SelectorList, SimpleSelector,
+};
 
 pub(crate) fn get_or_parse_complex_selector(inner: &str) -> Option<SelectorList> {
     use std::sync::{OnceLock, RwLock};
@@ -36,6 +38,27 @@ pub(crate) fn get_or_parse_complex_selector(inner: &str) -> Option<SelectorList>
     parsed
 }
 
+fn parse_attr_val_and_flag(s: &str) -> (String, bool) {
+    let trimmed = s.trim();
+    let mut case_insensitive = false;
+    let val_str = if let Some(last_space) = trimmed.rfind(char::is_whitespace) {
+        let flag = trimmed[last_space..].trim();
+        if flag.eq_ignore_ascii_case("i") {
+            case_insensitive = true;
+            trimmed[..last_space].trim()
+        } else if flag.eq_ignore_ascii_case("s") {
+            case_insensitive = false;
+            trimmed[..last_space].trim()
+        } else {
+            trimmed
+        }
+    } else {
+        trimmed
+    };
+    let unquoted = val_str.trim_matches('"').trim_matches('\'');
+    (unquoted.to_string(), case_insensitive)
+}
+
 pub(crate) fn matches_simple_pattern(
     pattern: &str,
     el: &ElementData,
@@ -56,14 +79,41 @@ pub(crate) fn matches_simple_pattern(
     } else if let Some(pseudo) = p.strip_prefix(':') {
         SimpleSelector::PseudoClass(pseudo.to_string()).matches(node_id, doc)
     } else if p.starts_with('[') && p.ends_with(']') {
-        let attr_inner = &p[1..p.len() - 1];
-        if let Some((k, v)) = attr_inner.split_once('=') {
-            let key = k.trim();
-            let val = v.trim().trim_matches('"').trim_matches('\'');
-            el.get_attribute(key) == Some(val)
+        let attr_inner = p[1..p.len() - 1].trim();
+        let (name, op, value, case_insensitive) = if let Some(idx) = attr_inner.find("~=") {
+            let (k, rest) = attr_inner.split_at(idx);
+            let (v, ci) = parse_attr_val_and_flag(&rest[2..]);
+            (k.trim(), AttributeOperator::Includes, v, ci)
+        } else if let Some(idx) = attr_inner.find("^=") {
+            let (k, rest) = attr_inner.split_at(idx);
+            let (v, ci) = parse_attr_val_and_flag(&rest[2..]);
+            (k.trim(), AttributeOperator::Prefix, v, ci)
+        } else if let Some(idx) = attr_inner.find("$=") {
+            let (k, rest) = attr_inner.split_at(idx);
+            let (v, ci) = parse_attr_val_and_flag(&rest[2..]);
+            (k.trim(), AttributeOperator::Suffix, v, ci)
+        } else if let Some(idx) = attr_inner.find("*=") {
+            let (k, rest) = attr_inner.split_at(idx);
+            let (v, ci) = parse_attr_val_and_flag(&rest[2..]);
+            (k.trim(), AttributeOperator::Substring, v, ci)
+        } else if let Some(idx) = attr_inner.find("|=") {
+            let (k, rest) = attr_inner.split_at(idx);
+            let (v, ci) = parse_attr_val_and_flag(&rest[2..]);
+            (k.trim(), AttributeOperator::DashMatch, v, ci)
+        } else if let Some(idx) = attr_inner.find('=') {
+            let (k, rest) = attr_inner.split_at(idx);
+            let (v, ci) = parse_attr_val_and_flag(&rest[1..]);
+            (k.trim(), AttributeOperator::Exact, v, ci)
         } else {
-            el.get_attribute(attr_inner.trim()).is_some()
+            (attr_inner, AttributeOperator::Exists, String::new(), false)
+        };
+        SimpleSelector::Attribute {
+            name: name.to_string(),
+            op,
+            value,
+            case_insensitive,
         }
+        .matches(node_id, doc)
     } else {
         el.tag_name.eq_ignore_ascii_case(p)
     }

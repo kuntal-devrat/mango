@@ -35,6 +35,7 @@ pub struct ShmRingBuffer {
     read_pos: AtomicUsize,
     write_pos: AtomicUsize,
     write_lock: std::sync::Mutex<()>,
+    read_lock: std::sync::Mutex<()>,
 }
 
 impl ShmRingBuffer {
@@ -49,6 +50,7 @@ impl ShmRingBuffer {
             read_pos: AtomicUsize::new(0),
             write_pos: AtomicUsize::new(0),
             write_lock: std::sync::Mutex::new(()),
+            read_lock: std::sync::Mutex::new(()),
         }
     }
 
@@ -119,6 +121,10 @@ impl ShmRingBuffer {
 
     /// Reads up to `max_bytes` from the ring buffer.
     pub fn read(&self, max_bytes: usize) -> Vec<u8> {
+        let Ok(_guard) = self.read_lock.lock() else {
+            return Vec::new();
+        };
+
         let avail = self.available_read();
         let to_read = avail.min(max_bytes);
         if to_read == 0 {
@@ -133,10 +139,11 @@ impl ShmRingBuffer {
         let first_chunk = (self.capacity - start_idx).min(to_read);
 
         // SAFETY:
-        // 1. Bytes between `r` and `r + to_read` were committed by a writer prior to the atomic `write_pos`
+        // 1. `_guard` serializes concurrent readers so `read_pos` cannot advance until this copy completes.
+        // 2. Bytes between `r` and `r + to_read` were committed by a writer prior to the atomic `write_pos`
         //    release store, and cannot be overwritten until `read_pos` advances.
-        // 2. Offsets `ptr.add(start_idx)` and `ptr` remain strictly within the allocated buffer range.
-        // 3. `out` has allocated capacity of `to_read` bytes and does not alias the buffer.
+        // 3. Offsets `ptr.add(start_idx)` and `ptr` remain strictly within the allocated buffer range.
+        // 4. `out` has allocated capacity of `to_read` bytes and does not alias the buffer.
         unsafe {
             std::ptr::copy_nonoverlapping(ptr.add(start_idx), out.as_mut_ptr(), first_chunk);
             if to_read > first_chunk {
@@ -154,6 +161,8 @@ impl ShmRingBuffer {
 
     /// Resets the ring buffer cursors to zero.
     pub fn clear(&self) {
+        let _w = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _r = self.read_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.read_pos.store(0, Ordering::Release);
         self.write_pos.store(0, Ordering::Release);
     }

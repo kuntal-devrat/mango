@@ -450,18 +450,6 @@ fn test_main_page_shrink_to_fit() {
     let cb = Dimensions::new(Rect::new(0.0, 0.0, 1000.0, 0.0));
     let mut float_ctx = FloatContext::new();
     layout_block(&mut bt, &cb, &mut float_ctx);
-    fn print_tree(b: &LayoutBox, depth: usize) {
-        println!(
-            "{}Box {:?}: tag={:?} w={} h={}",
-            " ".repeat(depth),
-            b.box_type,
-            b.tag_name,
-            b.dimensions.content.width(),
-            b.dimensions.content.height()
-        );
-        for c in &b.children {
-            print_tree(c, depth + 2);
-        }
-    }
-    print_tree(&bt, 0);
+    assert!(bt.dimensions.content.height() > 0.0);
+    assert!(!bt.children.is_empty());
 }

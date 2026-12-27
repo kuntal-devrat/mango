@@ -8,11 +8,16 @@ use mango_net::Url;
 /// empty redirect interstitials.
 pub fn unwrap_tracking_redirect(url_str: &str) -> Option<String> {
     let parsed = Url::parse(url_str).ok()?;
-    let host = parsed.host.as_deref().unwrap_or("");
+    let host = parsed.host.as_deref().unwrap_or("").to_ascii_lowercase();
     let query = parsed.query.as_deref().unwrap_or("");
-    let is_ddg =
-        (host.ends_with("duckduckgo.com") || host == "ddg.gg") && parsed.path.starts_with("/l/");
-    let is_google = host.contains("google.") && parsed.path.starts_with("/url");
+    let is_ddg = (host == "duckduckgo.com"
+        || host.ends_with(".duckduckgo.com")
+        || host == "ddg.gg")
+        && parsed.path.starts_with("/l/");
+    let is_google = (host == "google.com"
+        || host.ends_with(".google.com")
+        || host.starts_with("www.google."))
+        && parsed.path.starts_with("/url");
 
     if is_ddg || is_google {
         for param in query.split('&') {
@@ -40,9 +45,11 @@ pub fn check_meta_refresh(doc: &Document, base_url: Option<&Url>) -> Option<(u64
     fn search_meta(doc: &Document, node_id: NodeId) -> Option<(u64, String)> {
         let node = doc.get(node_id)?;
         if let NodeData::Element(elem) = &node.data {
-            // When JavaScript is enabled, elements inside <noscript>
-            // must never be evaluated or followed (HTML5 §4.12.2).
-            if elem.tag_name.eq_ignore_ascii_case("noscript") {
+            // When JavaScript is enabled, elements inside <noscript> or inert <template>
+            // must never be evaluated or followed (HTML5 §4.12.2 / §4.12.3).
+            if elem.tag_name.eq_ignore_ascii_case("noscript")
+                || elem.tag_name.eq_ignore_ascii_case("template")
+            {
                 return None;
             }
             if elem.tag_name.eq_ignore_ascii_case("meta")
@@ -87,5 +94,12 @@ pub fn check_meta_refresh(doc: &Document, base_url: Option<&Url>) -> Option<(u64
     let resolved = base_url
         .and_then(|base| base.resolve(&target).ok().map(|u| u.to_string()))
         .unwrap_or(target);
+    let resolved_lower = resolved.trim().to_ascii_lowercase();
+    if resolved_lower.starts_with("javascript:")
+        || resolved_lower.starts_with("data:")
+        || resolved_lower.starts_with("vbscript:")
+    {
+        return None;
+    }
     Some((delay, resolved))
 }

@@ -1,6 +1,6 @@
 use mango_core::Color;
 
-use super::loader::FONT_SANS;
+use super::loader::{FONT_MONO, FONT_SANS};
 use super::*;
 
 #[test]
@@ -164,11 +164,8 @@ fn test_web_font_registration_via_data_uri() {
         "5BS4ePgEhETEJKRk5BSUVNRAg2jp0KVHn4HzGOzo2OGwRUUKitaf9jE2991a94HNDY0d20Mx++3bHcE9ZzqorIqqqqmpVuh25uvCH4p/n6GZ/PpZDBjvJs/CXtGWzEK1uWTPFBdtWJwBoaeOy4J63EXM0RQH9gJrFsh1igWJg5DruGXA5VpRARnS+f6uAgAAAA=="
     );
     let woff2_b64 = format!("data:font/woff2;base64,{}", ahem_b64);
-    let valid_result = fm.register_web_font(
-        "WptValidMetrics",
-        FontWeight::Regular,
-        woff2_b64.as_bytes(),
-    );
+    let valid_result =
+        fm.register_web_font("WptValidMetrics", FontWeight::Regular, woff2_b64.as_bytes());
     let font_id = valid_result.expect("should register valid WOFF2 font");
     let resolved = fm.resolve_family_for("'WptValidMetrics', sans-serif");
     assert_eq!(resolved, FontFamily::Custom(font_id));
@@ -439,36 +436,41 @@ fn test_render_ddg_snippet_glyphs() {
         0.0,
         mango_core::Rect::new(0.0, 0.0, 1000.0, 100.0),
     );
-    let mut img = image::RgbImage::new(1000, 100);
-    for y in 0..100 {
-        for x in 0..1000 {
-            let px = buf[y * 1000 + x];
-            let r = ((px >> 16) & 0xFF) as u8;
-            let g = ((px >> 8) & 0xFF) as u8;
-            let b = (px & 0xFF) as u8;
-            img.put_pixel(x as u32, y as u32, image::Rgb([r, g, b]));
-        }
-    }
-    let path = std::env::temp_dir().join("mango_text_test.png");
-    let _ = img.save(path);
+    let rendered_dark_pixels = buf.iter().filter(|&&px| px != 0xFFFFFFFF).count();
+    assert!(
+        rendered_dark_pixels > 100,
+        "expected glyph rasterization to draw pixels into buffer, got {rendered_dark_pixels}"
+    );
 }
 
 #[test]
 fn test_web_font_multiple_slices() {
-    if let Ok(bytes) = std::fs::read(std::env::temp_dir().join("fira.woff2")) {
-        let fm = font_manager();
-        let id = fm
-            .register_web_font("TestSliceFamily", FontWeight::Regular, &bytes)
-            .unwrap();
-        let (w, _) = fm.measure_text_with_spacing(
-            "Install",
-            18.0,
-            FontWeight::Regular,
-            FontFamily::Custom(id),
-            0.0,
-        );
-        assert!((w - 51.1).abs() < 1.0);
-    }
+    let fm = FontManager::new();
+    let id = fm
+        .register_web_font("TestSliceFamily", FontWeight::Regular, FONT_SANS)
+        .unwrap();
+    let id2 = fm
+        .register_web_font("TestSliceFamily", FontWeight::Regular, FONT_MONO)
+        .unwrap();
+    assert_eq!(id, id2);
+
+    let web_fonts = fm.web_fonts.read().unwrap();
+    let entry = web_fonts.get(&id).expect("custom family should exist");
+    assert_eq!(
+        entry.regular.len(),
+        2,
+        "distinct @font-face subsets for the same family/weight must both be kept"
+    );
+    drop(web_fonts);
+
+    let (w, _) = fm.measure_text_with_spacing(
+        "Install",
+        18.0,
+        FontWeight::Regular,
+        FontFamily::Custom(id),
+        0.0,
+    );
+    assert!(w > 0.0);
 }
 
 #[test]

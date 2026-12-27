@@ -1,9 +1,25 @@
 //! Shorthand expansion for box model: margins, padding, insets, border-radius, overflow.
 
 use crate::properties::Declaration;
+use crate::property_id::CssPropertyId;
 use crate::values::Value;
 
-pub(crate) fn expand_border_radius_shorthand(value: &Value, important: bool) -> Vec<Declaration> {
+fn decl_for_name(name: &str, value: Value, important: bool) -> Declaration {
+    match CssPropertyId::from_name(name) {
+        Some(id) => Declaration::from_id(id, value, important),
+        None => Declaration::new(name, value, important),
+    }
+}
+
+fn expand_four_corners(
+    tl_prop: &str,
+    tr_prop: &str,
+    br_prop: &str,
+    bl_prop: &str,
+    fallback_prop: &str,
+    value: &Value,
+    important: bool,
+) -> Vec<Declaration> {
     let values = match value {
         Value::List(items) => items.as_slice(),
         single => std::slice::from_ref(single),
@@ -34,15 +50,39 @@ pub(crate) fn expand_border_radius_shorthand(value: &Value, important: bool) -> 
             values[2].clone(),
             values[3].clone(),
         ),
-        _ => return vec![Declaration::new("border-radius", value.clone(), important)],
+        _ => return vec![Declaration::new(fallback_prop, value.clone(), important)],
     };
 
     vec![
-        Declaration::new("border-top-left-radius", tl, important),
-        Declaration::new("border-top-right-radius", tr, important),
-        Declaration::new("border-bottom-right-radius", br, important),
-        Declaration::new("border-bottom-left-radius", bl, important),
+        Declaration::new(tl_prop, tl, important),
+        Declaration::new(tr_prop, tr, important),
+        Declaration::new(br_prop, br, important),
+        Declaration::new(bl_prop, bl, important),
     ]
+}
+
+pub(crate) fn expand_border_radius_shorthand(value: &Value, important: bool) -> Vec<Declaration> {
+    expand_four_corners(
+        "border-top-left-radius",
+        "border-top-right-radius",
+        "border-bottom-right-radius",
+        "border-bottom-left-radius",
+        "border-radius",
+        value,
+        important,
+    )
+}
+
+pub(crate) fn expand_corner_shape_shorthand(value: &Value, important: bool) -> Vec<Declaration> {
+    expand_four_corners(
+        "corner-top-left-shape",
+        "corner-top-right-shape",
+        "corner-bottom-right-shape",
+        "corner-bottom-left-shape",
+        "corner-shape",
+        value,
+        important,
+    )
 }
 
 /// Expands overflow shorthand into overflow-x and overflow-y.
@@ -184,12 +224,26 @@ pub(crate) fn expand_four_sides(prefix: &str, value: &Value, important: bool) ->
         _ => return Vec::new(),
     };
 
-    vec![
-        Declaration::new(format!("{prefix}-top"), top, important),
-        Declaration::new(format!("{prefix}-right"), right, important),
-        Declaration::new(format!("{prefix}-bottom"), bottom, important),
-        Declaration::new(format!("{prefix}-left"), left, important),
-    ]
+    match prefix {
+        "margin" => vec![
+            Declaration::from_id(CssPropertyId::MarginTop, top, important),
+            Declaration::from_id(CssPropertyId::MarginRight, right, important),
+            Declaration::from_id(CssPropertyId::MarginBottom, bottom, important),
+            Declaration::from_id(CssPropertyId::MarginLeft, left, important),
+        ],
+        "padding" => vec![
+            Declaration::from_id(CssPropertyId::PaddingTop, top, important),
+            Declaration::from_id(CssPropertyId::PaddingRight, right, important),
+            Declaration::from_id(CssPropertyId::PaddingBottom, bottom, important),
+            Declaration::from_id(CssPropertyId::PaddingLeft, left, important),
+        ],
+        _ => vec![
+            decl_for_name(&format!("{prefix}-top"), top, important),
+            decl_for_name(&format!("{prefix}-right"), right, important),
+            decl_for_name(&format!("{prefix}-bottom"), bottom, important),
+            decl_for_name(&format!("{prefix}-left"), left, important),
+        ],
+    }
 }
 
 /// Expands `inset: <top> <right> <bottom> <left>` box offsets shorthand.
@@ -228,10 +282,10 @@ pub(crate) fn expand_inset_shorthand(value: &Value, important: bool) -> Vec<Decl
     };
 
     vec![
-        Declaration::new("top", top, important),
-        Declaration::new("right", right, important),
-        Declaration::new("bottom", bottom, important),
-        Declaration::new("left", left, important),
+        Declaration::from_id(CssPropertyId::Top, top, important),
+        Declaration::from_id(CssPropertyId::Right, right, important),
+        Declaration::from_id(CssPropertyId::Bottom, bottom, important),
+        Declaration::from_id(CssPropertyId::Left, left, important),
     ]
 }
 
@@ -309,12 +363,32 @@ pub(crate) fn expand_four_sides_scalar(
         _ => return Vec::new(),
     };
 
-    vec![
-        Declaration::new(format!("{prefix}-top-{suffix}"), top, important),
-        Declaration::new(format!("{prefix}-right-{suffix}"), right, important),
-        Declaration::new(format!("{prefix}-bottom-{suffix}"), bottom, important),
-        Declaration::new(format!("{prefix}-left-{suffix}"), left, important),
-    ]
+    match (prefix, suffix) {
+        ("border", "width") => vec![
+            Declaration::from_id(CssPropertyId::BorderTopWidth, top, important),
+            Declaration::from_id(CssPropertyId::BorderRightWidth, right, important),
+            Declaration::from_id(CssPropertyId::BorderBottomWidth, bottom, important),
+            Declaration::from_id(CssPropertyId::BorderLeftWidth, left, important),
+        ],
+        ("border", "style") => vec![
+            Declaration::from_id(CssPropertyId::BorderTopStyle, top, important),
+            Declaration::from_id(CssPropertyId::BorderRightStyle, right, important),
+            Declaration::from_id(CssPropertyId::BorderBottomStyle, bottom, important),
+            Declaration::from_id(CssPropertyId::BorderLeftStyle, left, important),
+        ],
+        ("border", "color") => vec![
+            Declaration::from_id(CssPropertyId::BorderTopColor, top, important),
+            Declaration::from_id(CssPropertyId::BorderRightColor, right, important),
+            Declaration::from_id(CssPropertyId::BorderBottomColor, bottom, important),
+            Declaration::from_id(CssPropertyId::BorderLeftColor, left, important),
+        ],
+        _ => vec![
+            decl_for_name(&format!("{prefix}-top-{suffix}"), top, important),
+            decl_for_name(&format!("{prefix}-right-{suffix}"), right, important),
+            decl_for_name(&format!("{prefix}-bottom-{suffix}"), bottom, important),
+            decl_for_name(&format!("{prefix}-left-{suffix}"), left, important),
+        ],
+    }
 }
 
 /// Expands 1-2 value logical inline shorthands (e.g. `padding-inline`, `margin-inline`).

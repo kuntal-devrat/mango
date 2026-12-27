@@ -1,13 +1,147 @@
 use mango_css::computed::ComputedStyle;
 use mango_paint::{FontFamily, FontWeight};
+use smol_str::SmolStr;
 use std::cell::RefCell;
-use std::collections::HashMap;
 
-type LineHeightKey = (FontFamily, FontWeight, u32);
+const LINE_HEIGHT_L1_SIZE: usize = 64;
+const LINE_HEIGHT_L1_MASK: usize = LINE_HEIGHT_L1_SIZE - 1;
+
+#[derive(Clone, Copy)]
+pub(crate) struct StyleFontMetrics {
+    pub family: FontFamily,
+    pub weight: FontWeight,
+    pub ascent: f32,
+    pub descent: f32,
+    pub line_height: f32,
+}
+
+#[derive(Clone)]
+struct StyleMetricsL1Entry {
+    epoch: u64,
+    font_size_bits: u32,
+    explicit_lh_bits: u32,
+    is_bold: bool,
+    font_family_key: SmolStr,
+    metrics: StyleFontMetrics,
+}
+
+#[derive(Clone, Copy)]
+struct LineHeightL1Entry {
+    epoch: u64,
+    family: FontFamily,
+    weight: FontWeight,
+    font_size_bits: u32,
+    line_height: f32,
+}
 
 thread_local! {
-    static NORMAL_LINE_HEIGHT_CACHE: RefCell<(u64, HashMap<LineHeightKey, f32>)> =
-        RefCell::new((mango_text::web_font_epoch(), HashMap::new()));
+    static NORMAL_LINE_HEIGHT_CACHE: RefCell<[Option<LineHeightL1Entry>; LINE_HEIGHT_L1_SIZE]> =
+        const { RefCell::new([const { None }; LINE_HEIGHT_L1_SIZE]) };
+    static STYLE_METRICS_L1: RefCell<[Option<StyleMetricsL1Entry>; LINE_HEIGHT_L1_SIZE]> =
+        const { RefCell::new([const { None }; LINE_HEIGHT_L1_SIZE]) };
+}
+
+#[inline(always)]
+fn style_metrics_slot(
+    family_str: &str,
+    font_size_bits: u32,
+    explicit_lh_bits: u32,
+    is_bold: bool,
+) -> usize {
+    let mut h: usize = (font_size_bits as usize)
+        .wrapping_mul(0x9e37_79b9)
+        .wrapping_add((explicit_lh_bits as usize).wrapping_mul(0x517c_c1b7))
+        .wrapping_add(is_bold as usize);
+    for &b in family_str.as_bytes() {
+        h = (h ^ (b as usize)).wrapping_mul(0x100000001b3);
+    }
+    h & LINE_HEIGHT_L1_MASK
+}
+
+/// Resolves `(FontFamily, FontWeight, ascent, descent, used_line_height)` for `style`
+/// in a single thread-local cache lookup.
+#[inline]
+pub(crate) fn style_font_metrics(style: &ComputedStyle) -> StyleFontMetrics {
+    let epoch = mango_text::web_font_epoch();
+    let size_bits = style.font_size.to_bits();
+    let explicit_lh_bits = style
+        .line_height
+        .map(|v| v.max(0.0).to_bits())
+        .unwrap_or(u32::MAX);
+    let is_bold = is_bold_weight(style.font_weight, style.font_size);
+    let slot = style_metrics_slot(
+        style.font_family.as_str(),
+        size_bits,
+        explicit_lh_bits,
+        is_bold,
+    );
+    if let Some(cached) = STYLE_METRICS_L1.with(|cache| {
+        let cache = cache.borrow();
+        if let Some(entry) = &cache[slot]
+            && entry.epoch == epoch
+            && entry.font_size_bits == size_bits
+            && entry.explicit_lh_bits == explicit_lh_bits
+            && entry.is_bold == is_bold
+            && entry.font_family_key.as_str() == style.font_family.as_str()
+        {
+            return Some(entry.metrics);
+        }
+        None
+    }) {
+        return cached;
+    }
+
+    let family = font_family_for(style);
+    let weight = if is_bold {
+        FontWeight::Bold
+    } else {
+        FontWeight::Regular
+    };
+    let (ascent, descent, gap) =
+        mango_text::font_manager().font_metrics(family, weight, style.font_size);
+    let line_height = style
+        .line_height
+        .map(|v| v.max(0.0))
+        .unwrap_or_else(|| (ascent + descent + gap).max(1.0));
+    let metrics = StyleFontMetrics {
+        family,
+        weight,
+        ascent,
+        descent,
+        line_height,
+    };
+    STYLE_METRICS_L1.with(|cache| {
+        if let Ok(mut cache) = cache.try_borrow_mut() {
+            cache[slot] = Some(StyleMetricsL1Entry {
+                epoch,
+                font_size_bits: size_bits,
+                explicit_lh_bits,
+                is_bold,
+                font_family_key: SmolStr::new(style.font_family.as_str()),
+                metrics,
+            });
+        }
+    });
+    metrics
+}
+
+#[inline(always)]
+fn line_height_slot(family: FontFamily, weight: FontWeight, font_size_bits: u32) -> usize {
+    let fam_bits: usize = match family {
+        FontFamily::SansSerif => 0x1111,
+        FontFamily::Serif => 0x2222,
+        FontFamily::Monospace => 0x3333,
+        FontFamily::Custom(id) => 0x4444_0000 ^ (id as usize),
+    };
+    let wt_bits: usize = match weight {
+        FontWeight::Regular => 0,
+        FontWeight::Bold => 1,
+    };
+    ((font_size_bits as usize)
+        .wrapping_mul(0x9e37_79b9)
+        .wrapping_add(fam_bits)
+        .wrapping_add(wt_bits.wrapping_mul(0x517c_c1b7)))
+        & LINE_HEIGHT_L1_MASK
 }
 
 pub fn is_combining_mark(ch: char) -> bool {
@@ -158,14 +292,19 @@ pub(crate) fn used_line_height(
         return explicit.max(0.0);
     }
     let epoch = mango_text::web_font_epoch();
-    let key = (family, weight, style.font_size.to_bits());
+    let size_bits = style.font_size.to_bits();
+    let slot = line_height_slot(family, weight, size_bits);
     if let Some(cached) = NORMAL_LINE_HEIGHT_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.0 != epoch {
-            cache.0 = epoch;
-            cache.1.clear();
+        let cache = cache.borrow();
+        if let Some(entry) = cache[slot]
+            && entry.epoch == epoch
+            && entry.family == family
+            && entry.weight == weight
+            && entry.font_size_bits == size_bits
+        {
+            return Some(entry.line_height);
         }
-        cache.1.get(&key).copied()
+        None
     }) {
         return cached;
     }
@@ -173,11 +312,15 @@ pub(crate) fn used_line_height(
         mango_text::font_manager().font_metrics(family, weight, style.font_size);
     let line_height = (ascent + descent + gap).max(1.0);
     NORMAL_LINE_HEIGHT_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.1.len() >= 256 {
-            cache.1.clear();
+        if let Ok(mut cache) = cache.try_borrow_mut() {
+            cache[slot] = Some(LineHeightL1Entry {
+                epoch,
+                family,
+                weight,
+                font_size_bits: size_bits,
+                line_height,
+            });
         }
-        cache.1.insert(key, line_height);
     });
     line_height
 }

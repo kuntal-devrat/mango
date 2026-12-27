@@ -1,8 +1,7 @@
 use crate::console::{ConsoleBuffer, ConsoleLevel, ConsoleMessage};
-use deno_core::{OpState, op2};
+use crate::op_compat::OpState;
 
-#[op2(fast)]
-pub fn op_mango_console(state: &mut OpState, level: u32, #[string] text: String) {
+pub fn op_mango_console(state: &mut OpState, level: u32, text: String) {
     let msg_level = match level {
         0 => ConsoleLevel::Log,
         1 => ConsoleLevel::Info,

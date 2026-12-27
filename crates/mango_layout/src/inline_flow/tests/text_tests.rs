@@ -115,10 +115,7 @@ fn test_cjk_line_wrapping() {
     let mut container_thai = LayoutBox::new(BoxType::BlockNode, None);
     container_thai.dimensions.content = Rect::new(0.0, 0.0, 30.0, 0.0);
     let thai_raw = "ที่นี่"; // "thi-ni" (at this place): Consonant 'ท' + Sara I + Mai Ek, Consonant 'น' + Sara I + Mai Ek
-    let text_thai = LayoutBox::new(
-        BoxType::TextNode(thai_raw.into()),
-        Some(child_style.into()),
-    );
+    let text_thai = LayoutBox::new(BoxType::TextNode(thai_raw.into()), Some(child_style.into()));
     container_thai.children.push(text_thai);
     let mut float_ctx3 = FloatContext::new();
     layout_inline_children(&mut container_thai, &mut float_ctx3);
@@ -327,10 +324,7 @@ fn test_inline_block_baseline_alignment() {
     ib_style.padding_bottom = mango_css::values::Length::Px(10.0);
     ib_box.style = Some(ib_style.clone().into());
 
-    let text2 = LayoutBox::new(
-        BoxType::TextNode("Button".into()),
-        Some(ib_style.into()),
-    );
+    let text2 = LayoutBox::new(BoxType::TextNode("Button".into()), Some(ib_style.into()));
     ib_box.children.push(text2);
 
     container.children.push(text1);
@@ -412,9 +406,7 @@ fn test_text_wrap_balance_and_pretty() {
     container.style = Some(style.clone().into());
 
     let text = LayoutBox::new(
-        BoxType::TextNode(
-            "Short heading that wraps across multiple balanced lines cleanly".into(),
-        ),
+        BoxType::TextNode("Short heading that wraps across multiple balanced lines cleanly".into()),
         Some(style.into()),
     );
     container.children.push(text);

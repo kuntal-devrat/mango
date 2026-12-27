@@ -7,8 +7,8 @@ use mango_core::{Color, Size};
 use mango_css::computed::ComputedStyle;
 use mango_html::parse_html;
 use mango_layout::{
-    build_style_tree_with_cached_index, extract_style_elements, layout_document_with_style_index,
-    layout_styled_document_ref, BoxType, LayoutBox,
+    BoxType, LayoutBox, build_style_tree_with_cached_index, extract_style_elements,
+    layout_document_with_style_index, layout_styled_document_ref,
 };
 
 use super::super::BrowserChrome;
@@ -30,6 +30,9 @@ pub(crate) struct LayoutResult {
     pub scrollable_height: f32,
     pub background_images: Vec<String>,
     pub box_rects: HashMap<u32, [f32; 4]>,
+    pub box_margins: HashMap<u32, [f32; 4]>,
+    pub grid_tracks: HashMap<u32, (String, String)>,
+    pub scroll_sizes: HashMap<u32, [f32; 2]>,
 }
 
 /// Low-cost page workload counters for live performance diagnostics.
@@ -189,7 +192,17 @@ fn compute_layout(request: LayoutRequest) -> LayoutResult {
         &mut background_images,
     );
     let mut box_rects = HashMap::new();
-    mango_layout::collect_box_rects(&root_box, &mut box_rects);
+    let mut box_margins = HashMap::new();
+    let mut grid_tracks = HashMap::new();
+    let mut scroll_sizes = HashMap::new();
+    mango_layout::collect_box_metrics(
+        &root_box,
+        &mut box_rects,
+        &mut box_margins,
+        &mut grid_tracks,
+    );
+    mango_layout::collect_box_rects_with_scroll(&root_box, 0.0, 0.0, &mut box_rects);
+    mango_layout::collect_box_scroll_sizes(&root_box, &mut scroll_sizes);
     LayoutResult {
         generation: request.generation,
         root_box,
@@ -198,6 +211,9 @@ fn compute_layout(request: LayoutRequest) -> LayoutResult {
         scrollable_height,
         background_images,
         box_rects,
+        box_margins,
+        grid_tracks,
+        scroll_sizes,
     }
 }
 
@@ -219,7 +235,7 @@ pub fn canvas_background_color(root: &mango_layout::box_tree::LayoutBox) -> Colo
 
 impl BrowserChrome {
     /// Borrows the currently active DOM without cloning it.
-    pub(crate) fn document_view(&self) -> DocumentView<'_> {
+    pub fn document_view(&self) -> DocumentView<'_> {
         if let Some(ref rt) = self.js_runtime {
             DocumentView::Runtime(rt.document_ref())
         } else if let Some(ref cached) = self.cached_document {
@@ -337,7 +353,9 @@ impl BrowserChrome {
             style_index_rebuilt = true;
         }
 
-        let style_index = Arc::clone(self.style_index_cache.as_ref().unwrap());
+        let Some(style_index) = self.style_index_cache.as_ref().map(Arc::clone) else {
+            return;
+        };
 
         if self.async_navigation {
             let document = (*self.document_view()).clone();
@@ -423,10 +441,7 @@ impl BrowserChrome {
                 let doc = self.document_view();
                 build_style_tree_with_cached_index(&doc, style_index.index(), &env)
             };
-            log::debug!(
-                "[LAYOUT TIMING] restyle took {:?}",
-                t_style_start.elapsed()
-            );
+            log::debug!("[LAYOUT TIMING] restyle took {:?}", t_style_start.elapsed());
             self.styled_tree_cache = styled_root.map(Arc::new);
             self.styled_tree_dom_version = doc_version;
             self.styled_tree_structure_version = doc_structure_version;
@@ -452,7 +467,10 @@ impl BrowserChrome {
             let (root_box, page_dl) = if let Some(ref styled_root) = self.styled_tree_cache {
                 layout_styled_document_ref(&doc, styled_root, &env, 0.0, 0.0)
             } else {
-                (LayoutBox::new(BoxType::BlockNode, None), mango_paint::DisplayList::new())
+                (
+                    LayoutBox::new(BoxType::BlockNode, None),
+                    mango_paint::DisplayList::new(),
+                )
             };
             log::debug!(
                 "[LAYOUT RSS] tree start={} KiB complete={} KiB",
@@ -520,6 +538,9 @@ impl BrowserChrome {
         self.refresh_animation_targets();
         if let Some(rt) = &self.js_runtime {
             rt.set_layout_bounds(result.box_rects);
+            rt.set_layout_margins(result.box_margins);
+            rt.set_layout_grid_tracks(result.grid_tracks);
+            rt.set_layout_scroll_sizes(result.scroll_sizes);
         }
         true
     }
@@ -576,8 +597,10 @@ impl BrowserChrome {
         let Some(root) = &self.root_box else {
             return;
         };
-        rt.update_layout_bounds_and_margins(|rects, margins| {
-            mango_layout::collect_box_rects_and_margins(root, rects, margins);
+        rt.update_layout_metrics(|rects, margins, grid_tracks, scroll_sizes| {
+            mango_layout::collect_box_metrics(root, rects, margins, grid_tracks);
+            mango_layout::collect_box_rects_with_scroll(root, 0.0, self.scroll_y, rects);
+            mango_layout::collect_box_scroll_sizes(root, scroll_sizes);
         });
     }
 
@@ -632,6 +655,47 @@ impl BrowserChrome {
 
         sync_targets(root, &mut self.anim_state, &previous, &mut fresh);
         self.style_snapshot = fresh;
+        if !self.style_snapshot.is_empty()
+            && let Some(mut root_owned) = self.root_box.take()
+        {
+            let anim_state = &self.anim_state;
+            let snapshot = &self.style_snapshot;
+            let mut applied_any = false;
+            mango_layout::apply_box_style_overrides_filtered(
+                &mut root_owned,
+                &|node| node.is_some_and(|n| anim_state.has_applied_work(n)),
+                &mut |node, style| {
+                    let Some(node) = node else { return };
+                    let Some(base) = snapshot.get(&node.raw()) else {
+                        return;
+                    };
+                    let mut blended = anim_state.transitions.current_style(node, base);
+                    anim_state.animations.apply(node, &mut blended);
+                    *style = blended;
+                    applied_any = true;
+                },
+            );
+            if applied_any {
+                mango_layout::display_list::build_display_list_with_scroll_into(
+                    &root_owned,
+                    0.0,
+                    self.scroll_y,
+                    &mut self.page_display_list,
+                );
+            }
+            self.root_box = Some(root_owned);
+        }
+        if let Some(ref mut rt) = self.js_runtime {
+            rt.set_css_keyframe_names(
+                self.anim_state
+                    .animations
+                    .keyframes()
+                    .keys()
+                    .cloned()
+                    .collect(),
+            );
+            rt.set_css_animations(&self.anim_state.snapshot_animations());
+        }
         // No second `relayout_box_tree` here by design (see doc comment).
     }
 

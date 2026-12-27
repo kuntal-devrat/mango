@@ -20,9 +20,7 @@ pub fn user_agent_stylesheet() -> &'static Stylesheet {
             ul, ol, dl, dt, dd, blockquote, pre, form,
             header, footer, nav, section, article,
             aside, main, figure, figcaption,
-            center, address, details, summary,
-            ytd-app, ytd-masthead, ytd-page-manager, ytd-browse,
-            ytd-two-column-browse-results-renderer, ytd-rich-grid-renderer {
+            center, address, details, summary {
                 display: block;
             }
             details:not([open]) > :not(summary) {
@@ -30,12 +28,6 @@ pub fn user_agent_stylesheet() -> &'static Stylesheet {
             }
             body {
                 margin: 8px;
-                color: black;
-                background-color: white;
-                font-size: 16px;
-                font-family: serif;
-                font-weight: normal;
-                font-style: normal;
             }
             code, kbd, samp, pre, tt {
                 font-family: monospace;
@@ -207,10 +199,7 @@ pub fn user_agent_stylesheet() -> &'static Stylesheet {
             }
             iframe {
                 display: inline-block;
-                width: 300px;
-                height: 150px;
                 border: 2px inset #767676;
-                box-sizing: border-box;
             }
             video {
                 display: inline-block;
@@ -390,11 +379,6 @@ pub fn user_agent_stylesheet() -> &'static Stylesheet {
             bdo[dir="ltr"] {
                 direction: ltr;
                 unicode-bidi: bidi-override;
-            }
-            #masthead-logo a:first-of-type,
-            ytd-masthead #masthead-logo a:first-of-type {
-                display: flex !important;
-                align-items: center;
             }
         "#;
         parse_stylesheet(css)

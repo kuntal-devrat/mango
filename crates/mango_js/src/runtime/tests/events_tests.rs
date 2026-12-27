@@ -503,11 +503,26 @@ fn test_button_activation_and_form_submission() {
     "#;
 
     let res = rt.eval(script).expect("eval button activation test");
-    assert!(res.contains(r#"{"type":"submit","submitter":"submitBtn"}"#), "Submit event with submitter should fire on button click: {res}");
-    assert!(res.contains(r#"{"type":"reset"}"#), "Reset event should fire on reset button click: {res}");
-    assert!(res.contains(r#"{"type":"cb-change","checked":true}"#), "Checkbox change event should fire on click: {res}");
-    assert!(res.contains(r#"{"type":"r1-change","checked":true}"#), "Radio 1 should select: {res}");
-    assert!(res.contains(r#"{"type":"r2-change","checked":true}"#), "Radio 2 should select: {res}");
+    assert!(
+        res.contains(r#"{"type":"submit","submitter":"submitBtn"}"#),
+        "Submit event with submitter should fire on button click: {res}"
+    );
+    assert!(
+        res.contains(r#"{"type":"reset"}"#),
+        "Reset event should fire on reset button click: {res}"
+    );
+    assert!(
+        res.contains(r#"{"type":"cb-change","checked":true}"#),
+        "Checkbox change event should fire on click: {res}"
+    );
+    assert!(
+        res.contains(r#"{"type":"r1-change","checked":true}"#),
+        "Radio 1 should select: {res}"
+    );
+    assert!(
+        res.contains(r#"{"type":"r2-change","checked":true}"#),
+        "Radio 2 should select: {res}"
+    );
 }
 
 #[test]
@@ -545,20 +560,31 @@ fn test_keyboard_activation_space_and_enter() {
     rt.eval(script).unwrap();
 
     // 1. Enter key on focused button triggers click
-    rt.dispatch_key_down("Enter", "Enter", 13, EventModifiers::NONE).unwrap();
+    rt.dispatch_key_down("Enter", "Enter", 13, EventModifiers::NONE)
+        .unwrap();
 
     // 2. Spacebar on focused button: keydown prevents scroll, keyup triggers click
-    rt.dispatch_key_down(" ", "Space", 32, EventModifiers::NONE).unwrap();
-    rt.dispatch_key_up(" ", "Space", 32, EventModifiers::NONE).unwrap();
+    rt.dispatch_key_down(" ", "Space", 32, EventModifiers::NONE)
+        .unwrap();
+    rt.dispatch_key_up(" ", "Space", 32, EventModifiers::NONE)
+        .unwrap();
 
     let check1 = rt.eval("window.log.slice()").unwrap();
-    assert!(check1.contains("btn-clicked"), "Button should receive click via Enter/Space: {check1}");
+    assert!(
+        check1.contains("btn-clicked"),
+        "Button should receive click via Enter/Space: {check1}"
+    );
 
     // 3. Enter key in text input inside form triggers form submission
-    rt.eval("document.getElementById('textinput').focus(); window.log = [];").unwrap();
-    rt.dispatch_key_down("Enter", "Enter", 13, EventModifiers::NONE).unwrap();
+    rt.eval("document.getElementById('textinput').focus(); window.log = [];")
+        .unwrap();
+    rt.dispatch_key_down("Enter", "Enter", 13, EventModifiers::NONE)
+        .unwrap();
     let check2 = rt.eval("window.log.slice()").unwrap();
-    assert!(check2.contains("form-submitted"), "Pressing Enter in text input should submit form: {check2}");
+    assert!(
+        check2.contains("form-submitted"),
+        "Pressing Enter in text input should submit form: {check2}"
+    );
 }
 
 #[test]
@@ -624,11 +650,16 @@ fn test_pointer_event_interface_and_capture() {
         let root = doc_ref.root();
         doc_ref.find_element_by_id(root, "target")
     };
-    rt.dispatch_mouse_down(node_id, 50.0, 50.0, 0, 1, EventModifiers::NONE).unwrap();
-    rt.dispatch_mouse_up(node_id, 50.0, 50.0, 0, 0, EventModifiers::NONE).unwrap();
+    rt.dispatch_mouse_down(node_id, 50.0, 50.0, 0, 1, EventModifiers::NONE)
+        .unwrap();
+    rt.dispatch_mouse_up(node_id, 50.0, 50.0, 0, 0, EventModifiers::NONE)
+        .unwrap();
 
     let seq = rt.eval("window.seq.join(',')").unwrap();
-    assert_eq!(seq, "pointerdown:50,mousedown:50,pointerup,mouseup", "Event sequence must match W3C Pointer Events Level 3 spec");
+    assert_eq!(
+        seq, "pointerdown:50,mousedown:50,pointerup,mouseup",
+        "Event sequence must match W3C Pointer Events Level 3 spec"
+    );
 }
 
 #[test]
@@ -677,8 +708,20 @@ fn test_shadow_dom_event_retargeting() {
     "#;
 
     let res = rt.eval(script).expect("eval shadow dom retargeting test");
-    assert!(res.contains(r#"{"level":"inner","targetId":"innerBtn"}"#), "Inner button should see innerBtn: {res}");
-    assert!(res.contains(r#"{"level":"shadow","targetId":"innerBtn"}"#), "Shadow root should see innerBtn: {res}");
-    assert!(res.contains(r#"{"level":"host","targetId":"host"}"#), "Host element MUST retarget event.target to host: {res}");
-    assert!(res.contains(r#"{"level":"body","targetId":"host"}"#), "Body element MUST retarget event.target to host: {res}");
+    assert!(
+        res.contains(r#"{"level":"inner","targetId":"innerBtn"}"#),
+        "Inner button should see innerBtn: {res}"
+    );
+    assert!(
+        res.contains(r#"{"level":"shadow","targetId":"innerBtn"}"#),
+        "Shadow root should see innerBtn: {res}"
+    );
+    assert!(
+        res.contains(r#"{"level":"host","targetId":"host"}"#),
+        "Host element MUST retarget event.target to host: {res}"
+    );
+    assert!(
+        res.contains(r#"{"level":"body","targetId":"host"}"#),
+        "Body element MUST retarget event.target to host: {res}"
+    );
 }

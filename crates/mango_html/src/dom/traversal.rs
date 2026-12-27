@@ -211,21 +211,41 @@ impl Document {
         None
     }
 
-    /// Finds the first descendant element matching the `id` attribute.
+    /// Finds the first descendant element in tree order matching the `id` attribute.
     pub fn find_element_by_id(&self, root: NodeId, id: &str) -> Option<NodeId> {
         if root == self.root {
             return self.get_element_by_id(id);
         }
         if let Some(candidates) = self.elements_by_id.get(id) {
+            let mut best: Option<NodeId> = None;
             for &candidate in candidates {
+                let mut is_in_root = false;
                 let mut curr = Some(candidate);
                 while let Some(node_id) = curr {
                     if node_id == root {
-                        return Some(candidate);
+                        is_in_root = true;
+                        break;
                     }
                     curr = self.arena.get(node_id).and_then(|n| n.parent);
                 }
+                if !is_in_root {
+                    continue;
+                }
+                best = Some(match best {
+                    None => candidate,
+                    Some(prev) => {
+                        if (self.compare_document_position(prev, candidate)
+                            & Self::DOCUMENT_POSITION_PRECEDING)
+                            != 0
+                        {
+                            candidate
+                        } else {
+                            prev
+                        }
+                    }
+                });
             }
+            return best;
         }
         None
     }

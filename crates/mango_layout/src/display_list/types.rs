@@ -78,10 +78,10 @@ impl DisplayListCache {
             self.cached_scroll_x = Some(scroll_x);
             self.cached_scroll_y = Some(scroll_y);
             self.has_fixed_or_sticky = has_fixed_or_sticky(root);
-            self.cached_list = Some(list);
             self.dirty_rects.clear();
+            return self.cached_list.insert(list);
         }
-        self.cached_list.as_ref().unwrap()
+        self.cached_list.get_or_insert_with(DisplayList::new)
     }
 
     /// Invalidate the display list cache with an optional dirty region.

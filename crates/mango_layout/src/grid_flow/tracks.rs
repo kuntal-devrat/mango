@@ -66,8 +66,12 @@ pub fn expand_column_templates(
                         container_height,
                     );
                     let step = (min_sz + col_gap).max(1.0);
-                    let count = ((repeat_space + col_gap) / step).floor() as usize;
-                    let count = count.max(1);
+                    let raw = (repeat_space + col_gap) / step;
+                    let count = if raw.is_finite() && raw >= 1.0 {
+                        (raw.floor() as usize).clamp(1, 256)
+                    } else {
+                        1
+                    };
                     for _ in 0..count {
                         expanded.push((**inner).clone());
                     }
@@ -90,7 +94,15 @@ pub fn expand_column_templates(
                 other => expanded.push(other.clone()),
             }
         }
-        expanded
+        let non_subgrid: Vec<GridTrackSize> = expanded
+            .into_iter()
+            .filter(|t| !matches!(t, GridTrackSize::Subgrid))
+            .collect();
+        if non_subgrid.is_empty() && area_cols == 0 {
+            vec![GridTrackSize::Fr(1.0)]
+        } else {
+            non_subgrid
+        }
     } else if area_cols > 0 {
         vec![GridTrackSize::Fr(1.0); area_cols]
     } else {
@@ -157,8 +169,12 @@ pub fn expand_row_templates(
                         container_height,
                     );
                     let step = (min_sz + row_gap).max(1.0);
-                    let count = ((repeat_space + row_gap) / step).floor() as usize;
-                    let count = count.max(1);
+                    let raw = (repeat_space + row_gap) / step;
+                    let count = if raw.is_finite() && raw >= 1.0 {
+                        (raw.floor() as usize).clamp(1, 256)
+                    } else {
+                        1
+                    };
                     for _ in 0..count {
                         expanded.push((**inner).clone());
                     }
@@ -182,6 +198,9 @@ pub fn expand_row_templates(
             }
         }
         expanded
+            .into_iter()
+            .filter(|t| !matches!(t, GridTrackSize::Subgrid))
+            .collect()
     } else if area_rows > 0 {
         vec![GridTrackSize::Auto; area_rows]
     } else {
@@ -232,6 +251,24 @@ pub fn resolve_column_widths_and_offsets(
             }
             GridTrackSize::MinContent => {
                 let resolved = measure_col_content_min_width(c, placed_items, container, font_size)
+                    .min(available_width_for_tracks);
+                col_widths[c] = resolved;
+                fixed_used += resolved;
+            }
+            GridTrackSize::FitContent(len) => {
+                let limit = len.to_px_with_viewport(
+                    font_size,
+                    root_font_size,
+                    content_width,
+                    container_height,
+                );
+                let resolved = measure_col_content_max_width(c, placed_items, container, font_size)
+                    .min(limit.max(measure_col_content_min_width(
+                        c,
+                        placed_items,
+                        container,
+                        font_size,
+                    )))
                     .min(available_width_for_tracks);
                 col_widths[c] = resolved;
                 fixed_used += resolved;
@@ -292,6 +329,21 @@ pub fn resolve_column_widths_and_offsets(
                             content_width,
                             container_height,
                         ),
+                        GridTrackSize::FitContent(len) => {
+                            let limit = len.to_px_with_viewport(
+                                font_size,
+                                root_font_size,
+                                content_width,
+                                container_height,
+                            );
+                            measure_col_content_max_width(*c, placed_items, container, font_size)
+                                .min(limit.max(measure_col_content_min_width(
+                                    *c,
+                                    placed_items,
+                                    container,
+                                    font_size,
+                                )))
+                        }
                         GridTrackSize::Auto | GridTrackSize::MaxContent => {
                             measure_col_content_max_width(*c, placed_items, container, font_size)
                         }
@@ -330,6 +382,22 @@ pub fn resolve_column_widths_and_offsets(
                         content_width,
                         container_height,
                     ),
+                    GridTrackSize::FitContent(len) => {
+                        let limit = len.to_px_with_viewport(
+                            font_size,
+                            root_font_size,
+                            content_width,
+                            container_height,
+                        );
+                        measure_col_content_max_width(c, placed_items, container, font_size).min(
+                            limit.max(measure_col_content_min_width(
+                                c,
+                                placed_items,
+                                container,
+                                font_size,
+                            )),
+                        )
+                    }
                     GridTrackSize::Auto | GridTrackSize::MaxContent => {
                         measure_col_content_max_width(c, placed_items, container, font_size)
                     }
@@ -475,7 +543,13 @@ pub fn resolve_row_heights_and_offsets(
         for item in placed_items {
             let child = &container.children[item.child_idx];
             let item_outer_h = child.dimensions.margin_box().height();
-            if item.row_span == 1 && item.row_start < num_rows {
+            if item.row_span == 1
+                && item.row_start < num_rows
+                && !matches!(
+                    grid_template_rows.get(item.row_start),
+                    Some(GridTrackSize::Length(_))
+                )
+            {
                 row_heights[item.row_start] = row_heights[item.row_start].max(item_outer_h);
             }
         }

@@ -525,6 +525,17 @@ impl CookieJar {
             return false;
         }
         cookie.http_only = false;
+        // RFC 6265 §5.3 step 11.2: scripts must not overwrite or delete existing HttpOnly cookies.
+        let blocks_http_only = self.cookies.iter().any(|c| {
+            c.http_only
+                && c.name == cookie.name
+                && c.domain == cookie.domain
+                && c.path == cookie.path
+                && c.partition_key == cookie.partition_key
+        });
+        if blocks_http_only {
+            return false;
+        }
         self.store_cookie(cookie);
         true
     }

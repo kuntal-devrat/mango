@@ -12,7 +12,7 @@ use super::super::BrowserChrome;
 use super::super::types::ScriptToRun;
 use super::super::welcome::resolve_navigation_input;
 use super::pipeline::{
-    collect_scripts, collect_stylesheet_links, load_imported_stylesheets_parallel,
+    collect_scripts, collect_stylesheet_links, fetch_imports_into_map,
     load_stylesheets_parallel_cancellable,
 };
 use super::resources::{extract_title, load_web_fonts_async};
@@ -112,9 +112,36 @@ impl BrowserChrome {
         self.validation_bubble = None;
         self.range_dragging = None;
         self.range_drag_start_value = None;
-        self.focused_control = None;
-        self.focused_initial_value = None;
-        self.control_cursor_pos = 0;
+
+        fn find_autofocus(doc: &Document, nid: NodeId) -> Option<NodeId> {
+            if let Some(node) = doc.get(nid) {
+                if let NodeData::Element(elem) = &node.data {
+                    let tag = elem.tag_name.to_ascii_lowercase();
+                    if (tag == "input" || tag == "textarea" || tag == "button" || tag == "select")
+                        && elem.get_attribute("autofocus").is_some()
+                    {
+                        return Some(nid);
+                    }
+                }
+                for child in doc.children(nid) {
+                    if let Some(found) = find_autofocus(doc, child.id) {
+                        return Some(found);
+                    }
+                }
+            }
+            None
+        }
+        if !self.address_focused
+            && let Some(af_id) = find_autofocus(&doc, doc.root())
+        {
+            self.focused_control = Some(af_id);
+            self.control_cursor_pos = 0;
+            self.focused_initial_value = None;
+        } else {
+            self.focused_control = None;
+            self.focused_initial_value = None;
+            self.control_cursor_pos = 0;
+        }
 
         if let Some(title) = extract_title(&doc) {
             self.page_title = title;
@@ -218,9 +245,36 @@ impl BrowserChrome {
         self.validation_bubble = None;
         self.range_dragging = None;
         self.range_drag_start_value = None;
-        self.focused_control = None;
-        self.focused_initial_value = None;
-        self.control_cursor_pos = 0;
+
+        fn find_autofocus(doc: &Document, nid: NodeId) -> Option<NodeId> {
+            if let Some(node) = doc.get(nid) {
+                if let NodeData::Element(elem) = &node.data {
+                    let tag = elem.tag_name.to_ascii_lowercase();
+                    if (tag == "input" || tag == "textarea" || tag == "button" || tag == "select")
+                        && elem.get_attribute("autofocus").is_some()
+                    {
+                        return Some(nid);
+                    }
+                }
+                for child in doc.children(nid) {
+                    if let Some(found) = find_autofocus(doc, child.id) {
+                        return Some(found);
+                    }
+                }
+            }
+            None
+        }
+        if !self.address_focused
+            && let Some(af_id) = find_autofocus(&doc, doc.root())
+        {
+            self.focused_control = Some(af_id);
+            self.control_cursor_pos = 0;
+            self.focused_initial_value = None;
+        } else {
+            self.focused_control = None;
+            self.focused_initial_value = None;
+            self.control_cursor_pos = 0;
+        }
 
         if let Some(title) = extract_title(&doc) {
             self.page_title = title;
@@ -303,6 +357,7 @@ impl BrowserChrome {
             self.cookie_jar.clone(),
             Some(self.loader.cache_arc()),
         );
+        js_rt.set_host_drives_observers(true);
         log::info!(
             "[HISTORY LOAD] JsRuntime created in {:?}",
             t_js_create.elapsed()
@@ -337,24 +392,23 @@ impl BrowserChrome {
             js_rt.register_import_map(map_json);
         }
 
-        self.js_runtime = Some(js_rt);
-
         // Load web fonts and imported stylesheets from embedded and cached stylesheets.
         // Stylesheet @imports are bounded (6 concurrent + timeout) and font
         // registration is fully asynchronous: the UI thread never blocks here.
-        let embedded_sheets =
-            mango_layout::extract_style_elements(&self.js_runtime.as_ref().unwrap().document_ref());
+        let embedded_sheets = mango_layout::extract_style_elements(&js_rt.document_ref());
         self.base_url = Url::parse(&url).ok();
+        let mut imported_sheets_updated = false;
         if !skip_embedded_sheets_and_fonts {
             self.cached_stylesheets.clear();
             if self.cached_stylesheets.is_empty()
                 && let Some(base) = self.base_url.as_ref()
             {
                 let mut visited = std::collections::HashSet::new();
-                let doc_snap = self.js_runtime.as_ref().unwrap().document_ref();
+                let doc_snap = js_rt.document_ref();
                 let mut stylesheet_links = Vec::new();
                 let t_css = std::time::Instant::now();
                 collect_stylesheet_links(&doc_snap, doc_snap.root(), base, &mut stylesheet_links);
+                drop(doc_snap);
                 log::debug!(
                     "[LOAD_HTML] Found {} stylesheet links in {:?}",
                     stylesheet_links.len(),
@@ -385,12 +439,18 @@ impl BrowserChrome {
                         }
                     }
                 }
-                load_imported_stylesheets_parallel(
-                    &self.loader,
-                    pending_imports,
-                    &mut visited,
-                    &mut self.cached_stylesheets,
-                );
+                if !pending_imports.is_empty() {
+                    let mut imported_map = std::collections::HashMap::new();
+                    fetch_imports_into_map(&self.loader, pending_imports, &mut imported_map);
+                    if !imported_map.is_empty() {
+                        imported_sheets_updated = true;
+                        js_rt
+                            .document_mut()
+                            .imported_stylesheet_texts
+                            .extend(imported_map);
+                        js_rt.invalidate_cached_stylesheets();
+                    }
+                }
             }
             load_web_fonts_async(
                 self.loader.clone(),
@@ -425,6 +485,48 @@ impl BrowserChrome {
                 embedded_sheets.iter().chain(self.cached_stylesheets.iter()),
             ));
 
+        {
+            let ext_sheets = self.cached_stylesheets.clone();
+            js_rt.set_external_stylesheets(ext_sheets.clone());
+            js_rt.set_css_keyframe_names(
+                self.anim_state
+                    .animations
+                    .keyframes()
+                    .keys()
+                    .cloned()
+                    .collect(),
+            );
+            js_rt.set_layout_full_callback(move |doc, sx, sy| {
+                let embedded = mango_layout::extract_style_elements(doc);
+                let mut sheet_refs: Vec<&mango_css::parser::Stylesheet> =
+                    Vec::with_capacity(ext_sheets.len() + embedded.len());
+                sheet_refs.extend(ext_sheets.iter());
+                sheet_refs.extend(embedded.iter());
+                let mut env = mango_css::current_media_environment();
+                env.viewport_width = w;
+                env.viewport_height = content_h;
+                let (root_box, _) =
+                    mango_layout::layout_document_with_env(doc, &sheet_refs, &env, sx, sy);
+                let mut rects = HashMap::new();
+                let mut margins = HashMap::new();
+                let mut grid_tracks = HashMap::new();
+                let mut scroll_sizes = HashMap::new();
+                mango_layout::collect_box_metrics(
+                    &root_box,
+                    &mut rects,
+                    &mut margins,
+                    &mut grid_tracks,
+                );
+                mango_layout::collect_box_rects_with_scroll(&root_box, sx, sy, &mut rects);
+                mango_layout::collect_box_scroll_sizes(&root_box, &mut scroll_sizes);
+                (rects, margins, grid_tracks, scroll_sizes)
+            });
+        }
+
+        // Attach the runtime before initial relayout so `self.relayout()` sees the live DOM
+        // and publishes initial layout bounds/metrics to `js_runtime`.
+        self.js_runtime = Some(js_rt);
+
         // CSS background images are loaded lazily from visible layout boxes;
         // do not decode every theme texture before the first paint.
         let t_relayout = std::time::Instant::now();
@@ -436,6 +538,22 @@ impl BrowserChrome {
                 .unwrap_or(0),
             embedded_sheets.len() + self.cached_stylesheets.len()
         );
+        if !imported_sheets_updated {
+            let style_version = self.document_view().style_version;
+            mango_css::set_current_viewport(self.content_width(), self.content_height());
+            let mut sheets = self.cached_stylesheets.clone();
+            sheets.extend(embedded_sheets);
+            self.style_index_cache = Some(std::sync::Arc::new(
+                mango_layout::PageStyleIndex::from_stylesheets(
+                    sheets,
+                    mango_css::current_media_environment(),
+                ),
+            ));
+            self.style_index_version = style_version;
+            self.style_index_viewport = (self.width, self.height);
+        } else {
+            self.style_index_cache = None;
+        }
         self.relayout();
         // Baseline the web-font epoch for this document. Fonts are registered in a
         // process-global manager, so a face that finished loading for the *previous*
@@ -502,7 +620,9 @@ impl BrowserChrome {
 
         let mut external_count = 0;
         self.pending_scripts.clear();
-        let mut js_rt = self.js_runtime.take().unwrap();
+        let Some(mut js_rt) = self.js_runtime.take() else {
+            return;
+        };
 
         if self.async_navigation {
             // Interactive UI mode: Queue ALL scripts for non-blocking incremental execution in tick_js.
@@ -583,7 +703,7 @@ impl BrowserChrome {
                 } else {
                     String::new()
                 };
-                self.control_cursor_pos = current_val.chars().count();
+                self.control_cursor_pos = current_val.len();
                 if let Some(ref mut rt) = self.js_runtime {
                     rt.set_node_attribute(autofocus_nid, "data-mango-focused", "true");
                     rt.set_node_attribute(

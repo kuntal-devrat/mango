@@ -48,32 +48,21 @@ impl RadialGradient {
 
     /// Evaluates the gradient color at user-space coordinates (x, y).
     pub fn eval_at(&self, x: f32, y: f32) -> Option<Color> {
-        evaluate_radial_gradient(
-            self.x0,
-            self.y0,
-            self.r0,
-            self.x1,
-            self.y1,
-            self.r1,
-            &self.stops,
-            x,
-            y,
-        )
+        evaluate_radial_gradient(self, x, y)
     }
 }
 
 /// Interpolates two-point radial gradient color according to the W3C Canvas 2D specification.
-pub(crate) fn evaluate_radial_gradient(
-    x0: f32,
-    y0: f32,
-    r0: f32,
-    x1: f32,
-    y1: f32,
-    r1: f32,
-    stops: &[CanvasColorStop],
-    x: f32,
-    y: f32,
-) -> Option<Color> {
+pub(crate) fn evaluate_radial_gradient(grad: &RadialGradient, x: f32, y: f32) -> Option<Color> {
+    let (x0, y0, r0, x1, y1, r1, stops) = (
+        grad.x0,
+        grad.y0,
+        grad.r0,
+        grad.x1,
+        grad.y1,
+        grad.r1,
+        &grad.stops,
+    );
     if stops.is_empty() {
         return None;
     }

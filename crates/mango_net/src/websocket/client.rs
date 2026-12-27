@@ -22,11 +22,78 @@ const MAX_HANDSHAKE_BYTES: usize = 64 * 1024;
 trait ReadWrite: Read + Write + Send {}
 impl<T: Read + Write + Send> ReadWrite for T {}
 
+/// Rewindable buffered reader/writer that batches socket syscalls cleanly and
+/// preserves partially read frame bytes across socket read timeouts.
+struct BufferedRw {
+    inner: Box<dyn ReadWrite>,
+    buf: Vec<u8>,
+    pos: usize,
+}
+
+impl BufferedRw {
+    fn new(inner: Box<dyn ReadWrite>) -> Self {
+        Self {
+            inner,
+            buf: Vec::new(),
+            pos: 0,
+        }
+    }
+
+    fn checkpoint(&self) -> usize {
+        self.pos
+    }
+
+    fn rollback(&mut self, saved_pos: usize) {
+        self.pos = saved_pos;
+    }
+
+    fn compact(&mut self) {
+        if self.pos > 0 {
+            self.buf.drain(..self.pos);
+            self.pos = 0;
+        }
+    }
+}
+
+impl Read for BufferedRw {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if out.is_empty() {
+            return Ok(0);
+        }
+        if self.pos >= self.buf.len() {
+            let mut chunk = [0u8; 8192];
+            let n = self.inner.read(&mut chunk)?;
+            if n == 0 {
+                return Ok(0);
+            }
+            self.buf.extend_from_slice(&chunk[..n]);
+        }
+        let avail = self.buf.len() - self.pos;
+        let copy = avail.min(out.len());
+        out[..copy].copy_from_slice(&self.buf[self.pos..self.pos + copy]);
+        self.pos += copy;
+        Ok(copy)
+    }
+}
+
+impl Write for BufferedRw {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.inner.write(data)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 /// Wraps a `TcpStream` in a rustls client session.
 ///
 /// Uses the same `ureq`-compatible rustls+webpki root store so TLS certificates
 /// are validated by the same engine as regular HTTPS navigation.
-fn make_tls_stream(tcp: TcpStream, hostname: &str) -> Result<impl Read + Write + Send, String> {
+fn make_tls_stream(
+    tcp: TcpStream,
+    hostname: &str,
+) -> Result<impl Read + Write + Send + use<>, String> {
     use std::sync::Arc;
 
     // Build a rustls client configuration with the system webpki root store.
@@ -176,11 +243,11 @@ pub(crate) fn run_websocket_client<F>(
     };
 
     let _ = tcp_stream.set_nodelay(true);
-    let _ = tcp_stream.set_read_timeout(Some(Duration::from_millis(10)));
+    let _ = tcp_stream.set_read_timeout(Some(Duration::from_millis(50)));
 
     // For wss:// wrap the TCP stream in a rustls TLS session.
     // We use a Box<dyn ReadWrite> to unify the plain and TLS paths.
-    let mut stream: Box<dyn ReadWrite> = if use_tls {
+    let raw_stream: Box<dyn ReadWrite> = if use_tls {
         match make_tls_stream(tcp_stream, &host_owned) {
             Ok(s) => Box::new(s),
             Err(e) => {
@@ -198,6 +265,7 @@ pub(crate) fn run_websocket_client<F>(
     } else {
         Box::new(tcp_stream)
     };
+    let mut stream = BufferedRw::new(raw_stream);
 
     // Generate random 16-byte client nonce per connection.
     let nonce: [u8; 16] = random_bytes_16();
@@ -212,7 +280,7 @@ pub(crate) fn run_websocket_client<F>(
          Sec-WebSocket-Version: 13\r\n",
         path, host_owned, client_key
     );
-    if !protocols.is_empty() {
+    if !protocols.is_empty() && !protocols.contains(['\r', '\n', '\0']) {
         handshake_req.push_str(&format!("Sec-WebSocket-Protocol: {}\r\n", protocols));
     }
     handshake_req.push_str("\r\n");
@@ -229,29 +297,39 @@ pub(crate) fn run_websocket_client<F>(
         return;
     }
 
-    // Read handshake response (capped to prevent DoS).
+    // Read handshake response in buffered chunks (capped to prevent DoS),
+    // preserving any trailing WebSocket frame bytes that arrive in the same packet.
     let mut response_buf = Vec::new();
-    let mut byte = [0u8; 1];
+    let mut chunk = [0u8; 4096];
     let mut header_complete = false;
     let start_time = std::time::Instant::now();
 
     while start_time.elapsed() < Duration::from_secs(5) {
-        match stream.read(&mut byte) {
-            Ok(1) => {
-                response_buf.push(byte[0]);
-                if response_buf.len() > MAX_HANDSHAKE_BYTES {
-                    break;
-                }
-                if response_buf.ends_with(b"\r\n\r\n") {
+        match stream.inner.read(&mut chunk) {
+            Ok(0) => break, // EOF
+            Ok(n) => {
+                let search_from = response_buf.len().saturating_sub(3);
+                response_buf.extend_from_slice(&chunk[..n]);
+                if let Some(rel) = response_buf[search_from..]
+                    .windows(4)
+                    .position(|w| w == b"\r\n\r\n")
+                {
+                    let hdr_end = search_from + rel + 4;
+                    if hdr_end < response_buf.len() {
+                        stream.buf.extend_from_slice(&response_buf[hdr_end..]);
+                        response_buf.truncate(hdr_end);
+                    }
                     header_complete = true;
                     break;
                 }
+                if response_buf.len() > MAX_HANDSHAKE_BYTES {
+                    break;
+                }
             }
-            Ok(0) => break, // EOF
-            Ok(_) => {}
-            Err(ref e)
-                if e.kind() == std::io::ErrorKind::WouldBlock
-                    || e.kind() == std::io::ErrorKind::TimedOut => {}
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(ref e) if e.kind() == std::io::ErrorKind::TimedOut => {}
             Err(_) => break,
         }
     }
@@ -390,8 +468,14 @@ pub(crate) fn run_websocket_client<F>(
             break;
         }
 
-        // Try reading frame from stream (with Continuation reassembly).
-        match decode_frame(&mut stream) {
+        // Try reading frame from stream (with Continuation reassembly), preserving
+        // partial bytes in `stream.buf` if a read timeout hits mid-frame.
+        let saved_pos = stream.checkpoint();
+        let frame_res = decode_frame(&mut stream);
+        if frame_res.is_ok() {
+            stream.compact();
+        }
+        match frame_res {
             Ok((Opcode::Text, payload, fin)) => {
                 if frag_opcode.is_some() {
                     cb(WebSocketEvent::Error {
@@ -522,9 +606,13 @@ pub(crate) fn run_websocket_client<F>(
                 break;
             }
             Ok((Opcode::Pong, _, _)) => {}
-            Err(ref e)
-                if e.kind() == std::io::ErrorKind::WouldBlock
-                    || e.kind() == std::io::ErrorKind::TimedOut => {}
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                stream.rollback(saved_pos);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(ref e) if e.kind() == std::io::ErrorKind::TimedOut => {
+                stream.rollback(saved_pos);
+            }
             Err(e) => {
                 cb(WebSocketEvent::Error {
                     message: format!("Socket read error: {e}"),

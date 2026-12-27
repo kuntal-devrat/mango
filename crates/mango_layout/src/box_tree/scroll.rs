@@ -55,6 +55,9 @@ impl LayoutBox {
         let pad_box = self.dimensions.padding_box();
         let mut max_x = pad_box.width();
         let mut max_y = pad_box.height();
+        if crate::containment::is_skipping_contents(self) {
+            return (max_x, max_y);
+        }
         let pad_origin_x = pad_box.x();
         let pad_origin_y = pad_box.y();
 

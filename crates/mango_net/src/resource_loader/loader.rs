@@ -132,20 +132,29 @@ impl ResourceLoader {
         crate::encoding::decode_with(body, encoding)
     }
 
-    /// Records all `Content-Security-Policy` headers of a just-loaded document.
+    /// Records all `Content-Security-Policy` headers of a just-loaded document,
+    /// keyed by normalized document URL (fragment stripped) and bounded to prevent
+    /// unbounded growth or cross-path policy overwrites within the same origin.
     pub(crate) fn remember_csp(
         &self,
         page_url: &crate::url::Url,
         headers: &std::collections::HashMap<String, String>,
     ) {
+        const MAX_CSP_ENTRIES: usize = 256;
         let security = crate::security::SecurityHeaders::from_headers(headers);
-        if security.content_security_policies.is_empty() {
-            return;
-        }
-        if let Some(origin) = origin_of(page_url)
-            && let Ok(mut map) = self.csp_by_origin.lock()
-        {
-            map.insert(origin, security.content_security_policies);
+        let key = crate::cache::normalize_cache_key(&page_url.to_string()).to_string();
+        if let Ok(mut map) = self.csp_by_origin.lock() {
+            if security.content_security_policies.is_empty() {
+                map.remove(&key);
+                return;
+            }
+            if !map.contains_key(&key)
+                && map.len() >= MAX_CSP_ENTRIES
+                && let Some(evict) = map.keys().next().cloned()
+            {
+                map.remove(&evict);
+            }
+            map.insert(key, security.content_security_policies);
         }
     }
 
@@ -156,13 +165,11 @@ impl ResourceLoader {
 
     /// Returns all effective CSP policies for the page a subresource belongs to.
     pub fn csp_policies_for(&self, page_url: &crate::url::Url) -> Vec<crate::security::CspPolicy> {
-        let Some(origin) = origin_of(page_url) else {
-            return Vec::new();
-        };
+        let key = crate::cache::normalize_cache_key(&page_url.to_string()).to_string();
         self.csp_by_origin
             .lock()
             .ok()
-            .and_then(|map| map.get(&origin).cloned())
+            .and_then(|map| map.get(&key).cloned())
             .unwrap_or_default()
     }
 
@@ -235,6 +242,97 @@ impl ResourceLoader {
         self.hsts.lock().map(|s| s.len()).unwrap_or(0)
     }
 
+    /// Upgrades `http://` URLs to `https://` for preloaded or dynamically learned HSTS hosts.
+    pub(crate) fn resolve_hsts_url(&self, url: &Url) -> Url {
+        if !url.scheme.eq_ignore_ascii_case("http") {
+            return url.clone();
+        }
+        let host = url.host.as_deref().unwrap_or("");
+        if matches!(host, "localhost" | "127.0.0.1" | "[::1]") {
+            return url.clone();
+        }
+        let url_str = url.as_str();
+        if crate::tls::requires_https(url) || self.requires_https_upgrade(&url_str) {
+            let upgraded = url_str.replacen("http://", "https://", 1);
+            if let Ok(u) = Url::parse(&upgraded) {
+                return u;
+            }
+        }
+        url.clone()
+    }
+
+    fn record_response_security(
+        &self,
+        effective_url: &Url,
+        headers: &std::collections::HashMap<String, String>,
+    ) {
+        if effective_url.scheme.eq_ignore_ascii_case("https")
+            && let Some(hsts_header) = headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("strict-transport-security"))
+                .map(|(_, v)| v.as_str())
+            && let Some(host) = effective_url.host.as_deref()
+        {
+            self.record_hsts(host, hsts_header);
+        }
+        self.remember_csp(effective_url, headers);
+    }
+
+    fn cached_document(&self, url: &Url) -> Option<FetchedDocument> {
+        let url_key = url.as_str();
+        let cached = self.cache.get(&url_key)?;
+        let effective_url = cached
+            .final_url
+            .as_deref()
+            .and_then(|u| Url::parse(u).ok())
+            .unwrap_or_else(|| url.clone());
+        self.record_response_security(&effective_url, &cached.headers);
+        let (html, encoding) = crate::encoding::decode_html_bytes_with_encoding(
+            &cached.body,
+            Some(cached.content_type.as_str()),
+        );
+        Some(FetchedDocument {
+            url: effective_url,
+            html,
+            status: cached.status,
+            content_type: cached.content_type.clone(),
+            encoding,
+        })
+    }
+
+    fn finish_document_response(
+        &self,
+        url_key: &str,
+        resp: HttpResponse,
+        store_in_cache: bool,
+    ) -> FetchedDocument {
+        let content_type = resp.content_type().unwrap_or("text/html").to_string();
+        let final_url = resp.final_url.clone();
+        self.record_response_security(&final_url, &resp.headers);
+        let (html, encoding) = crate::encoding::decode_html_bytes_with_encoding(
+            &resp.body,
+            Some(content_type.as_str()),
+        );
+        if store_in_cache {
+            let final_key = final_url.as_str();
+            self.cache.insert_with_final_url(
+                url_key,
+                &final_key,
+                &content_type,
+                resp.status,
+                resp.headers,
+                resp.body,
+            );
+        }
+        FetchedDocument {
+            url: final_url,
+            html,
+            status: resp.status,
+            content_type,
+            encoding,
+        }
+    }
+
     /// Fetches an HTML document from the given URL, following redirects.
     pub fn fetch_document(&self, url: &Url) -> Result<FetchedDocument, NetworkError> {
         if url.scheme.eq_ignore_ascii_case("data") {
@@ -250,61 +348,14 @@ impl ResourceLoader {
             });
         }
 
-        let url_key = url.as_str();
-        if let Some(cached) = self.cache.get(&url_key) {
-            let (html, encoding) = crate::encoding::decode_html_bytes_with_encoding(
-                &cached.body,
-                Some(cached.content_type.as_str()),
-            );
-            return Ok(FetchedDocument {
-                url: url.clone(),
-                html,
-                status: cached.status,
-                content_type: cached.content_type.clone(),
-                encoding,
-            });
+        let effective_url = self.resolve_hsts_url(url);
+        let url_key = effective_url.as_str();
+        if let Some(doc) = self.cached_document(&effective_url) {
+            return Ok(doc);
         }
 
-        let resp = self.client.fetch(url)?;
-
-        let content_type = resp.content_type().unwrap_or("text/html").to_string();
-
-        // Record HSTS ONLY over HTTPS (RFC 6797 §8.1)
-        if resp.final_url.scheme.eq_ignore_ascii_case("https")
-            && let Some(hsts_header) = resp
-                .headers
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case("strict-transport-security"))
-                .map(|(_, v)| v.clone())
-            && let Some(host) = resp.final_url.host.as_deref()
-        {
-            self.record_hsts(host, &hsts_header);
-        }
-        let (html, encoding) = crate::encoding::decode_html_bytes_with_encoding(
-            &resp.body,
-            Some(content_type.as_str()),
-        );
-
-        self.cache.insert(
-            &url_key,
-            &content_type,
-            resp.status,
-            resp.headers.clone(),
-            resp.body.clone(),
-            None,
-        );
-
-        // Record the document's CSP so subresource fetches can be enforced.
-        let final_url = resp.final_url.clone();
-        self.remember_csp(&final_url, &resp.headers);
-
-        Ok(FetchedDocument {
-            url: final_url,
-            html,
-            status: resp.status,
-            content_type,
-            encoding,
-        })
+        let resp = self.client.fetch(&effective_url)?;
+        Ok(self.finish_document_response(&url_key, resp, true))
     }
 
     /// Fetches an HTML document while streaming incoming chunks to `on_chunk`.
@@ -329,59 +380,14 @@ impl ResourceLoader {
             });
         }
 
-        let url_key = url.as_str();
-        if let Some(cached) = self.cache.get(&url_key) {
-            let (html, encoding) = crate::encoding::decode_html_bytes_with_encoding(
-                &cached.body,
-                Some(cached.content_type.as_str()),
-            );
-            return Ok(FetchedDocument {
-                url: url.clone(),
-                html,
-                status: cached.status,
-                content_type: cached.content_type.clone(),
-                encoding,
-            });
+        let effective_url = self.resolve_hsts_url(url);
+        let url_key = effective_url.as_str();
+        if let Some(doc) = self.cached_document(&effective_url) {
+            return Ok(doc);
         }
 
-        let resp = self.client.fetch_streaming(url, on_chunk)?;
-
-        let content_type = resp.content_type().unwrap_or("text/html").to_string();
-
-        if resp.final_url.scheme.eq_ignore_ascii_case("https")
-            && let Some(hsts_header) = resp
-                .headers
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case("strict-transport-security"))
-                .map(|(_, v)| v.clone())
-            && let Some(host) = resp.final_url.host.as_deref()
-        {
-            self.record_hsts(host, &hsts_header);
-        }
-        let (html, encoding) = crate::encoding::decode_html_bytes_with_encoding(
-            &resp.body,
-            Some(content_type.as_str()),
-        );
-
-        self.cache.insert(
-            &url_key,
-            &content_type,
-            resp.status,
-            resp.headers.clone(),
-            resp.body.clone(),
-            None,
-        );
-
-        let final_url = resp.final_url.clone();
-        self.remember_csp(&final_url, &resp.headers);
-
-        Ok(FetchedDocument {
-            url: final_url,
-            html,
-            status: resp.status,
-            content_type,
-            encoding,
-        })
+        let resp = self.client.fetch_streaming(&effective_url, on_chunk)?;
+        Ok(self.finish_document_response(&url_key, resp, true))
     }
 
     /// Submits a form or data via HTTP POST and returns the fetched document.
@@ -391,36 +397,12 @@ impl ResourceLoader {
         body: &[u8],
         content_type: &str,
     ) -> Result<FetchedDocument, NetworkError> {
-        let resp = self.client.post_with_body(url, body, content_type)?;
-
-        let content_type = resp.content_type().unwrap_or("text/html").to_string();
-
-        // Record HSTS ONLY over HTTPS (RFC 6797 §8.1)
-        if resp.final_url.scheme.eq_ignore_ascii_case("https")
-            && let Some(hsts_header) = resp
-                .headers
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case("strict-transport-security"))
-                .map(|(_, v)| v.clone())
-            && let Some(host) = resp.final_url.host.as_deref()
-        {
-            self.record_hsts(host, &hsts_header);
-        }
-
-        let (html, encoding) = crate::encoding::decode_html_bytes_with_encoding(
-            &resp.body,
-            Some(content_type.as_str()),
-        );
-        let final_url = resp.final_url.clone();
-        self.remember_csp(&final_url, &resp.headers);
-
-        Ok(FetchedDocument {
-            url: final_url,
-            html,
-            status: resp.status,
-            content_type,
-            encoding,
-        })
+        let effective_url = self.resolve_hsts_url(url);
+        let url_key = effective_url.as_str();
+        let resp = self
+            .client
+            .post_with_body(&effective_url, body, content_type)?;
+        Ok(self.finish_document_response(&url_key, resp, false))
     }
 
     /// Fetches an external stylesheet, resolving `href` relative to `base_url`.
@@ -439,9 +421,11 @@ impl ResourceLoader {
             return Ok(Self::decode_text(&bytes, Some("text/css")));
         }
 
-        let resolved_url = base_url
-            .resolve(trimmed)
-            .map_err(|e| NetworkError::InvalidUrl(e.to_string()))?;
+        let resolved_url = self.resolve_hsts_url(
+            &base_url
+                .resolve(trimmed)
+                .map_err(|e| NetworkError::InvalidUrl(e.to_string()))?,
+        );
         self.guard_subresource(
             crate::security::ResourceDirective::Style,
             base_url,
@@ -449,6 +433,28 @@ impl ResourceLoader {
             true,
         )?;
         let url_key = resolved_url.as_str();
+
+        if resolved_url.scheme == "file" {
+            if base_url.scheme != "file" {
+                return Err(NetworkError::Other(
+                    "Blocked cross-scheme file:// subresource fetch".to_string(),
+                ));
+            }
+            let path = url_key
+                .strip_prefix("file://")
+                .or_else(|| url_key.strip_prefix("file:"))
+                .unwrap_or(&resolved_url.path);
+            let decoded_bytes = super::data_uri::decode_percent_bytes(path);
+            let decoded = String::from_utf8_lossy(&decoded_bytes);
+            let bytes = std::fs::read(decoded.as_ref())
+                .map_err(|e| NetworkError::Other(format!("file read failed: {e}")))?;
+            if bytes.len() > 16 * 1024 * 1024 {
+                return Err(NetworkError::Other(
+                    "file:// subresource exceeds 16MB limit".to_string(),
+                ));
+            }
+            return Ok(String::from_utf8_lossy(&bytes).into_owned());
+        }
 
         // 1. Check cache
         if let Some(cached) = self.cache.get(&url_key) {
@@ -510,9 +516,11 @@ impl ResourceLoader {
             return Ok(Self::decode_text(&bytes, Some("application/javascript")));
         }
 
-        let resolved_url = base_url
-            .resolve(trimmed)
-            .map_err(|e| NetworkError::InvalidUrl(e.to_string()))?;
+        let resolved_url = self.resolve_hsts_url(
+            &base_url
+                .resolve(trimmed)
+                .map_err(|e| NetworkError::InvalidUrl(e.to_string()))?,
+        );
         self.guard_subresource_with_nonce(
             crate::security::ResourceDirective::Script,
             base_url,
@@ -521,6 +529,28 @@ impl ResourceLoader {
             nonce,
         )?;
         let url_key = resolved_url.as_str();
+
+        if resolved_url.scheme == "file" {
+            if base_url.scheme != "file" {
+                return Err(NetworkError::Other(
+                    "Blocked cross-scheme file:// subresource fetch".to_string(),
+                ));
+            }
+            let path = url_key
+                .strip_prefix("file://")
+                .or_else(|| url_key.strip_prefix("file:"))
+                .unwrap_or(&resolved_url.path);
+            let decoded_bytes = super::data_uri::decode_percent_bytes(path);
+            let decoded = String::from_utf8_lossy(&decoded_bytes);
+            let bytes = std::fs::read(decoded.as_ref())
+                .map_err(|e| NetworkError::Other(format!("file read failed: {e}")))?;
+            if bytes.len() > 16 * 1024 * 1024 {
+                return Err(NetworkError::Other(
+                    "file:// subresource exceeds 16MB limit".to_string(),
+                ));
+            }
+            return Ok(String::from_utf8_lossy(&bytes).into_owned());
+        }
 
         // 1. Check cache
         if let Some(cached) = self.cache.get(&url_key) {
@@ -536,7 +566,7 @@ impl ResourceLoader {
             Some(base_url),
             false,
             true,
-            crate::http2::SubresourcePriority::Style,
+            crate::http2::SubresourcePriority::Script,
         )?;
         if !resp.is_success() {
             return Err(NetworkError::HttpError(resp.status, resp.status_text));
@@ -582,9 +612,11 @@ impl ResourceLoader {
             return decode_data_uri_bytes(trimmed);
         }
 
-        let resolved_url = base_url
-            .resolve(trimmed)
-            .map_err(|e| NetworkError::InvalidUrl(e.to_string()))?;
+        let resolved_url = self.resolve_hsts_url(
+            &base_url
+                .resolve(trimmed)
+                .map_err(|e| NetworkError::InvalidUrl(e.to_string()))?,
+        );
         self.guard_subresource(
             crate::security::ResourceDirective::Image,
             base_url,
@@ -592,6 +624,28 @@ impl ResourceLoader {
             false,
         )?;
         let url_key = resolved_url.as_str();
+
+        if resolved_url.scheme == "file" {
+            if base_url.scheme != "file" {
+                return Err(NetworkError::Other(
+                    "Blocked cross-scheme file:// subresource fetch".to_string(),
+                ));
+            }
+            let path = url_key
+                .strip_prefix("file://")
+                .or_else(|| url_key.strip_prefix("file:"))
+                .unwrap_or(&resolved_url.path);
+            let decoded_bytes = super::data_uri::decode_percent_bytes(path);
+            let decoded = String::from_utf8_lossy(&decoded_bytes);
+            let bytes = std::fs::read(decoded.as_ref())
+                .map_err(|e| NetworkError::Other(format!("file read failed: {e}")))?;
+            if bytes.len() > 16 * 1024 * 1024 {
+                return Err(NetworkError::Other(
+                    "file:// subresource exceeds 16MB limit".to_string(),
+                ));
+            }
+            return Ok(bytes);
+        }
 
         // 1. Check cache
         if let Some(cached) = self.cache.get(&url_key) {
@@ -640,9 +694,11 @@ impl ResourceLoader {
             return decode_data_uri_bytes(trimmed);
         }
 
-        let resolved_url = base_url
-            .resolve(trimmed)
-            .map_err(|e| NetworkError::InvalidUrl(e.to_string()))?;
+        let resolved_url = self.resolve_hsts_url(
+            &base_url
+                .resolve(trimmed)
+                .map_err(|e| NetworkError::InvalidUrl(e.to_string()))?,
+        );
         self.guard_subresource(
             crate::security::ResourceDirective::Font,
             base_url,
@@ -650,6 +706,28 @@ impl ResourceLoader {
             true,
         )?;
         let url_key = resolved_url.as_str();
+
+        if resolved_url.scheme == "file" {
+            if base_url.scheme != "file" {
+                return Err(NetworkError::Other(
+                    "Blocked cross-scheme file:// subresource fetch".to_string(),
+                ));
+            }
+            let path = url_key
+                .strip_prefix("file://")
+                .or_else(|| url_key.strip_prefix("file:"))
+                .unwrap_or(&resolved_url.path);
+            let decoded_bytes = super::data_uri::decode_percent_bytes(path);
+            let decoded = String::from_utf8_lossy(&decoded_bytes);
+            let bytes = std::fs::read(decoded.as_ref())
+                .map_err(|e| NetworkError::Other(format!("file read failed: {e}")))?;
+            if bytes.len() > 16 * 1024 * 1024 {
+                return Err(NetworkError::Other(
+                    "file:// subresource exceeds 16MB limit".to_string(),
+                ));
+            }
+            return Ok(bytes);
+        }
 
         // 1. Check cache
         if let Some(cached) = self.cache.get(&url_key) {

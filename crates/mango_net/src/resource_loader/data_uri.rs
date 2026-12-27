@@ -73,7 +73,7 @@ pub fn decode_data_uri_bytes(data_uri: &str) -> Result<Vec<u8>, NetworkError> {
             "data: URI exceeds 10MB size limit".to_string(),
         ));
     }
-    let rest = if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("data:") {
+    let rest = if trimmed.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("data:")) {
         &trimmed[5..]
     } else {
         return Err(NetworkError::InvalidUrl("Not a data: URI".to_string()));
@@ -116,47 +116,11 @@ pub fn decode_percent_bytes(input: &str) -> Vec<u8> {
 }
 
 pub fn decode_base64_bytes(input: &str) -> Result<Vec<u8>, &'static str> {
-    fn val(c: u8) -> Result<u8, &'static str> {
-        match c {
-            b'A'..=b'Z' => Ok(c - b'A'),
-            b'a'..=b'z' => Ok(c - b'a' + 26),
-            b'0'..=b'9' => Ok(c - b'0' + 52),
-            b'+' | b'-' => Ok(62),
-            b'/' | b'_' => Ok(63),
-            _ => Err("Invalid base64 character"),
-        }
-    }
-
     let decoded_input = if input.contains('%') {
         String::from_utf8_lossy(&decode_percent_bytes(input)).into_owned()
     } else {
         input.to_string()
     };
 
-    let filtered: Vec<u8> = decoded_input
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace() && *b != b'=')
-        .collect();
-    let mut out = Vec::with_capacity(filtered.len() * 3 / 4);
-
-    let chunks = filtered.chunks(4);
-    for chunk in chunks {
-        if chunk.is_empty() {
-            continue;
-        }
-        let b0 = val(chunk[0])?;
-        let b1 = if chunk.len() > 1 { val(chunk[1])? } else { 0 };
-        let b2 = if chunk.len() > 2 { val(chunk[2])? } else { 0 };
-        let b3 = if chunk.len() > 3 { val(chunk[3])? } else { 0 };
-
-        out.push((b0 << 2) | (b1 >> 4));
-        if chunk.len() > 2 {
-            out.push(((b1 & 0x0F) << 4) | (b2 >> 2));
-        }
-        if chunk.len() > 3 {
-            out.push(((b2 & 0x03) << 6) | b3);
-        }
-    }
-
-    Ok(out)
+    mango_core::base64_decode(&decoded_input).ok_or("Invalid base64 character")
 }

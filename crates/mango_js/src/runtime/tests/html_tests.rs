@@ -259,7 +259,7 @@ fn test_missing_html_element_bindings() {
         if (out.defaultValue !== "Initial") throw new Error("out.defaultValue should be 'Initial'");
         out.value = "Updated";
         if (out.value !== "Updated") throw new Error("out.value setter failed");
-        if (out.htmlFor !== "a b") throw new Error("out.htmlFor mismatch: " + out.htmlFor);
+        if (out.htmlFor.value !== "a b" || String(out.htmlFor) !== "a b") throw new Error("out.htmlFor mismatch: " + out.htmlFor);
 
         // 5. HTMLDataListElement and input.list
         var dl = document.getElementById("dl");
@@ -535,6 +535,111 @@ fn test_html_dom_parity() {
         })()
     "#;
 
-    let res = rt.eval(script).expect("eval test script");
+    let res = match rt.eval(script) {
+        Ok(r) => r,
+        Err(e) => panic!("eval test script failed: {e}"),
+    };
     assert_eq!(res, "ok", "Section 8.3 parity assertions failed");
+}
+
+#[test]
+fn test_iframe_js_uri_rewriter_and_open_write_close() {
+    let doc = parse_html("<!DOCTYPE html><html><body><div id='host'></div></body></html>");
+    let mut rt = JsRuntime::new_with_url(doc, 800.0, 600.0, "https://example.com/");
+
+    let script = r#"
+        (function() {
+            var host = document.getElementById('host');
+
+            // 1. javascript: URI must NOT call _mangoFetch
+            var fetchCalls = 0;
+            var origFetch = globalThis._mangoFetch;
+            globalThis._mangoFetch = function() {
+                fetchCalls++;
+                return JSON.stringify({ ok: false, body: '' });
+            };
+            try {
+                var jsFrame = document.createElement('iframe');
+                jsFrame.setAttribute('src', 'javascript:"<p id=js-msg>FromJS</p>"');
+                host.appendChild(jsFrame);
+                var jsDoc = jsFrame.contentDocument;
+                if (!jsDoc) throw new Error('javascript: iframe missing contentDocument');
+                if (fetchCalls !== 0) throw new Error('javascript: iframe should not call _mangoFetch, got ' + fetchCalls);
+                var msgEl = jsDoc.getElementById('js-msg');
+                if (!msgEl || msgEl.textContent !== 'FromJS') {
+                    throw new Error('javascript: iframe HTML result mismatch: ' + (jsDoc.body && jsDoc.body.innerHTML));
+                }
+
+                // javascript:void(0) must create an empty about:blank document without fetching
+                var voidFrame = document.createElement('iframe');
+                voidFrame.setAttribute('src', 'javascript:void(0)');
+                host.appendChild(voidFrame);
+                var voidDoc = voidFrame.contentDocument;
+                if (!voidDoc || voidDoc.URL !== 'about:blank') {
+                    throw new Error('javascript:void(0) URL mismatch: ' + (voidDoc && voidDoc.URL));
+                }
+                if (fetchCalls !== 0) throw new Error('javascript:void(0) should not call _mangoFetch');
+            } finally {
+                globalThis._mangoFetch = origFetch;
+            }
+
+            // 2. Subframe script rewriter must handle destructuring, uninitialized var,
+            //    for-loop var, and regex literals containing quotes/braces without SyntaxError
+            var rwFrame = document.createElement('iframe');
+            rwFrame.setAttribute('srcdoc',
+                '<!DOCTYPE html><html><body><div id="out"></div><script>' +
+                'var { a, b } = { a: 10, b: 32 };' +
+                'var [first, second] = [1, 2];' +
+                'var uninit;' +
+                'uninit = a + b + first + second;' +
+                'var re = /"{\'var x = 1\'}"/;' +
+                'var sum = 0;' +
+                'for (var i = 0; i < 3; i++) { sum += i; }' +
+                'var ratio = 12 / 3 / 2;' +
+                'window.rwResult = uninit + ":" + sum + ":" + ratio + ":" + re.test("\\"{\'var x = 1\'}\\"");' +
+                'document.getElementById("out").textContent = window.rwResult;' +
+                '</script></body></html>'
+            );
+            host.appendChild(rwFrame);
+            var rwDoc = rwFrame.contentDocument;
+            var rwWin = rwFrame.contentWindow;
+            if (!rwWin || rwWin.rwResult !== '45:3:2:true') {
+                throw new Error('rewriter result mismatch: ' + (rwWin && rwWin.rwResult));
+            }
+            if (!rwDoc || rwDoc.getElementById('out').textContent !== '45:3:2:true') {
+                throw new Error('rewriter DOM output mismatch');
+            }
+
+            // 3. document.open() / write() / writeln() / close() rebuilds DOM, executes scripts, and syncs
+            var writeFrame = document.createElement('iframe');
+            writeFrame.setAttribute('src', 'about:blank');
+            host.appendChild(writeFrame);
+            var wDoc = writeFrame.contentDocument;
+            wDoc.open();
+            wDoc.write('<!DOCTYPE html><html><head><title>Dynamic</title></head><body>');
+            wDoc.writeln('<span id="target">initial</span>');
+            wDoc.write('<script>var { label } = { label: "written-ok" }; document.getElementById("target").textContent = label; window.writtenFlag = true;</script>');
+            wDoc.write('</body></html>');
+            wDoc.close();
+
+            if (wDoc.readyState !== 'complete') {
+                throw new Error('open/write/close readyState should be complete, got ' + wDoc.readyState);
+            }
+            var target = wDoc.getElementById('target');
+            if (!target || target.textContent !== 'written-ok') {
+                throw new Error('open/write/close script did not mutate DOM: ' + (target && target.textContent));
+            }
+            if (!writeFrame.contentWindow || writeFrame.contentWindow.writtenFlag !== true) {
+                throw new Error('open/write/close script did not run in iframe window');
+            }
+            if (!writeFrame._lastSubframeHtml || writeFrame._lastSubframeHtml.indexOf('written-ok') === -1) {
+                throw new Error('open/write/close did not sync subframe HTML to layout');
+            }
+
+            return 'ok';
+        })()
+    "#;
+
+    let res = rt.eval(script).expect("iframe compatibility test failed");
+    assert_eq!(res, "ok");
 }

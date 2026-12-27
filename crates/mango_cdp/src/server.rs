@@ -175,7 +175,7 @@ fn handle_http_cmd(
                 browser: "Mango/0.2.4 Chrome/133.0.0.0".to_string(),
                 protocol_version: "1.3".to_string(),
                 user_agent: user_agent.to_string(),
-                v8_version: "deno_core".to_string(),
+                v8_version: "quickjs".to_string(),
                 web_socket_debugger_url: format!(
                     "ws://127.0.0.1:{port}/devtools/browser/{browser_id}"
                 ),
@@ -223,9 +223,14 @@ fn handle_http_cmd(
                 "about:blank"
             };
 
-            let new_id = format!("page-{}", targets.len() + 1);
+            static NEXT_TARGET_ID: std::sync::atomic::AtomicU64 =
+                std::sync::atomic::AtomicU64::new(100);
+            let new_id = format!(
+                "page-{}",
+                NEXT_TARGET_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            );
             let mut target = CdpTarget::new(new_id.clone(), query_url);
-            if query_url.starts_with("data:") || query_url.starts_with("file:") {
+            if query_url.starts_with("data:") {
                 target.load_url(query_url);
             }
             let title = target.title.clone();
@@ -320,37 +325,51 @@ fn handle_connection(
         }
     }
 
+    if let Some(origin) = headers.get("origin") {
+        let o = origin.trim().to_ascii_lowercase();
+        let allowed = o == "null"
+            || o.starts_with("http://127.0.0.1")
+            || o.starts_with("http://localhost")
+            || o.starts_with("http://[::1]");
+        if !allowed {
+            send_http_response(&mut stream, 403, "Forbidden", "text/plain", "Forbidden origin");
+            return;
+        }
+    }
+
     // ── WebSocket Upgrade Check ───────────────────────────────────────────────
     let is_upgrade = headers
         .get("upgrade")
         .map(|v| v.eq_ignore_ascii_case("websocket"))
         .unwrap_or(false);
 
-    if is_upgrade && (path.starts_with("/devtools/page/") || path.starts_with("/devtools/browser/"))
-        && let Some(ws_key) = headers.get("sec-websocket-key") {
-            let accept = mango_net::websocket::compute_accept_key(ws_key);
-            let resp = format!(
-                "HTTP/1.1 101 Switching Protocols\r\n\
+    if is_upgrade
+        && (path.starts_with("/devtools/page/") || path.starts_with("/devtools/browser/"))
+        && let Some(ws_key) = headers.get("sec-websocket-key")
+    {
+        let accept = mango_net::websocket::compute_accept_key(ws_key);
+        let resp = format!(
+            "HTTP/1.1 101 Switching Protocols\r\n\
                  Upgrade: websocket\r\n\
                  Connection: Upgrade\r\n\
                  Sec-WebSocket-Accept: {accept}\r\n\r\n"
-            );
-            if stream.write_all(resp.as_bytes()).is_err() {
-                return;
-            }
-
-            let target_id = if let Some(stripped) = path.strip_prefix("/devtools/page/") {
-                stripped.to_string()
-            } else {
-                "page-1".to_string()
-            };
-
-            let session_id = format!("cdp-session-{}", target_id);
-
-            // Run WebSocket loop
-            handle_websocket_session(&mut stream, &session_id, &target_id, cmd_tx, running);
+        );
+        if stream.write_all(resp.as_bytes()).is_err() {
             return;
         }
+
+        let target_id = if let Some(stripped) = path.strip_prefix("/devtools/page/") {
+            stripped.to_string()
+        } else {
+            "page-1".to_string()
+        };
+
+        let session_id = format!("cdp-session-{}", target_id);
+
+        // Run WebSocket loop
+        handle_websocket_session(&mut stream, &session_id, &target_id, cmd_tx, running);
+        return;
+    }
 
     // ── HTTP Discovery Endpoints ──────────────────────────────────────────────
     let (resp_tx, resp_rx) = channel::<HttpResponsePayload>();
@@ -485,7 +504,6 @@ fn send_http_response(
         "HTTP/1.1 {code} {text}\r\n\
          Content-Type: {content_type}\r\n\
          Content-Length: {}\r\n\
-         Access-Control-Allow-Origin: *\r\n\
          Connection: close\r\n\r\n\
          {body}",
         body.len()

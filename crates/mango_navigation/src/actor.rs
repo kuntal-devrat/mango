@@ -309,28 +309,21 @@ impl NavigationActorHandle {
                         // continue consuming response chunks.
                         if !early_fcp_cb.load(Ordering::Relaxed) {
                             if !paint_boundary_seen {
-                                let mut scan = Vec::with_capacity(
-                                    boundary_tail.len() + chunk.len(),
-                                );
+                                let mut scan =
+                                    Vec::with_capacity(boundary_tail.len() + chunk.len());
                                 scan.extend_from_slice(&boundary_tail);
                                 scan.extend_from_slice(chunk);
                                 paint_boundary_seen =
                                     contains_ascii_case_insensitive(&scan, b"</head>")
-                                        || contains_ascii_case_insensitive(
-                                            &scan,
-                                            b"<body",
-                                        );
+                                        || contains_ascii_case_insensitive(&scan, b"<body");
                                 if !paint_boundary_seen {
                                     let keep = scan.len().min(6);
                                     boundary_tail.clear();
-                                    boundary_tail.extend_from_slice(
-                                        &scan[scan.len() - keep..],
-                                    );
+                                    boundary_tail.extend_from_slice(&scan[scan.len() - keep..]);
                                 }
                             }
                             let snapshot = {
-                                let guard =
-                                    inc_parser_cb.lock().expect("inc_parser lock");
+                                let guard = inc_parser_cb.lock().expect("inc_parser lock");
                                 let source = guard.accumulated_html().as_bytes();
                                 if source.len() < 512 || !paint_boundary_seen {
                                     None
@@ -353,23 +346,19 @@ impl NavigationActorHandle {
                                 let result_tx = result_tx_cb.clone();
                                 let cancel_flag = cancel_flag_cb.clone();
                                 progressive_prep_pool().spawn(move || {
-                                    let partial_doc =
-                                        mango_html::parse_html(&snapshot);
-                                    let prep =
-                                        crate::pipeline::prepare_document_pipeline_from_doc(
-                                            &loader,
-                                            partial_doc,
-                                            page_url,
-                                            &|| !cancel_flag.is_current(tab_id, epoch),
-                                        );
+                                    let partial_doc = mango_html::parse_html(&snapshot);
+                                    let prep = crate::pipeline::prepare_document_pipeline_from_doc(
+                                        &loader,
+                                        partial_doc,
+                                        page_url,
+                                        &|| !cancel_flag.is_current(tab_id, epoch),
+                                    );
                                     if cancel_flag.is_current(tab_id, epoch) {
-                                        let _ = result_tx.send(
-                                            NavResult::ProgressiveReady {
-                                                tab_id,
-                                                prep,
-                                                epoch,
-                                            },
-                                        );
+                                        let _ = result_tx.send(NavResult::ProgressiveReady {
+                                            tab_id,
+                                            prep,
+                                            epoch,
+                                        });
                                         mango_core::wake_event_loop();
                                     }
                                 });

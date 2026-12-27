@@ -88,6 +88,18 @@ pub struct RuleIndex<'a> {
     pub has_last_rules: bool,
     pub has_nth_rules: bool,
     pub has_empty_rules: bool,
+    /// Number of preceding element siblings that a `+` chain can observe: the longest run
+    /// of sibling combinators in the sheet. `0` when no rule uses `+`.
+    pub sibling_window: usize,
+    /// Whether any indexed rule uses `~`. A subsequent-sibling match can observe every
+    /// preceding sibling, which the style sharing key does not encode.
+    pub has_subsequent_sibling_rules: bool,
+    /// Whether a `+`-using selector also matches on absolute position (`:first-child`,
+    /// `:nth-*`, …), which the shareable part of the key cannot encode.
+    pub has_sibling_positional_rules: bool,
+    /// Whether any indexed rule uses `:has()`, which matches on descendants that
+    /// are not part of an element's style sharing key.
+    pub has_has_rules: bool,
 }
 
 impl<'a> Default for RuleIndex<'a> {
@@ -164,6 +176,10 @@ impl<'a> RuleIndex<'a> {
             has_last_rules: false,
             has_nth_rules: false,
             has_empty_rules: false,
+            sibling_window: 0,
+            has_subsequent_sibling_rules: false,
+            has_sibling_positional_rules: false,
+            has_has_rules: false,
         }
     }
 
@@ -303,6 +319,31 @@ impl<'a> RuleIndex<'a> {
             elem,
             source_order,
             filter,
+            None,
+            out,
+        );
+    }
+
+    /// Accelerated candidate matching using both a CountingBloomFilter and 64-bit ancestor fast bitmask.
+    pub fn collect_matches_for_node_with_ancestor_filter(
+        &'a self,
+        node_id: NodeId,
+        doc: &Document,
+        elem: &ElementData,
+        source_order: &mut usize,
+        ancestor_filter: Option<&crate::cascade::AncestorFilter>,
+        out: &mut smallvec::SmallVec<[MatchedDeclaration<'a>; 32]>,
+    ) {
+        let filter = ancestor_filter.map(|af| af.filter());
+        let fast_mask = ancestor_filter.map(|af| af.fast_mask());
+        super::matching::collect_matches_for_node_with_filter(
+            self,
+            node_id,
+            doc,
+            elem,
+            source_order,
+            filter,
+            fast_mask,
             out,
         );
     }

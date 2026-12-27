@@ -279,38 +279,49 @@ impl BrowserChrome {
     /// resolving its cached wrapper through `_mangoWrap` (falling back to a
     /// marker attribute + `querySelector` for older shims).
     pub(crate) fn fire_dom_event(&mut self, node_id: NodeId, event_type: &str) {
+        let _ = self.fire_dom_event_cancellable(node_id, event_type);
+    }
+
+    /// Dispatches a synthetic DOM event and returns `true` if the event was NOT canceled by `preventDefault()`.
+    pub(crate) fn fire_dom_event_cancellable(&mut self, node_id: NodeId, event_type: &str) -> bool {
+        let mut allowed = true;
         if let Some(ref mut rt) = self.js_runtime {
             rt.set_node_attribute(node_id, "data-mango-fire", event_type);
             let script = format!(
-                r#"var __wrap = (typeof _wrapElement === 'function' ? _wrapElement : (globalThis._wrapElement || globalThis._mangoWrap));
-                if (typeof __wrap === 'function') {{
-                    var __el = __wrap({});
-                    if (__el) {{
-                        var __evt;
-                        if (typeof PointerEvent === 'function' && '{evt}'.startsWith('pointer')) {{
-                            __evt = new PointerEvent('{evt}', {{ bubbles: true, cancelable: true, view: window }});
-                        }} else if (typeof MouseEvent === 'function' && ('{evt}' === 'click' || '{evt}' === 'mousedown' || '{evt}' === 'mouseup')) {{
-                            __evt = new MouseEvent('{evt}', {{ bubbles: true, cancelable: true, view: window }});
-                        }} else if (typeof Event === 'function') {{
-                            __evt = new Event('{evt}', {{ bubbles: true, cancelable: true }});
-                        }} else {{
-                            __evt = {{ type: '{evt}', bubbles: true, cancelable: true }};
+                r#"(() => {{
+                    var __wrap = (typeof _wrapElement === 'function' ? _wrapElement : (globalThis._wrapElement || globalThis._mangoWrap));
+                    if (typeof __wrap === 'function') {{
+                        var __el = __wrap({nid});
+                        if (__el) {{
+                            var __evt;
+                            if (typeof PointerEvent === 'function' && '{evt}'.startsWith('pointer')) {{
+                                __evt = new PointerEvent('{evt}', {{ bubbles: true, cancelable: true, view: window }});
+                            }} else if (typeof MouseEvent === 'function' && ('{evt}' === 'click' || '{evt}' === 'mousedown' || '{evt}' === 'mouseup')) {{
+                                __evt = new MouseEvent('{evt}', {{ bubbles: true, cancelable: true, view: window }});
+                            }} else if (typeof Event === 'function') {{
+                                __evt = new Event('{evt}', {{ bubbles: true, cancelable: true }});
+                            }} else {{
+                                __evt = {{ type: '{evt}', bubbles: true, cancelable: true }};
+                            }}
+                            return __el.dispatchEvent(__evt) !== false;
                         }}
-                        __el.dispatchEvent(__evt);
+                    }} else if (typeof document !== 'undefined') {{
+                        var __el = document.querySelector('[data-mango-fire]');
+                        if (__el) {{
+                            var __evt = (typeof Event === 'function') ? new Event('{evt}', {{ bubbles: true, cancelable: true }}) : {{ type: '{evt}', bubbles: true, cancelable: true }};
+                            var res = __el.dispatchEvent(__evt) !== false;
+                            __el.removeAttribute('data-mango-fire');
+                            return res;
+                        }}
                     }}
-                }} else if (typeof document !== 'undefined') {{
-                    var __el = document.querySelector('[data-mango-fire]');
-                    if (__el) {{
-                        var __evt = (typeof Event === 'function') ? new Event('{evt}', {{ bubbles: true, cancelable: true }}) : {{ type: '{evt}', bubbles: true }};
-                        __el.dispatchEvent(__evt);
-                        __el.removeAttribute('data-mango-fire');
-                    }}
-                }}"#,
-                mango_html::dom::node_id_to_js(node_id),
+                    return true;
+                }})()"#,
+                nid = mango_html::dom::node_id_to_js(node_id),
                 evt = event_type
             );
-            let _ = rt.execute_script(&script);
+            let res = rt.eval(&script).unwrap_or_else(|_| "true".to_string());
             rt.remove_node_attribute(node_id, "data-mango-fire");
+            allowed = res != "false";
         }
         // Committing a `change` while the control is focused re-bases the focus
         // snapshot so a later blur does not fire a duplicate `change`.
@@ -320,6 +331,7 @@ impl BrowserChrome {
                 .as_ref()
                 .and_then(|rt| rt.get_node_attribute(node_id, "value"));
         }
+        allowed
     }
 
     /// Parses `(min, max, step)` for a numeric input per HTML defaults
@@ -429,7 +441,7 @@ impl BrowserChrome {
             rt.get_node_attribute(node_id, "value")
                 .or_else(|| rt.get_node_attribute(node_id, "data-mango-value"))
                 .unwrap_or_else(|| {
-                    let doc = self.active_document();
+                    let doc = self.document_view();
                     if let Some(node) = doc.get(node_id)
                         && let NodeData::Element(el) = &node.data
                         && el.tag_name.eq_ignore_ascii_case("textarea")

@@ -1,4 +1,4 @@
-use deno_core::{OpState, op2};
+use crate::op_compat::OpState;
 use mango_html::dom::{NodeData, node_id_from_js, node_id_to_js};
 
 use crate::dom_bindings::{
@@ -7,8 +7,7 @@ use crate::dom_bindings::{
 
 // ── DOM Query Ops ────────────────────────────────────────────────────────────
 
-#[op2(fast)]
-pub fn op_mango_get_element_by_id(state: &mut OpState, #[string] id: String) -> u32 {
+pub fn op_mango_get_element_by_id(state: &mut OpState, id: String) -> u32 {
     if id.is_empty() {
         return 0;
     }
@@ -16,16 +15,13 @@ pub fn op_mango_get_element_by_id(state: &mut OpState, #[string] id: String) -> 
         return 0;
     };
     let d = doc.borrow();
-    d.get_element_by_id(&id)
-        .map(node_id_to_js)
-        .unwrap_or(0)
+    d.get_element_by_id(&id).map(node_id_to_js).unwrap_or(0)
 }
 
-#[op2(fast)]
 pub fn op_mango_query_selector(
     state: &mut OpState,
     root_id: u32,
-    #[string] selector: String,
+    selector: String,
 ) -> i32 {
     let Some(doc) = state.try_borrow::<SharedDocument>() else {
         return 0;
@@ -48,12 +44,10 @@ pub fn op_mango_query_selector(
     found.map(|id| node_id_to_js(id) as i32).unwrap_or(0)
 }
 
-#[op2]
-#[serde]
 pub fn op_mango_query_selector_all(
     state: &mut OpState,
     root_id: u32,
-    #[string] selector: String,
+    selector: String,
 ) -> Option<Vec<u32>> {
     let Some(doc) = state.try_borrow::<SharedDocument>() else {
         return Some(Vec::new());
@@ -77,9 +71,7 @@ pub fn op_mango_query_selector_all(
     Some(out.into_iter().map(node_id_to_js).collect())
 }
 
-#[op2]
-#[serde]
-pub fn op_mango_get_document_elements(state: &mut OpState, #[string] tag: String) -> Vec<u32> {
+pub fn op_mango_get_document_elements(state: &mut OpState, tag: String) -> Vec<u32> {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d,
         None => return Vec::new(),
@@ -90,11 +82,10 @@ pub fn op_mango_get_document_elements(state: &mut OpState, #[string] tag: String
     out.into_iter().map(node_id_to_js).collect()
 }
 
-#[op2(fast)]
 pub fn op_mango_element_matches(
     state: &mut OpState,
     node_id: u32,
-    #[string] selector: String,
+    selector: String,
 ) -> i32 {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d,
@@ -112,11 +103,10 @@ pub fn op_mango_element_matches(
     }
 }
 
-#[op2(fast)]
 pub fn op_mango_element_closest(
     state: &mut OpState,
     node_id: u32,
-    #[string] selector: String,
+    selector: String,
 ) -> i32 {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d,
@@ -157,6 +147,53 @@ pub fn ensure_layout_up_to_date(state: &OpState) {
     if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
         *cs.borrow_mut() = None;
     }
+    let Some(doc) = state.try_borrow::<SharedDocument>() else {
+        return;
+    };
+    let (sx, sy) = state
+        .try_borrow::<crate::dom_bindings::ViewportScroll>()
+        .map(|v| *v.borrow())
+        .unwrap_or((0.0, 0.0));
+    if let Some(cb_full_cell) = state.try_borrow::<crate::dom_bindings::LayoutFullCallback>()
+        && let Some(ref cb_full) = *cb_full_cell.borrow()
+    {
+        let (new_bounds, new_margins, new_tracks, new_scroll_sizes) =
+            cb_full(&doc.borrow(), sx, sy);
+        if let Some(bounds) = state.try_borrow::<LayoutBounds>() {
+            *bounds.borrow_mut() = new_bounds;
+        }
+        if let Some(margins) = state.try_borrow::<crate::dom_bindings::LayoutMargins>() {
+            *margins.borrow_mut() = new_margins;
+        }
+        if let Some(tracks) = state.try_borrow::<crate::dom_bindings::LayoutGridTracks>() {
+            *tracks.borrow_mut() = new_tracks;
+        }
+        if let Some(scrolls) = state.try_borrow::<crate::dom_bindings::LayoutScrollSizes>() {
+            *scrolls.borrow_mut() = new_scroll_sizes;
+        }
+        if let Some(host_flag) = state.try_borrow::<crate::dom_bindings::HostRelayoutFlag>() {
+            *host_flag.borrow_mut() = true;
+        }
+        if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
+            *dirty.borrow_mut() = false;
+        }
+        return;
+    }
+    if let Some(cb_m_cell) = state.try_borrow::<crate::dom_bindings::LayoutWithMarginsCallback>()
+        && let Some(ref cb_m) = *cb_m_cell.borrow()
+    {
+        let (new_bounds, new_margins) = cb_m(&doc.borrow(), sx, sy);
+        if let Some(bounds) = state.try_borrow::<LayoutBounds>() {
+            *bounds.borrow_mut() = new_bounds;
+        }
+        if let Some(margins) = state.try_borrow::<crate::dom_bindings::LayoutMargins>() {
+            *margins.borrow_mut() = new_margins;
+        }
+        if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
+            *dirty.borrow_mut() = false;
+        }
+        return;
+    }
     let Some(cb_cell) = state.try_borrow::<LayoutCallback>() else {
         if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
             *dirty.borrow_mut() = false;
@@ -170,13 +207,6 @@ pub fn ensure_layout_up_to_date(state: &OpState) {
         }
         return;
     };
-    let Some(doc) = state.try_borrow::<SharedDocument>() else {
-        return;
-    };
-    let (sx, sy) = state
-        .try_borrow::<crate::dom_bindings::ViewportScroll>()
-        .map(|v| *v.borrow())
-        .unwrap_or((0.0, 0.0));
     let new_bounds = cb(&doc.borrow(), sx, sy);
     drop(cb_borrow);
     if let Some(bounds) = state.try_borrow::<LayoutBounds>() {
@@ -187,21 +217,43 @@ pub fn ensure_layout_up_to_date(state: &OpState) {
     }
 }
 
-#[op2]
-#[serde]
 pub fn op_mango_get_element_rect(state: &mut OpState, node_id: u32) -> Vec<f32> {
     ensure_layout_up_to_date(state);
     let nid = node_id_from_js(node_id);
     let raw = nid.raw();
+    let has_layout_engine = state
+        .try_borrow::<crate::dom_bindings::LayoutFullCallback>()
+        .is_some_and(|c| c.borrow().is_some())
+        || state
+            .try_borrow::<crate::dom_bindings::LayoutWithMarginsCallback>()
+            .is_some_and(|c| c.borrow().is_some())
+        || state
+            .try_borrow::<LayoutCallback>()
+            .is_some_and(|c| c.borrow().is_some());
     if let Some(bounds) = state.try_borrow::<LayoutBounds>() {
-        if let Some(&rect) = bounds.borrow().get(&raw) {
-            return rect.to_vec();
+        let b = bounds.borrow();
+        if let Some(&rect) = b.get(&raw) {
+            return vec![rect[0], rect[1], rect[2], rect[3], 1.0];
+        }
+        if has_layout_engine || !b.is_empty() {
+            return vec![0.0, 0.0, 0.0, 0.0, 1.0];
         }
     }
-    vec![0.0, 0.0, 0.0, 0.0]
+    vec![0.0, 0.0, 0.0, 0.0, 0.0]
 }
 
-#[op2(fast)]
+pub fn op_mango_get_element_scroll_size(state: &mut OpState, node_id: u32) -> Vec<f32> {
+    ensure_layout_up_to_date(state);
+    let nid = node_id_from_js(node_id);
+    let raw = nid.raw();
+    if let Some(scrolls) = state.try_borrow::<crate::dom_bindings::LayoutScrollSizes>()
+        && let Some(&sz) = scrolls.borrow().get(&raw)
+    {
+        return sz.to_vec();
+    }
+    vec![-1.0, -1.0]
+}
+
 pub fn op_mango_element_from_point(state: &mut OpState, x: f32, y: f32) -> u32 {
     ensure_layout_up_to_date(state);
     let Some(doc) = state.try_borrow::<SharedDocument>() else {
@@ -243,8 +295,6 @@ pub fn op_mango_element_from_point(state: &mut OpState, x: f32, y: f32) -> u32 {
     0
 }
 
-#[op2]
-#[serde]
 pub fn op_mango_elements_from_point(state: &mut OpState, x: f32, y: f32) -> Vec<u32> {
     ensure_layout_up_to_date(state);
     let Some(doc) = state.try_borrow::<SharedDocument>() else {
@@ -268,10 +318,84 @@ pub fn op_mango_elements_from_point(state: &mut OpState, x: f32, y: f32) -> Vec<
         .collect()
 }
 
-#[op2(fast)]
-pub fn op_mango_set_focus_state(_state: &mut OpState, _node_id: u32, _focused: bool) {}
+pub fn op_mango_set_focus_state(state: &mut OpState, node_id: u32, focused: bool) {
+    let Some(doc_cell) = state.try_borrow::<SharedDocument>() else {
+        return;
+    };
+    let doc = doc_cell.clone();
+    let nid = node_id_from_js(node_id);
+    {
+        let mut d = doc.borrow_mut();
+        if focused {
+            let mut prev = Vec::new();
+            let mut stack = vec![d.root()];
+            while let Some(curr) = stack.pop() {
+                if let Some(node) = d.get(curr)
+                    && let NodeData::Element(el) = &node.data
+                {
+                    if curr != nid && el.get_attribute("data-mango-focused").is_some() {
+                        prev.push(curr);
+                    }
+                    if let Some(sr) = el.shadow_root {
+                        stack.push(sr);
+                    }
+                }
+                for ch in d.children(curr) {
+                    stack.push(ch.id);
+                }
+            }
+            for old_id in prev {
+                if let Some(node) = d.get_mut(old_id)
+                    && let NodeData::Element(el) = &mut node.data
+                {
+                    el.attributes
+                        .retain(|(k, _)| !k.eq_ignore_ascii_case("data-mango-focused"));
+                }
+                d.mark_dirty(old_id);
+            }
+        }
+        if let Some(node) = d.get_mut(nid)
+            && let NodeData::Element(el) = &mut node.data
+        {
+            if focused {
+                if let Some((_, v)) = el
+                    .attributes
+                    .iter_mut()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("data-mango-focused"))
+                {
+                    *v = "true".to_string();
+                } else {
+                    el.attributes
+                        .push(("data-mango-focused".into(), "true".to_string()));
+                }
+            } else {
+                el.attributes
+                    .retain(|(k, _)| !k.eq_ignore_ascii_case("data-mango-focused"));
+            }
+            d.mark_dirty(nid);
+        }
+    }
+    if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
+        *dirty.borrow_mut() = true;
+    }
+}
 
-#[op2(fast)]
+pub fn op_mango_set_hover_state(state: &mut OpState, node_id: u32, hovered: bool) {
+    let Some(doc_cell) = state.try_borrow::<SharedDocument>() else {
+        return;
+    };
+    let doc = doc_cell.clone();
+    let target = if hovered {
+        Some(node_id_from_js(node_id))
+    } else {
+        None
+    };
+    let changed = doc.borrow_mut().set_hovered_node(target);
+    if changed && let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
+        *dirty.borrow_mut() = true;
+    }
+}
+
 pub fn op_mango_scroll_into_view(state: &mut OpState, node_id: u32, smooth: bool) {
     ensure_layout_up_to_date(state);
     let nid = node_id_from_js(node_id);
@@ -294,7 +418,6 @@ pub fn op_mango_scroll_into_view(state: &mut OpState, node_id: u32, smooth: bool
     }
 }
 
-#[op2(fast)]
 pub fn op_mango_scroll_to(state: &mut OpState, x: f32, y: f32, smooth: bool) {
     if let Some(vs) = state.try_borrow::<crate::dom_bindings::ViewportScroll>() {
         *vs.borrow_mut() = (x, y);
@@ -312,8 +435,6 @@ pub fn op_mango_scroll_to(state: &mut OpState, x: f32, y: f32, smooth: bool) {
     }
 }
 
-#[op2]
-#[string]
 pub fn op_mango_get_element_namespace(state: &mut OpState, node_id: u32) -> Option<String> {
     let doc = {
         let d = state.try_borrow::<SharedDocument>()?;

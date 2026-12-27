@@ -1,12 +1,11 @@
-use deno_core::{OpState, op2};
+use crate::op_compat::OpState;
 use mango_html::dom::{NodeData, NodeId, node_id_from_js, node_id_to_js};
 
 use crate::dom_bindings::{
     DomDirtyFlag, SharedDocument, adopt_children, adopt_children_before, clone_subtree,
 };
 
-#[op2(fast)]
-pub fn op_mango_create_element(state: &mut OpState, #[string] tag_name: String) -> u32 {
+pub fn op_mango_create_element(state: &mut OpState, tag_name: String) -> u32 {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
         None => return 0,
@@ -15,11 +14,10 @@ pub fn op_mango_create_element(state: &mut OpState, #[string] tag_name: String) 
     node_id_to_js(d.create_element(&tag_name, Vec::new()))
 }
 
-#[op2]
 pub fn op_mango_create_element_ns(
     state: &mut OpState,
-    #[string] namespace: Option<String>,
-    #[string] tag_name: String,
+    namespace: Option<String>,
+    tag_name: String,
 ) -> u32 {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
@@ -30,8 +28,7 @@ pub fn op_mango_create_element_ns(
     node_id_to_js(d.create_element_ns(ns, &tag_name, Vec::new()))
 }
 
-#[op2(fast)]
-pub fn op_mango_create_text_node(state: &mut OpState, #[string] text: String) -> u32 {
+pub fn op_mango_create_text_node(state: &mut OpState, text: String) -> u32 {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
         None => return 0,
@@ -40,8 +37,7 @@ pub fn op_mango_create_text_node(state: &mut OpState, #[string] text: String) ->
     node_id_to_js(d.create_text(&text))
 }
 
-#[op2(fast)]
-pub fn op_mango_create_comment(state: &mut OpState, #[string] comment: String) -> u32 {
+pub fn op_mango_create_comment(state: &mut OpState, comment: String) -> u32 {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
         None => return 0,
@@ -50,7 +46,6 @@ pub fn op_mango_create_comment(state: &mut OpState, #[string] comment: String) -
     node_id_to_js(d.create_comment(&comment))
 }
 
-#[op2(fast)]
 pub fn op_mango_create_fragment(state: &mut OpState) -> u32 {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
@@ -60,8 +55,54 @@ pub fn op_mango_create_fragment(state: &mut OpState) -> u32 {
     node_id_to_js(d.create_fragment())
 }
 
-#[op2(fast)]
-pub fn op_mango_attach_shadow(state: &mut OpState, node_id: u32, #[string] mode: String) -> u32 {
+pub fn op_mango_register_subframe_html(
+    state: &mut OpState,
+    url: String,
+    html: String,
+) {
+    let mut changed = false;
+    if let Some(doc) = state.try_borrow::<SharedDocument>() {
+        let mut d = doc.borrow_mut();
+        if d.get_subframe_html(&url) != Some(html.as_str()) {
+            changed = true;
+        }
+        d.register_subframe_html(url, html);
+    }
+    if changed && let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
+        *dirty.borrow_mut() = true;
+    }
+}
+
+pub fn op_mango_register_subframe_policy(
+    state: &mut OpState,
+    url: String,
+    policy: Option<String>,
+) {
+    let mut changed = false;
+    if let Some(doc) = state.try_borrow::<SharedDocument>() {
+        let mut d = doc.borrow_mut();
+        let clean = url.split(['?', '#']).next().unwrap_or(&url);
+        let prev = d
+            .subframe_policies
+            .get(&url)
+            .or_else(|| d.subframe_policies.get(clean));
+        if prev != Some(&policy) {
+            changed = true;
+        }
+        d.register_subframe_policy(url, policy);
+    }
+    if changed && let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
+        *dirty.borrow_mut() = true;
+    }
+}
+
+pub fn op_mango_mark_dom_dirty(state: &mut OpState) {
+    if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
+        *dirty.borrow_mut() = true;
+    }
+}
+
+pub fn op_mango_attach_shadow(state: &mut OpState, node_id: u32, mode: String) -> u32 {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
         None => return 0,
@@ -78,7 +119,6 @@ pub fn op_mango_attach_shadow(state: &mut OpState, node_id: u32, #[string] mode:
     }
 }
 
-#[op2(fast)]
 pub fn op_mango_get_shadow_root(state: &mut OpState, node_id: u32) -> u32 {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
@@ -90,8 +130,6 @@ pub fn op_mango_get_shadow_root(state: &mut OpState, node_id: u32) -> u32 {
         .unwrap_or(0)
 }
 
-#[op2]
-#[string]
 pub fn op_mango_get_shadow_root_mode(state: &mut OpState, node_id: u32) -> String {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
@@ -103,7 +141,6 @@ pub fn op_mango_get_shadow_root_mode(state: &mut OpState, node_id: u32) -> Strin
         .to_string()
 }
 
-#[op2(fast)]
 pub fn op_mango_get_shadow_host(state: &mut OpState, node_id: u32) -> u32 {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
@@ -117,7 +154,6 @@ pub fn op_mango_get_shadow_host(state: &mut OpState, node_id: u32) -> u32 {
         .unwrap_or(0)
 }
 
-#[op2(fast)]
 pub fn op_mango_clone_node(state: &mut OpState, node_id: u32, deep: bool) -> u32 {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
@@ -129,7 +165,6 @@ pub fn op_mango_clone_node(state: &mut OpState, node_id: u32, deep: bool) -> u32
         .unwrap_or(0)
 }
 
-#[op2(fast)]
 pub fn op_mango_append_child(state: &mut OpState, parent: u32, child: u32) -> u32 {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
@@ -146,7 +181,6 @@ pub fn op_mango_append_child(state: &mut OpState, parent: u32, child: u32) -> u3
     child
 }
 
-#[op2(fast)]
 pub fn op_mango_remove_child(state: &mut OpState, _parent: u32, child: u32) -> u32 {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
@@ -162,7 +196,6 @@ pub fn op_mango_remove_child(state: &mut OpState, _parent: u32, child: u32) -> u
     child
 }
 
-#[op2(fast)]
 pub fn op_mango_insert_before(
     state: &mut OpState,
     parent: u32,
@@ -192,7 +225,36 @@ pub fn op_mango_insert_before(
     new_child
 }
 
-#[op2(fast)]
+pub fn op_mango_move_before(
+    state: &mut OpState,
+    parent: u32,
+    new_child: u32,
+    ref_child: u32,
+) -> u32 {
+    let doc = match state.try_borrow::<SharedDocument>() {
+        Some(d) => d.clone(),
+        None => return 0,
+    };
+    let mut d = doc.borrow_mut();
+    let before = if ref_child > 0 {
+        Some(node_id_from_js(ref_child))
+    } else {
+        None
+    };
+    if d.move_before(node_id_from_js(parent), node_id_from_js(new_child), before)
+        .is_err()
+    {
+        return 0;
+    }
+    if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
+        *dirty.borrow_mut() = true;
+    }
+    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+        *cs.borrow_mut() = None;
+    }
+    new_child
+}
+
 pub fn op_mango_replace_child(
     state: &mut OpState,
     parent: u32,
@@ -223,7 +285,6 @@ pub fn op_mango_replace_child(
     }
 }
 
-#[op2(fast)]
 pub fn op_mango_retain_js_wrapper(state: &mut OpState, node_id: u32) {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
@@ -232,7 +293,6 @@ pub fn op_mango_retain_js_wrapper(state: &mut OpState, node_id: u32) {
     doc.borrow_mut().retain_js_wrapper(node_id_from_js(node_id));
 }
 
-#[op2(fast)]
 pub fn op_mango_release_js_wrapper(state: &mut OpState, node_id: u32) {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
@@ -250,8 +310,6 @@ pub fn op_mango_release_js_wrapper(state: &mut OpState, node_id: u32) {
     }
 }
 
-#[op2]
-#[string]
 pub fn op_mango_get_text_content(state: &mut OpState, node_id: u32) -> String {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d,
@@ -261,8 +319,7 @@ pub fn op_mango_get_text_content(state: &mut OpState, node_id: u32) -> String {
     d.text_content(node_id_from_js(node_id))
 }
 
-#[op2(fast)]
-pub fn op_mango_set_text_content(state: &mut OpState, node_id: u32, #[string] text: String) {
+pub fn op_mango_set_text_content(state: &mut OpState, node_id: u32, text: String) {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
         None => return,
@@ -285,8 +342,6 @@ pub fn op_mango_set_text_content(state: &mut OpState, node_id: u32, #[string] te
     }
 }
 
-#[op2]
-#[string]
 pub fn op_mango_get_inner_html(state: &mut OpState, node_id: u32) -> String {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d,
@@ -306,8 +361,7 @@ pub fn op_mango_get_inner_html(state: &mut OpState, node_id: u32) -> String {
     d.serialize_children(target_src)
 }
 
-#[op2(fast)]
-pub fn op_mango_set_inner_html(state: &mut OpState, node_id: u32, #[string] html: String) {
+pub fn op_mango_set_inner_html(state: &mut OpState, node_id: u32, html: String) {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
         None => return,
@@ -344,8 +398,6 @@ pub fn op_mango_set_inner_html(state: &mut OpState, node_id: u32, #[string] html
     }
 }
 
-#[op2]
-#[string]
 pub fn op_mango_get_outer_html(state: &mut OpState, node_id: u32) -> String {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d,
@@ -355,8 +407,7 @@ pub fn op_mango_get_outer_html(state: &mut OpState, node_id: u32) -> String {
     d.serialize_html(node_id_from_js(node_id))
 }
 
-#[op2(fast)]
-pub fn op_mango_set_outer_html(state: &mut OpState, node_id: u32, #[string] html: String) {
+pub fn op_mango_set_outer_html(state: &mut OpState, node_id: u32, html: String) {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
         None => return,
@@ -379,7 +430,6 @@ pub fn op_mango_set_outer_html(state: &mut OpState, node_id: u32, #[string] html
     }
 }
 
-#[op2(fast)]
 pub fn op_mango_get_template_content(state: &mut OpState, node_id: u32) -> u32 {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d,
@@ -391,11 +441,10 @@ pub fn op_mango_get_template_content(state: &mut OpState, node_id: u32) -> u32 {
         .unwrap_or(0)
 }
 
-#[op2]
 pub fn op_mango_set_adopted_stylesheets(
     state: &mut OpState,
     node_id: u32,
-    #[serde] sheets: Vec<String>,
+    sheets: Vec<String>,
 ) {
     let doc = match state.try_borrow::<SharedDocument>() {
         Some(d) => d.clone(),
@@ -408,6 +457,35 @@ pub fn op_mango_set_adopted_stylesheets(
     } else {
         let nid = node_id_from_js(node_id);
         d.shadow_adopted_stylesheets.insert(nid, sheets);
+    }
+    if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
+        *cs.borrow_mut() = None;
+    }
+}
+
+pub fn op_mango_register_external_stylesheet(
+    state: &mut OpState,
+    node_id: u32,
+    url: String,
+    css: String,
+) {
+    let doc = match state.try_borrow::<SharedDocument>() {
+        Some(d) => d.clone(),
+        None => return,
+    };
+    {
+        let mut d = doc.borrow_mut();
+        d.style_version += 1;
+        if !url.is_empty() {
+            d.imported_stylesheet_texts.insert(url, css.clone());
+        }
+        if node_id != 0 {
+            d.dynamic_link_stylesheets
+                .insert(node_id_from_js(node_id), css);
+        }
+    }
+    if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
+        *dirty.borrow_mut() = true;
     }
     if let Some(cs) = state.try_borrow::<crate::dom_bindings::CachedStylesheets>() {
         *cs.borrow_mut() = None;

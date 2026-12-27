@@ -1,6 +1,3 @@
-[build]
-rustc-wrapper = "/home/pika/.cargo/bin/sccache"
-
 # Stack size configuration for Mango Browser executable
 # Modern browser layout, CSS cascade, and JS engines (Boa/V8/SpiderMonkey)
 # require sufficient stack space for deep AST and DOM traversals.

@@ -141,6 +141,9 @@ pub fn parse_color_fn(tokens: &[Token]) -> Option<(Value, usize)> {
                 || name.eq_ignore_ascii_case("oklch")
                 || name.eq_ignore_ascii_case("color")
                 || name.eq_ignore_ascii_case("color-mix")
+                || name.eq_ignore_ascii_case("color-layers")
+                || name.eq_ignore_ascii_case("contrast-color")
+                || name.eq_ignore_ascii_case("alpha")
                 || name.eq_ignore_ascii_case("light-dark") =>
         {
             name.clone()
@@ -186,6 +189,8 @@ pub fn parse_color_fn(tokens: &[Token]) -> Option<(Value, usize)> {
         || lower.contains("calc(")
         || lower.contains("sibling-index")
         || lower.contains("color-mix(")
+        || lower.contains("color-layers(")
+        || lower.contains("contrast-color(")
         || lower.contains("em")
         || lower.contains("sign(")
     {
@@ -246,6 +251,65 @@ pub fn parse_url_fn(tokens: &[Token]) -> Option<(Value, usize)> {
         .trim_matches('\'')
         .to_string();
     Some((Value::Url(url_str), close_idx + 1))
+}
+
+/// Parses CSS Images Level 4 `image(<color>)` into a solid linear gradient swatch.
+pub fn parse_image_fn(tokens: &[Token]) -> Option<(Value, usize)> {
+    let mut idx = 0;
+    while idx < tokens.len() && matches!(tokens[idx], Token::Whitespace | Token::Comment(_)) {
+        idx += 1;
+    }
+    match tokens.get(idx)? {
+        Token::Ident(name) if name.eq_ignore_ascii_case("image") => {}
+        _ => return None,
+    }
+    idx += 1;
+    while idx < tokens.len() && matches!(tokens[idx], Token::Whitespace | Token::Comment(_)) {
+        idx += 1;
+    }
+    if tokens.get(idx) != Some(&Token::OpenParen) {
+        return None;
+    }
+    idx += 1;
+
+    let mut depth = 1usize;
+    let mut close_idx = None;
+    for (j, tok) in tokens.iter().enumerate().skip(idx) {
+        match tok {
+            Token::OpenParen => depth += 1,
+            Token::CloseParen => {
+                depth -= 1;
+                if depth == 0 {
+                    close_idx = Some(j);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let close_idx = close_idx?;
+    let inner = &tokens[idx..close_idx];
+    let color_str: String = inner
+        .iter()
+        .filter(|t| !matches!(t, Token::Comment(_)))
+        .map(token_to_string)
+        .collect();
+    let trimmed = color_str.trim();
+    let stop = if trimmed.eq_ignore_ascii_case("currentcolor") {
+        let mut s = crate::values::ColorStop::new(mango_core::Color::BLACK, Some(0.0), None);
+        s.is_current_color = true;
+        s
+    } else {
+        let c = Value::parse_color(trimmed)?;
+        crate::values::ColorStop::new(c, Some(0.0), None)
+    };
+    let end_stop = stop.clone();
+    let grad = crate::values::Gradient::Linear {
+        angle_deg: 180.0,
+        stops: vec![stop, end_stop],
+        repeating: false,
+    };
+    Some((Value::Gradient(Box::new(grad)), close_idx + 1))
 }
 
 /// Parses CSS `aspect-ratio: auto || <ratio>` using `lightningcss::values::ratio::Ratio`.

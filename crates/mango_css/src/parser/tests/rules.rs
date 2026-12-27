@@ -156,16 +156,14 @@ fn test_parse_media_rule_with_unsupported_tokens_does_not_loop() {
     let sheet = parse_stylesheet(css);
     assert_eq!(sheet.rules.len(), 2);
     if let Rule::Media(m) = &sheet.rules[0] {
-        assert!(m.rules.iter().any(|r| {
-            r.declarations
-                .iter()
-                .any(|d| d.name == "color" && d.value == Value::Color(Color::BLUE))
-        }));
-        assert!(m.rules.iter().any(|r| {
-            r.declarations
-                .iter()
-                .any(|d| d.name == "color" && d.value == Value::Color(Color::RED))
-        }));
+        assert!(m.rules.iter().any(|rule| matches!(
+            rule,
+            Rule::Style(r) if r.declarations.iter().any(|d| d.name == "color" && d.value == Value::Color(Color::BLUE))
+        )));
+        assert!(m.rules.iter().any(|rule| matches!(
+            rule,
+            Rule::Style(r) if r.declarations.iter().any(|d| d.name == "color" && d.value == Value::Color(Color::RED))
+        )));
     } else {
         panic!("expected MediaRule");
     }
@@ -384,12 +382,15 @@ fn test_nested_supports_in_media() {
         let display_decls: Vec<&Value> = mr
             .rules
             .iter()
-            .map(|r| {
-                &r.declarations
-                    .iter()
-                    .find(|d| d.name == "display")
-                    .unwrap()
-                    .value
+            .filter_map(|rule| match rule {
+                Rule::Style(r) => Some(
+                    &r.declarations
+                        .iter()
+                        .find(|d| d.name == "display")
+                        .unwrap()
+                        .value,
+                ),
+                _ => None,
             })
             .collect();
         assert_eq!(
@@ -482,23 +483,20 @@ fn test_supports_condition_evaluation() {
     "#;
     let sheet = CssParser::parse_stylesheet(css);
     assert_eq!(sheet.rules.len(), 2);
-    if let Rule::Media(m1) = &sheet.rules[0] {
-        assert_eq!(m1.rules[0].declarations[0].name, "display");
+    if let Rule::Style(s1) = &sheet.rules[0] {
+        assert_eq!(s1.declarations[0].name, "display");
         assert_eq!(
-            m1.rules[0].declarations[0].value,
+            s1.declarations[0].value,
             Value::Display(crate::values::Display::Grid)
         );
     } else {
-        panic!("expected media rule for grid-supported");
+        panic!("expected style rule for grid-supported");
     }
-    if let Rule::Media(m2) = &sheet.rules[1] {
-        assert_eq!(m2.rules[0].declarations[0].name, "color");
-        assert_eq!(
-            m2.rules[0].declarations[0].value,
-            Value::Color(Color::GREEN)
-        );
+    if let Rule::Style(s2) = &sheet.rules[1] {
+        assert_eq!(s2.declarations[0].name, "color");
+        assert_eq!(s2.declarations[0].value, Value::Color(Color::GREEN));
     } else {
-        panic!("expected media rule for invalid-fallback");
+        panic!("expected style rule for invalid-fallback");
     }
 }
 
@@ -514,9 +512,37 @@ fn test_supports_var_and_relative_color() {
     let r1 = crate::supports("color", Some("var(--mygray)"));
     let r2 = crate::supports("color", Some("rgb(from var(--bg-color) r g b / 80%)"));
     let decls1 = crate::parser::parse_declaration_list("color: var(--mygray)");
-    let decls2 = crate::parser::parse_declaration_list("color: rgb(from var(--bg-color) r g b / 80%)");
+    let decls2 =
+        crate::parser::parse_declaration_list("color: rgb(from var(--bg-color) r g b / 80%)");
     eprintln!("r1={r1}, decls1={decls1:?}");
     eprintln!("r2={r2}, decls2={decls2:?}");
     assert!(r1, "var(--mygray) should be supported");
     assert!(r2, "rgb(from var(--bg-color) ...) should be supported");
+}
+
+#[test]
+fn test_supports_selector_syntax_and_invalid_tokens() {
+    assert!(crate::supports("selector(:hover)", None));
+    assert!(crate::supports("selector(:nth-child(2n+1))", None));
+    assert!(crate::supports("selector([lang|='en'])", None));
+    assert!(!crate::supports("selector(:foo)", None));
+    assert!(!crate::supports("selector(y|b)", None));
+    assert!(!crate::supports("selector(::-webkit-unknown-elem)", None));
+    assert!(crate::supports("selector(::-webkit-scrollbar)", None));
+    assert!(!crate::supports("(display: y|)", None));
+    assert!(crate::supports("(display: grid)", None));
+}
+
+#[test]
+fn test_resolve_imports_handles_circular_data_uri_without_recursion_overflow() {
+    let mut sheet = parse_stylesheet(
+        r#"@import url("data:text/css,@import url('data:text/css,body{color:red}');.a{color:blue}");"#,
+    );
+    sheet.resolve_imports(None, None);
+    let _ = &sheet.rules;
+
+    let mut self_cycle =
+        parse_stylesheet(r#"@import "data:text/css,@import \"data:text/css,.x{color:red}\";";"#);
+    self_cycle.resolve_imports(None, None);
+    let _ = &self_cycle.rules;
 }

@@ -99,7 +99,7 @@ impl CdpSession {
                         "product": "Mango/0.2.4 Chrome/133.0.0.0",
                         "revision": "mango-core-0.2.4",
                         "userAgent": ua,
-                        "jsVersion": "deno_core"
+                        "jsVersion": "quickjs"
                     }),
                     Some(sid),
                 )
@@ -304,17 +304,18 @@ impl CdpSession {
                     .unwrap_or("");
                 let nid = NodeId::from_raw(node_id as u32);
                 if let Some(node) = target.doc.get_mut(nid)
-                    && let NodeData::Element(ref mut el) = node.data {
-                        // Replace tag or inner attributes
-                        let fragment = mango_html::parse_html(outer_html);
-                        for child in fragment.children(fragment.root()) {
-                            if let NodeData::Element(ref f_el) = child.data {
-                                el.tag_name = f_el.tag_name.clone();
-                                el.attributes = f_el.attributes.clone();
-                                break;
-                            }
+                    && let NodeData::Element(ref mut el) = node.data
+                {
+                    // Replace tag or inner attributes
+                    let fragment = mango_html::parse_html(outer_html);
+                    for child in fragment.children(fragment.root()) {
+                        if let NodeData::Element(ref f_el) = child.data {
+                            el.tag_name = f_el.tag_name.clone();
+                            el.attributes = f_el.attributes.clone();
+                            break;
                         }
                     }
+                }
                 target.relayout();
                 JsonRpcResponse::success(id, json!({}), Some(sid))
             }
@@ -377,9 +378,10 @@ impl CdpSession {
                     .unwrap_or("");
                 let nid = NodeId::from_raw(node_id as u32);
                 if let Some(node) = target.doc.get_mut(nid)
-                    && let NodeData::Element(ref mut el) = node.data {
-                        el.set_attribute(name, value);
-                    }
+                    && let NodeData::Element(ref mut el) = node.data
+                {
+                    el.set_attribute(name, value);
+                }
                 target.relayout();
                 JsonRpcResponse::success(id, json!({}), Some(sid))
             }
@@ -397,9 +399,10 @@ impl CdpSession {
                     .unwrap_or("");
                 let nid = NodeId::from_raw(node_id as u32);
                 if let Some(node) = target.doc.get_mut(nid)
-                    && let NodeData::Element(ref mut el) = node.data {
-                        el.remove_attribute(name);
-                    }
+                    && let NodeData::Element(ref mut el) = node.data
+                {
+                    el.remove_attribute(name);
+                }
                 target.relayout();
                 JsonRpcResponse::success(id, json!({}), Some(sid))
             }
@@ -493,9 +496,10 @@ impl CdpSession {
                                 } else if let Some(obj_id) =
                                     arg.get("objectId").and_then(|v| v.as_str())
                                 {
-                                    if let Some(nid) = obj_id
+                                    if let Some(nid_str) = obj_id
                                         .strip_prefix("node:")
                                         .or_else(|| obj_id.strip_prefix("nodeId:"))
+                                        && let Ok(nid) = nid_str.parse::<u32>()
                                     {
                                         format!("_wrapElement({nid})")
                                     } else if let Ok(nid) = obj_id.parse::<u32>() {
@@ -512,9 +516,10 @@ impl CdpSession {
                     .unwrap_or_default();
 
                 let this_expr = if let Some(oid) = object_id {
-                    if let Some(nid) = oid
+                    if let Some(nid_str) = oid
                         .strip_prefix("node:")
                         .or_else(|| oid.strip_prefix("nodeId:"))
+                        && let Ok(nid) = nid_str.parse::<u32>()
                     {
                         format!("_wrapElement({nid})")
                     } else if let Ok(nid) = oid.parse::<u32>() {

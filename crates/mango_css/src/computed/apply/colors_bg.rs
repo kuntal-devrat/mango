@@ -5,55 +5,11 @@ use mango_core::Color;
 use crate::computed::custom_props::is_current_color;
 use crate::computed::style::ComputedStyle;
 use crate::values::{
-    BackgroundAttachment, BackgroundClip, BackgroundLayer, BackgroundRepeat, BackgroundSize,
-    BorderImage, BoxShadow, Length, MaskComposite, Value,
+    BackgroundAttachment, BackgroundClip, BackgroundLayer, BackgroundOrigin, BackgroundRepeat,
+    BackgroundSize, BorderImage, BoxShadow, BoxSizing, Length, MaskComposite, Value,
 };
 
-pub(crate) fn parse_position_len(val: &Value) -> Option<Length> {
-    match val {
-        Value::Length(l) => Some(*l),
-        Value::Percentage(p) => Some(Length::Percent(*p)),
-        Value::Keyword(k) => match k.to_ascii_lowercase().as_str() {
-            "left" | "top" => Some(Length::Percent(0.0)),
-            "center" => Some(Length::Percent(50.0)),
-            "right" | "bottom" => Some(Length::Percent(100.0)),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-pub(crate) fn parse_position_val(val: &Value) -> Option<(Length, Length)> {
-    match val {
-        Value::Length(l) => Some((*l, Length::Percent(50.0))),
-        Value::Percentage(p) => Some((Length::Percent(*p), Length::Percent(50.0))),
-        Value::Keyword(k) => match k.to_ascii_lowercase().as_str() {
-            "center" => Some((Length::Percent(50.0), Length::Percent(50.0))),
-            "top" => Some((Length::Percent(50.0), Length::Percent(0.0))),
-            "bottom" => Some((Length::Percent(50.0), Length::Percent(100.0))),
-            "left" => Some((Length::Percent(0.0), Length::Percent(50.0))),
-            "right" => Some((Length::Percent(100.0), Length::Percent(50.0))),
-            _ => None,
-        },
-        Value::List(items) => {
-            if items.is_empty() {
-                return None;
-            }
-            if let Some(Value::List(sub)) = items.first() {
-                return parse_position_val(&Value::List(sub.clone()));
-            }
-            if items.len() == 1 {
-                let x = parse_position_len(&items[0])?;
-                Some((x, Length::Percent(50.0)))
-            } else {
-                let x = parse_position_len(&items[0])?;
-                let y = parse_position_len(&items[1])?;
-                Some((x, y))
-            }
-        }
-        _ => None,
-    }
-}
+pub(crate) use super::bg_pos::{parse_position_axis, parse_position_val};
 
 pub(crate) fn parse_background_size(val: &Value) -> Option<BackgroundSize> {
     match val {
@@ -102,6 +58,7 @@ pub(crate) fn apply_background_image(style: &mut ComputedStyle, val: &Value) {
                 size: style.background_size,
                 position: style.background_position,
                 attachment: style.background_attachment,
+                origin: style.background_origin,
                 clip: style.background_clip,
                 ..Default::default()
             }];
@@ -114,6 +71,7 @@ pub(crate) fn apply_background_image(style: &mut ComputedStyle, val: &Value) {
                 size: style.background_size,
                 position: style.background_position,
                 attachment: style.background_attachment,
+                origin: style.background_origin,
                 clip: style.background_clip,
                 ..Default::default()
             }];
@@ -129,19 +87,29 @@ pub(crate) fn apply_background_image(style: &mut ComputedStyle, val: &Value) {
                 size: style.background_size,
                 position: style.background_position,
                 attachment: style.background_attachment,
+                origin: style.background_origin,
                 clip: style.background_clip,
                 ..Default::default()
             }];
         }
         Value::List(items) => {
+            let saved_blends = style.background_blend_modes().to_vec();
+            let fallback_blend = style.background_blend_mode();
             let mut layers = Vec::new();
-            for it in items {
+            for (idx, it) in items.iter().enumerate() {
+                let blend_mode = if !saved_blends.is_empty() {
+                    saved_blends[idx % saved_blends.len()]
+                } else {
+                    fallback_blend
+                };
                 let mut layer = BackgroundLayer {
                     repeat: style.background_repeat,
                     size: style.background_size,
                     position: style.background_position,
                     attachment: style.background_attachment,
+                    origin: style.background_origin,
                     clip: style.background_clip,
+                    blend_mode,
                     ..Default::default()
                 };
                 match it {
@@ -248,14 +216,19 @@ fn resolve_dynamic_color_str(s: &str, current_color: Color, font_size: f32) -> O
     let mut resolved = s.to_string();
     if resolved.contains("currentColor") || resolved.contains("currentcolor") {
         let cur_str = crate::values::color::format_color_css(&current_color);
-        resolved = resolved.replace("currentColor", &cur_str).replace("currentcolor", &cur_str);
+        resolved = resolved
+            .replace("currentColor", &cur_str)
+            .replace("currentcolor", &cur_str);
     }
     if resolved.contains("em") {
         let mut out = String::with_capacity(resolved.len());
         let mut rest = resolved.as_str();
         while let Some(idx) = rest.find("em") {
             let before = &rest[..idx];
-            let num_start = before.rfind(|c: char| !c.is_numeric() && c != '.' && c != '-').map(|i| i + 1).unwrap_or(0);
+            let num_start = before
+                .rfind(|c: char| !c.is_numeric() && c != '.' && c != '-')
+                .map(|i| i + 1)
+                .unwrap_or(0);
             if let Ok(num) = before[num_start..].parse::<f32>() {
                 out.push_str(&before[..num_start]);
                 out.push_str(&format!("{:.4}px", num * font_size));
@@ -333,6 +306,28 @@ pub(crate) fn pre_apply_background_defaults(
                     style.background_clip = c;
                 }
             }
+            Value::BoxSizing(bs) => match bs {
+                BoxSizing::BorderBox => style.background_clip = BackgroundClip::BorderBox,
+                BoxSizing::ContentBox => style.background_clip = BackgroundClip::ContentBox,
+            },
+            _ => {}
+        }
+    }
+    if let Some(val) = resolved_cascaded
+        .get_property("background-origin")
+        .or_else(|| resolved_cascaded.get_property("-webkit-background-origin"))
+    {
+        match val {
+            Value::BackgroundOrigin(o) => style.background_origin = *o,
+            Value::Keyword(k) => {
+                if let Some(o) = BackgroundOrigin::parse(k) {
+                    style.background_origin = o;
+                }
+            }
+            Value::BoxSizing(bs) => match bs {
+                BoxSizing::BorderBox => style.background_origin = BackgroundOrigin::BorderBox,
+                BoxSizing::ContentBox => style.background_origin = BackgroundOrigin::ContentBox,
+            },
             _ => {}
         }
     }
@@ -341,6 +336,18 @@ pub(crate) fn pre_apply_background_defaults(
         .and_then(parse_position_val)
     {
         style.background_position = pos;
+    }
+    if let Some(px) = resolved_cascaded
+        .get_property("background-position-x")
+        .and_then(|v| parse_position_axis(v, false))
+    {
+        style.background_position.0 = px;
+    }
+    if let Some(py) = resolved_cascaded
+        .get_property("background-position-y")
+        .and_then(|v| parse_position_axis(v, true))
+    {
+        style.background_position.1 = py;
     }
     if let Some(s) = resolved_cascaded
         .get_property("background-size")
@@ -500,6 +507,22 @@ pub(crate) fn apply_colors_bg_property(
                 }
             }
         }
+        "background-position-x" => {
+            if let Some(px) = parse_position_axis(val, false) {
+                style.background_position.0 = px;
+                for layer in &mut style.background_layers {
+                    layer.position.0 = px;
+                }
+            }
+        }
+        "background-position-y" => {
+            if let Some(py) = parse_position_axis(val, true) {
+                style.background_position.1 = py;
+                for layer in &mut style.background_layers {
+                    layer.position.1 = py;
+                }
+            }
+        }
         "background-attachment" => match val {
             Value::BackgroundAttachment(a) => {
                 style.background_attachment = *a;
@@ -550,22 +573,83 @@ pub(crate) fn apply_colors_bg_property(
                     }
                 }
             }
+            Value::BoxSizing(bs) => {
+                let c = match bs {
+                    BoxSizing::BorderBox => BackgroundClip::BorderBox,
+                    BoxSizing::ContentBox => BackgroundClip::ContentBox,
+                };
+                style.background_clip = c;
+                for layer in &mut style.background_layers {
+                    layer.clip = c;
+                }
+            }
+            Value::List(items) => {
+                let parsed: Vec<BackgroundClip> = items
+                    .iter()
+                    .filter_map(|it| match it {
+                        Value::BackgroundClip(c) => Some(*c),
+                        Value::Keyword(k) => BackgroundClip::parse(k),
+                        Value::BoxSizing(BoxSizing::BorderBox) => Some(BackgroundClip::BorderBox),
+                        Value::BoxSizing(BoxSizing::ContentBox) => Some(BackgroundClip::ContentBox),
+                        _ => None,
+                    })
+                    .collect();
+                if !parsed.is_empty() {
+                    let layers = &mut style.background_layers;
+                    for (i, layer) in layers.iter_mut().enumerate() {
+                        layer.clip = parsed[i % parsed.len()];
+                    }
+                    let color_idx = layers.len().saturating_sub(1) % parsed.len();
+                    style.background_clip = parsed[color_idx];
+                }
+            }
+            _ => {}
+        },
+        "background-origin" | "-webkit-background-origin" => match val {
+            Value::BackgroundOrigin(o) => {
+                style.background_origin = *o;
+                for layer in &mut style.background_layers {
+                    layer.origin = *o;
+                }
+            }
+            Value::Keyword(k) => {
+                if let Some(o) = BackgroundOrigin::parse(k) {
+                    style.background_origin = o;
+                    for layer in &mut style.background_layers {
+                        layer.origin = o;
+                    }
+                }
+            }
+            Value::BoxSizing(bs) => {
+                let o = match bs {
+                    BoxSizing::BorderBox => BackgroundOrigin::BorderBox,
+                    BoxSizing::ContentBox => BackgroundOrigin::ContentBox,
+                };
+                style.background_origin = o;
+                for layer in &mut style.background_layers {
+                    layer.origin = o;
+                }
+            }
             Value::List(items) => {
                 let layers = &mut style.background_layers;
                 for (i, it) in items.iter().enumerate() {
-                    let cl = match it {
-                        Value::BackgroundClip(c) => Some(*c),
-                        Value::Keyword(k) => BackgroundClip::parse(k),
+                    let orig = match it {
+                        Value::BackgroundOrigin(o) => Some(*o),
+                        Value::Keyword(k) => BackgroundOrigin::parse(k),
+                        Value::BoxSizing(BoxSizing::BorderBox) => Some(BackgroundOrigin::BorderBox),
+                        Value::BoxSizing(BoxSizing::ContentBox) => {
+                            Some(BackgroundOrigin::ContentBox)
+                        }
                         _ => None,
                     };
-                    if let Some(c) = cl
+                    if let Some(o) = orig
                         && i < layers.len()
                     {
-                        layers[i].clip = c;
+                        layers[i].origin = o;
                     }
                 }
                 if let Some(first) = layers.first() {
-                    style.background_clip = first.clip;
+                    style.background_origin = first.origin;
                 }
             }
             _ => {}
@@ -768,15 +852,39 @@ pub(crate) fn apply_colors_bg_property(
             }
             _ => {}
         },
-        "background-blend-mode" => match val {
-            Value::BlendMode(bm) => style.rare_box_mut().background_blend_mode = *bm,
-            Value::Keyword(k) => {
-                if let Some(bm) = crate::values::BlendMode::parse(k) {
-                    style.rare_box_mut().background_blend_mode = bm;
+        "background-blend-mode" => {
+            let mut modes = Vec::new();
+            match val {
+                Value::BlendMode(bm) => modes.push(*bm),
+                Value::Keyword(k) => {
+                    if let Some(bm) = crate::values::BlendMode::parse(k) {
+                        modes.push(bm);
+                    }
+                }
+                Value::List(items) => {
+                    for it in items {
+                        match it {
+                            Value::BlendMode(bm) => modes.push(*bm),
+                            Value::Keyword(k) => {
+                                if let Some(bm) = crate::values::BlendMode::parse(k) {
+                                    modes.push(bm);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if let Some(&first) = modes.first() {
+                let rare = style.rare_box_mut();
+                rare.background_blend_mode = first;
+                rare.background_blend_modes = modes.clone();
+                for (i, layer) in style.background_layers.iter_mut().enumerate() {
+                    layer.blend_mode = modes[i % modes.len()];
                 }
             }
-            _ => {}
-        },
+        }
         "clip" => match val {
             Value::Clip(cr) => style.rare_box_mut().clip = *cr,
             Value::Keyword(k) if k.eq_ignore_ascii_case("auto") => {
@@ -788,10 +896,24 @@ pub(crate) fn apply_colors_bg_property(
         },
 
         "clip-path" | "-webkit-clip-path" => match val {
-            Value::ClipPath(cp) => style.rare_box_mut().clip_path = cp.clone(),
+            Value::ClipPath(cp) => {
+                let rare = style.rare_box_mut();
+                rare.clip_path = cp.clone();
+                rare.clip_path_box = crate::values::GeometryBox::BorderBox;
+            }
+            Value::List(items) if items.len() == 2 => {
+                if let (Value::ClipPath(cp), Value::Keyword(gb_str)) = (&items[0], &items[1]) {
+                    let rare = style.rare_box_mut();
+                    rare.clip_path = cp.clone();
+                    rare.clip_path_box = crate::values::GeometryBox::parse(gb_str)
+                        .unwrap_or(crate::values::GeometryBox::BorderBox);
+                }
+            }
             Value::Keyword(k) if k.eq_ignore_ascii_case("none") => {
                 if let Some(rare) = &mut style.rare_box {
-                    std::sync::Arc::make_mut(rare).clip_path = crate::values::ClipPath::None;
+                    let b = std::sync::Arc::make_mut(rare);
+                    b.clip_path = crate::values::ClipPath::None;
+                    b.clip_path_box = crate::values::GeometryBox::BorderBox;
                 }
             }
             _ => {}

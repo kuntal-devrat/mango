@@ -223,26 +223,25 @@ impl FontManager {
             return self.select_font_data(family, weight);
         }
 
-        if let FontFamily::Custom(id) = family {
-            if let Ok(web_fonts) = self.web_fonts.read()
-                && let Some(entry) = web_fonts.get(&id)
-            {
-                let faces = match weight {
-                    FontWeight::Bold => entry
-                        .bold
-                        .iter()
-                        .zip(entry.bold_data.iter())
-                        .chain(entry.regular.iter().zip(entry.regular_data.iter())),
-                    FontWeight::Regular => entry
-                        .regular
-                        .iter()
-                        .zip(entry.regular_data.iter())
-                        .chain(entry.bold.iter().zip(entry.bold_data.iter())),
-                };
-                for (face, data) in faces {
-                    if face.lookup_glyph_index(ch) != 0 {
-                        return Arc::clone(data);
-                    }
+        if let FontFamily::Custom(id) = family
+            && let Ok(web_fonts) = self.web_fonts.read()
+            && let Some(entry) = web_fonts.get(&id)
+        {
+            let faces = match weight {
+                FontWeight::Bold => entry
+                    .bold
+                    .iter()
+                    .zip(entry.bold_data.iter())
+                    .chain(entry.regular.iter().zip(entry.regular_data.iter())),
+                FontWeight::Regular => entry
+                    .regular
+                    .iter()
+                    .zip(entry.regular_data.iter())
+                    .chain(entry.bold.iter().zip(entry.bold_data.iter())),
+            };
+            for (face, data) in faces {
+                if face.lookup_glyph_index(ch) != 0 {
+                    return Arc::clone(data);
                 }
             }
         }
@@ -327,10 +326,12 @@ impl FontManager {
         }
         let font = parsed.ok()?;
         let font = Arc::new(font);
-        if let Ok(mut loaded) = self.fallback_fonts.write() {
+        // Acquire both write locks in a fixed order before pushing so `fallback_fonts`
+        // and `fallback_data` stay strictly index-aligned under concurrency.
+        if let (Ok(mut loaded), Ok(mut loaded_data)) =
+            (self.fallback_fonts.write(), self.fallback_data.write())
+        {
             loaded.push(Arc::clone(&font));
-        }
-        if let Ok(mut loaded_data) = self.fallback_data.write() {
             loaded_data.push(font_data);
         }
         Some(font)
@@ -348,18 +349,17 @@ impl FontManager {
             return primary;
         }
 
-        if let FontFamily::Custom(id) = family {
-            if let Ok(web_fonts) = self.web_fonts.read()
-                && let Some(entry) = web_fonts.get(&id)
-            {
-                let faces = match weight {
-                    FontWeight::Bold => entry.bold.iter().chain(entry.regular.iter()),
-                    FontWeight::Regular => entry.regular.iter().chain(entry.bold.iter()),
-                };
-                for face in faces {
-                    if face.lookup_glyph_index(ch) != 0 {
-                        return Arc::clone(face);
-                    }
+        if let FontFamily::Custom(id) = family
+            && let Ok(web_fonts) = self.web_fonts.read()
+            && let Some(entry) = web_fonts.get(&id)
+        {
+            let faces = match weight {
+                FontWeight::Bold => entry.bold.iter().chain(entry.regular.iter()),
+                FontWeight::Regular => entry.regular.iter().chain(entry.bold.iter()),
+            };
+            for face in faces {
+                if face.lookup_glyph_index(ch) != 0 {
+                    return Arc::clone(face);
                 }
             }
         }
@@ -405,11 +405,11 @@ impl FontManager {
                         .position(|&name| name.eq_ignore_ascii_case(target_name))
                     {
                         let name = pending.remove(pos);
-                        if let Some(font) = self.try_load_fallback(name, ch) {
-                            if font.lookup_glyph_index(ch) != 0 {
-                                found_font = Some(font);
-                                break;
-                            }
+                        if let Some(font) = self.try_load_fallback(name, ch)
+                            && font.lookup_glyph_index(ch) != 0
+                        {
+                            found_font = Some(font);
+                            break;
                         }
                     }
                 }
@@ -422,9 +422,14 @@ impl FontManager {
                         if let Some(font) = self.try_load_fallback(name, ch) {
                             if font.lookup_glyph_index(ch) != 0 {
                                 found_font = Some(font);
-                                continue;
+                            } else {
+                                // Keep the font in `remaining`? It's already loaded in
+                                // `fallback_fonts`, so don't drop unloaded fonts we didn't check.
                             }
+                            continue;
                         }
+                        // Failed to load or missing for this char: keep for other queries only if not permanently missing.
+                        remaining.push(name);
                     } else {
                         remaining.push(name);
                     }
@@ -463,13 +468,23 @@ impl FontManager {
         if font_size <= 0.0 {
             return (0.0, 0.0, 0.0);
         }
+        let mgr_ptr = self as *const FontManager as usize;
+        let epoch = super::types::web_font_epoch();
+        let size_bits = font_size.to_bits();
+        if let Some(cached) =
+            super::family_cache::get_cached_metrics(mgr_ptr, epoch, family, weight, size_bits)
+        {
+            return cached;
+        }
         let font = self.select_font(family, weight);
         let px_size = font_size.max(1.0);
-        if let Some(lm) = font.horizontal_line_metrics(px_size) {
+        let metrics = if let Some(lm) = font.horizontal_line_metrics(px_size) {
             (lm.ascent, lm.descent.abs(), lm.line_gap)
         } else {
             (px_size * 0.8, px_size * 0.2, 0.0)
-        }
+        };
+        super::family_cache::put_cached_metrics(mgr_ptr, epoch, family, weight, size_bits, metrics);
+        metrics
     }
 
     /// Registers a downloadable web font (WOFF2, WOFF1, TrueType, or OpenType) into the font manager.
@@ -512,15 +527,28 @@ impl FontManager {
         let mut family_map = self.family_to_id.write().map_err(|e| e.to_string())?;
         let mut web_fonts = self.web_fonts.write().map_err(|e| e.to_string())?;
 
-        if let Some(&existing_id) = family_map.get(&key) {
-            if let Some(entry) = web_fonts.get(&existing_id) {
-                let already_has = match weight {
-                    FontWeight::Bold => !entry.bold.is_empty(),
-                    FontWeight::Regular => !entry.regular.is_empty(),
-                };
-                if already_has {
-                    return Ok(existing_id);
-                }
+        if let Some(&existing_id) = family_map.get(&key)
+            && let Some(entry) = web_fonts.get(&existing_id)
+        {
+            const MAX_WEB_FONT_SLICES: usize = 32;
+            let (slice_count, exact_match) = match weight {
+                FontWeight::Bold => (
+                    entry.bold.len(),
+                    entry
+                        .bold_data
+                        .iter()
+                        .any(|d| d.as_ref() == raw_bytes.as_ref()),
+                ),
+                FontWeight::Regular => (
+                    entry.regular.len(),
+                    entry
+                        .regular_data
+                        .iter()
+                        .any(|d| d.as_ref() == raw_bytes.as_ref()),
+                ),
+            };
+            if exact_match || slice_count >= MAX_WEB_FONT_SLICES {
+                return Ok(existing_id);
             }
         }
 
@@ -556,17 +584,17 @@ impl FontManager {
                     .filter(|(_, entry)| !entry.is_system)
                     .min_by_key(|(_, entry)| entry.last_accessed.load(Ordering::Relaxed))
                     .map(|(id, _)| *id);
-                if let Some(old_id) = oldest_id {
-                    if let Some(removed) = web_fonts.remove(&old_id) {
-                        let key = removed
-                            .family_name
-                            .trim()
-                            .trim_matches('\'')
-                            .trim_matches('"')
-                            .to_ascii_lowercase();
-                        family_map.remove(&key);
-                        drop(removed);
-                    }
+                if let Some(old_id) = oldest_id
+                    && let Some(removed) = web_fonts.remove(&old_id)
+                {
+                    let key = removed
+                        .family_name
+                        .trim()
+                        .trim_matches('\'')
+                        .trim_matches('"')
+                        .to_ascii_lowercase();
+                    family_map.remove(&key);
+                    drop(removed);
                 }
             }
 
@@ -670,7 +698,11 @@ impl FontManager {
     /// list, lowercases it and consults a lock-protected map, which is far too
     /// expensive to repeat for every text node in a display list.
     pub fn resolve_family_for(&self, family_str: &str) -> FontFamily {
+        let mgr_ptr = self as *const FontManager as usize;
         let epoch = super::types::web_font_epoch();
+        if let Some(family) = super::family_cache::get_cached_family(mgr_ptr, epoch, family_str) {
+            return family;
+        }
         {
             let cache = match self.resolved_families.read() {
                 Ok(cache) => cache,
@@ -679,6 +711,7 @@ impl FontManager {
             if cache.0 == epoch
                 && let Some(&family) = cache.1.get(family_str)
             {
+                super::family_cache::put_cached_family(mgr_ptr, epoch, family_str, family);
                 return family;
             }
         }
@@ -699,6 +732,7 @@ impl FontManager {
                 cache.1.insert(family_str.to_string(), family);
             }
         }
+        super::family_cache::put_cached_family(mgr_ptr, epoch, family_str, family);
         family
     }
 
@@ -747,53 +781,58 @@ impl FontManager {
                     return FontFamily::Monospace;
                 }
 
-                let mut family_map = match self.family_to_id.write() {
-                    Ok(m) => m,
-                    Err(_) => continue,
-                };
-                if let Some(&id) = family_map.get(&clean) {
+                if let Ok(family_map) = self.family_to_id.read()
+                    && let Some(&id) = family_map.get(&clean)
+                {
                     return FontFamily::Custom(id);
                 }
 
-                if let Some(reg_bytes) = load_system_font_bytes(reg_file) {
-                    if let Ok(reg_font) = Font::from_bytes(&reg_bytes[..], FontSettings::default())
-                    {
-                        let reg_font = Arc::new(reg_font);
-                        let reg_data: Arc<[u8]> = Arc::clone(&reg_bytes);
-                        let bold_data: Option<Arc<[u8]>> = load_system_font_bytes(bold_file);
-                        let bold_font: Option<Arc<Font>> = bold_data.as_ref().and_then(|b| {
-                            Font::from_bytes(&b[..], FontSettings::default())
-                                .ok()
-                                .map(Arc::new)
-                        });
+                // Load and parse font files without holding `family_to_id` write lock.
+                if let Some(reg_bytes) = load_system_font_bytes(reg_file)
+                    && let Ok(reg_font) = Font::from_bytes(&reg_bytes[..], FontSettings::default())
+                {
+                    let reg_font = Arc::new(reg_font);
+                    let reg_data: Arc<[u8]> = Arc::clone(&reg_bytes);
+                    let bold_data: Option<Arc<[u8]>> = load_system_font_bytes(bold_file);
+                    let bold_font: Option<Arc<Font>> = bold_data.as_ref().and_then(|b| {
+                        Font::from_bytes(&b[..], FontSettings::default())
+                            .ok()
+                            .map(Arc::new)
+                    });
 
-                        let new_id = self.next_font_id.fetch_add(1, Ordering::Relaxed);
-                        if let Ok(mut web_fonts) = self.web_fonts.write() {
-                            family_map.insert(clean.clone(), new_id);
-                            if clean == "segoe ui" {
-                                family_map.insert("segoe".to_string(), new_id);
-                                family_map.insert("system-ui".to_string(), new_id);
-                                family_map.insert("-apple-system".to_string(), new_id);
-                                family_map.insert("blinkmacsystemfont".to_string(), new_id);
-                            }
-                            let bold_vec = bold_font.into_iter().collect();
-                            let bold_data_vec = bold_data.into_iter().collect();
-                            web_fonts.insert(
-                                new_id,
-                                WebFontEntry {
-                                    family_name: clean,
-                                    regular: vec![reg_font],
-                                    regular_data: vec![reg_data],
-                                    bold: bold_vec,
-                                    bold_data: bold_data_vec,
-                                    is_system: true,
-                                    last_accessed: std::sync::atomic::AtomicU64::new(
-                                        FONT_ACCESS_TICK.fetch_add(1, Ordering::Relaxed),
-                                    ),
-                                },
-                            );
-                            return FontFamily::Custom(new_id);
+                    let mut family_map = match self.family_to_id.write() {
+                        Ok(m) => m,
+                        Err(_) => continue,
+                    };
+                    if let Some(&id) = family_map.get(&clean) {
+                        return FontFamily::Custom(id);
+                    }
+                    let new_id = self.next_font_id.fetch_add(1, Ordering::Relaxed);
+                    if let Ok(mut web_fonts) = self.web_fonts.write() {
+                        family_map.insert(clean.clone(), new_id);
+                        if clean == "segoe ui" {
+                            family_map.insert("segoe".to_string(), new_id);
+                            family_map.insert("system-ui".to_string(), new_id);
+                            family_map.insert("-apple-system".to_string(), new_id);
+                            family_map.insert("blinkmacsystemfont".to_string(), new_id);
                         }
+                        let bold_vec = bold_font.into_iter().collect();
+                        let bold_data_vec = bold_data.into_iter().collect();
+                        web_fonts.insert(
+                            new_id,
+                            WebFontEntry {
+                                family_name: clean,
+                                regular: vec![reg_font],
+                                regular_data: vec![reg_data],
+                                bold: bold_vec,
+                                bold_data: bold_data_vec,
+                                is_system: true,
+                                last_accessed: std::sync::atomic::AtomicU64::new(
+                                    FONT_ACCESS_TICK.fetch_add(1, Ordering::Relaxed),
+                                ),
+                            },
+                        );
+                        return FontFamily::Custom(new_id);
                     }
                 }
             }

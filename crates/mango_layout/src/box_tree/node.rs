@@ -24,7 +24,9 @@ impl LayoutBox {
     pub fn style_arc(&self) -> Arc<ComputedStyle> {
         static DEFAULT: std::sync::OnceLock<Arc<ComputedStyle>> = std::sync::OnceLock::new();
         self.style.clone().unwrap_or_else(|| {
-            DEFAULT.get_or_init(|| Arc::new(ComputedStyle::default())).clone()
+            DEFAULT
+                .get_or_init(|| Arc::new(ComputedStyle::default()))
+                .clone()
         })
     }
 
@@ -32,9 +34,9 @@ impl LayoutBox {
     #[inline]
     pub fn style_or_default(&self) -> &ComputedStyle {
         static DEFAULT: std::sync::OnceLock<ComputedStyle> = std::sync::OnceLock::new();
-        self.style.as_deref().unwrap_or_else(|| {
-            DEFAULT.get_or_init(ComputedStyle::default)
-        })
+        self.style
+            .as_deref()
+            .unwrap_or_else(|| DEFAULT.get_or_init(ComputedStyle::default))
     }
 
     pub fn new(box_type: BoxType, style: Option<Arc<ComputedStyle>>) -> Self {
@@ -66,6 +68,8 @@ impl LayoutBox {
             containing_block_writing_mode: None,
             containing_block_direction: None,
             trimmed_margins: Default::default(),
+            own_margin_bottom: None,
+            resolved_grid_tracks: None,
         }
     }
 
@@ -223,6 +227,8 @@ impl LayoutBox {
             containing_block_writing_mode: None,
             containing_block_direction: None,
             trimmed_margins: Default::default(),
+            own_margin_bottom: None,
+            resolved_grid_tracks: None,
         }
     }
 
@@ -257,11 +263,12 @@ impl LayoutBox {
             _ => {
                 if let Some(style) = &self.style {
                     match style.display {
-                        Display::Block | Display::Flex | Display::Grid => true,
+                        Display::Block | Display::Flex | Display::Grid | Display::GridLanes => true,
                         Display::Inline
                         | Display::InlineBlock
                         | Display::InlineFlex
-                        | Display::InlineGrid => false,
+                        | Display::InlineGrid
+                        | Display::InlineGridLanes => false,
                         _ => self.box_type.is_block(),
                     }
                 } else {
@@ -327,5 +334,107 @@ impl LayoutBox {
             BoxType::TextNode(t) => Some(t.as_str()),
             _ => None,
         }
+    }
+
+    /// Determines if this box establishes a layout boundary under CSS Containment Level 2 / Chromium LayoutNG.
+    /// A layout boundary guarantees that layout changes inside its subtree cannot affect
+    /// the geometry, position, or layout of any box outside this subtree.
+    pub fn is_layout_boundary(&self) -> bool {
+        let Some(style) = &self.style else {
+            return false;
+        };
+        if style.contain().contains_layout() {
+            return true;
+        }
+        if matches!(
+            style.contain(),
+            mango_css::values::Contain::Strict | mango_css::values::Contain::Content
+        ) {
+            return true;
+        }
+        if style.contain().contains_paint() && !style.height.is_auto() {
+            return true;
+        }
+        let is_table = matches!(
+            style.display,
+            mango_css::values::Display::Table
+                | mango_css::values::Display::InlineTable
+                | mango_css::values::Display::TableRow
+                | mango_css::values::Display::TableCell
+                | mango_css::values::Display::TableCaption
+                | mango_css::values::Display::TableRowGroup
+                | mango_css::values::Display::TableHeaderGroup
+                | mango_css::values::Display::TableFooterGroup
+                | mango_css::values::Display::TableColumn
+                | mango_css::values::Display::TableColumnGroup
+        );
+        // Fixed-size overflow container with definite dimensions:
+        if !style.display.is_inline_level()
+            && !is_table
+            && !style.width.is_auto()
+            && !style.height.is_auto()
+            && (style.overflow_x != mango_css::values::Overflow::Visible
+                || style.overflow_y != mango_css::values::Overflow::Visible)
+        {
+            return true;
+        }
+        false
+    }
+
+    /// Recursively searches for the lowest layout boundary containing `target_node_id`.
+    pub fn find_layout_boundary_for(
+        &self,
+        target_node_id: mango_html::dom::NodeId,
+    ) -> Option<mango_html::dom::NodeId> {
+        if self.contains_node(target_node_id) {
+            for child in &self.children {
+                if let Some(sub_boundary) = child.find_layout_boundary_for(target_node_id) {
+                    return Some(sub_boundary);
+                }
+            }
+            if self.is_layout_boundary() {
+                return self.node_id;
+            }
+        }
+        None
+    }
+
+    /// Returns true if this box or any descendant represents the given DOM `node_id`.
+    pub fn contains_node(&self, target_node_id: mango_html::dom::NodeId) -> bool {
+        if self.node_id == Some(target_node_id) {
+            return true;
+        }
+        self.children
+            .iter()
+            .any(|c| c.contains_node(target_node_id))
+    }
+
+    /// Finds a mutable reference to a box with the given `node_id`.
+    pub fn find_node_mut(
+        &mut self,
+        target_node_id: mango_html::dom::NodeId,
+    ) -> Option<&mut LayoutBox> {
+        if self.node_id == Some(target_node_id) {
+            return Some(self);
+        }
+        for child in &mut self.children {
+            if let Some(found) = child.find_node_mut(target_node_id) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    /// Finds an immutable reference to a box with the given `node_id`.
+    pub fn find_node(&self, target_node_id: mango_html::dom::NodeId) -> Option<&LayoutBox> {
+        if self.node_id == Some(target_node_id) {
+            return Some(self);
+        }
+        for child in &self.children {
+            if let Some(found) = child.find_node(target_node_id) {
+                return Some(found);
+            }
+        }
+        None
     }
 }

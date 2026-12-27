@@ -14,8 +14,14 @@ static COLOR_POOL: LazyLock<RwLock<ColorPool>> = LazyLock::new(|| {
     })
 });
 
+const MAX_POOL_ENTRIES: usize = 100_000;
+const MAX_COLOR_STR_LEN: usize = 512;
+
 /// Interns a canonical CSS color string and returns a non-zero 1-based ID.
 pub fn intern_color_string(s: &str) -> u32 {
+    if s.len() > MAX_COLOR_STR_LEN {
+        return 0;
+    }
     let pool = &COLOR_POOL;
     if let Ok(guard) = pool.read() {
         if let Some(&id) = guard.lookup.get(s) {
@@ -25,6 +31,9 @@ pub fn intern_color_string(s: &str) -> u32 {
     if let Ok(mut guard) = pool.write() {
         if let Some(&id) = guard.lookup.get(s) {
             return id;
+        }
+        if guard.strings.len() >= MAX_POOL_ENTRIES {
+            return 0;
         }
         guard.strings.push(s.to_string());
         let id = guard.strings.len() as u32;

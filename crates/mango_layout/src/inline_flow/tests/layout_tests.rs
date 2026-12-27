@@ -83,11 +83,8 @@ fn test_normal_line_height_uses_font_metrics() {
 
     let mut float_ctx = FloatContext::new();
     let height = layout_inline_children(&mut container, &mut float_ctx);
-    let (ascent, descent, gap) = mango_text::font_manager().font_metrics(
-        FontFamily::SansSerif,
-        FontWeight::Regular,
-        16.0,
-    );
+    let (ascent, descent, gap) =
+        mango_text::font_manager().font_metrics(FontFamily::SansSerif, FontWeight::Regular, 16.0);
     let expected = ascent + descent + gap;
     assert!(
         (height - expected).abs() < 0.01,
@@ -171,10 +168,7 @@ fn test_letter_spacing_expands_text_width() {
     spaced_style.font_size = 16.0;
     spaced_style.rare_text_mut().letter_spacing = mango_css::values::Length::Px(5.0);
 
-    let text1 = LayoutBox::new(
-        BoxType::TextNode("SPACED".into()),
-        Some(base_style.into()),
-    );
+    let text1 = LayoutBox::new(BoxType::TextNode("SPACED".into()), Some(base_style.into()));
     let text2 = LayoutBox::new(
         BoxType::TextNode("SPACED".into()),
         Some(spaced_style.into()),
@@ -255,10 +249,7 @@ fn test_vertical_align_super_and_middle() {
     let mut super_style = ComputedStyle::default();
     super_style.font_size = 12.0;
     super_style.vertical_align = mango_css::values::VerticalAlign::Super;
-    let super_child = LayoutBox::new(
-        BoxType::TextNode("[1]".into()),
-        Some(super_style.into()),
-    );
+    let super_child = LayoutBox::new(BoxType::TextNode("[1]".into()), Some(super_style.into()));
 
     container.children.push(normal_child);
     container.children.push(super_child);
@@ -484,13 +475,17 @@ fn test_rust_text_layout() {
 
     let raw = "Rust’s rich type system and ownership model guarantee memory-safety\nand thread-safety — enabling you to eliminate many classes of\nbugs at compile-time.";
     let collapsed = crate::style_tree::collapse_whitespace(raw);
-    let text = LayoutBox::new(BoxType::TextNode(collapsed.into()), Some(child_style.into()));
+    let text = LayoutBox::new(
+        BoxType::TextNode(collapsed.into()),
+        Some(child_style.into()),
+    );
     container.children.push(text);
 
     let mut float_ctx = FloatContext::new();
     layout_inline_children(&mut container, &mut float_ctx);
 
-    for (i, child) in container.children.iter().enumerate() {
-        println!("Line {}: {:?}", i, child.text());
-    }
+    assert!(
+        container.children.len() >= 2,
+        "expected text to wrap into multiple lines inside 360px block"
+    );
 }

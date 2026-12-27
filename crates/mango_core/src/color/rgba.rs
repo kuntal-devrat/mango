@@ -301,11 +301,7 @@ pub struct Color {
 impl PartialEq for Color {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
-        self.r == other.r
-            && self.g == other.g
-            && self.b == other.b
-            && self.a == other.a
-            && (self.custom_id == 0 || other.custom_id == 0 || self.custom_id == other.custom_id)
+        self.r == other.r && self.g == other.g && self.b == other.b && self.a == other.a
     }
 }
 
@@ -344,7 +340,14 @@ impl Color {
 
     /// Creates an opaque color from RGB channels.
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
-        Self { r, g, b, a: 255, wide: false, custom_id: 0 }
+        Self {
+            r,
+            g,
+            b,
+            a: 255,
+            wide: false,
+            custom_id: 0,
+        }
     }
 
     /// Resolves a CSS Color Level 4 named color in O(1) time without allocations.
@@ -355,7 +358,14 @@ impl Color {
 
     /// Creates a color from RGBA channels.
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
-        Self { r, g, b, a, wide: false, custom_id: 0 }
+        Self {
+            r,
+            g,
+            b,
+            a,
+            wide: false,
+            custom_id: 0,
+        }
     }
 
     /// Marks this color as originating from a wide/Color-4 color function.
@@ -546,7 +556,14 @@ impl Color {
             let r = ((self.r as u16 * a + 127) / 255) as u8;
             let g = ((self.g as u16 * a + 127) / 255) as u8;
             let b = ((self.b as u16 * a + 127) / 255) as u8;
-            Color { r, g, b, a: self.a, wide: false, custom_id: 0 }
+            Color {
+                r,
+                g,
+                b,
+                a: self.a,
+                wide: false,
+                custom_id: 0,
+            }
         }
     }
 
@@ -827,5 +844,25 @@ mod tests {
         let json = serde_json::to_string(&parsed).unwrap();
         let de: Color = serde_json::from_str(&json).unwrap();
         assert_eq!(de, parsed);
+    }
+
+    #[test]
+    fn test_color_eq_transitivity_and_hash() {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+
+        let a = Color::rgb(10, 20, 30).with_custom_id(1);
+        let b = Color::rgb(10, 20, 30);
+        let c = Color::rgb(10, 20, 30).with_custom_id(2);
+        assert_eq!(a, b);
+        assert_eq!(b, c);
+        assert_eq!(a, c);
+
+        let hash_of = |col: &Color| {
+            let mut h = DefaultHasher::new();
+            col.hash(&mut h);
+            h.finish()
+        };
+        assert_eq!(hash_of(&a), hash_of(&c));
     }
 }

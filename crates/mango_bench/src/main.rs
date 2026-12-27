@@ -27,7 +27,28 @@ static BYTES: AtomicU64 = AtomicU64::new(0);
 
 /// Allocation-size buckets, grouped so the dominant object type is obvious from
 /// the histogram (e.g. a 1.6 KiB bucket is a `ComputedStyle`, 16 B a small Vec).
-const BUCKETS: [usize; 20] = [1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, usize::MAX];
+const BUCKETS: [usize; 20] = [
+    1,
+    2,
+    4,
+    8,
+    12,
+    16,
+    24,
+    32,
+    48,
+    64,
+    96,
+    128,
+    256,
+    512,
+    1024,
+    2048,
+    4096,
+    8192,
+    16384,
+    usize::MAX,
+];
 static HIST: [AtomicU64; 20] = [const { AtomicU64::new(0) }; 20];
 static HIST_ON: AtomicU64 = AtomicU64::new(0);
 
@@ -121,6 +142,7 @@ struct Sample {
 }
 
 fn bench<F: FnMut()>(name: &'static str, iters: usize, mut op: F) -> Sample {
+    let iters = iters.max(1);
     // One untimed warm-up keeps first-run page faults and lazy initialisation
     // out of the measurement without hiding steady-state allocation churn.
     op();
@@ -235,12 +257,17 @@ fn cards_page(rows: usize, unique_classes: bool) -> String {
     );
     if unique_classes {
         for i in 0..rows * 3 {
-            css.push_str(&format!(".c{i}{{color:#{:02x}{:02x}{:02x};margin:{}px}}", i % 256, (i * 7) % 256, (i * 13) % 256, i % 5));
+            css.push_str(&format!(
+                ".c{i}{{color:#{:02x}{:02x}{:02x};margin:{}px}}",
+                i % 256,
+                (i * 7) % 256,
+                (i * 13) % 256,
+                i % 5
+            ));
         }
     }
-    let mut html = format!(
-        "<!DOCTYPE html><html><head><meta charset=utf-8><style>{css}</style></head><body>"
-    );
+    let mut html =
+        format!("<!DOCTYPE html><html><head><meta charset=utf-8><style>{css}</style></head><body>");
     for row in 0..rows {
         let class = if unique_classes {
             format!("row c{}", (row * 3) % (rows * 3))
@@ -269,7 +296,10 @@ fn skeleton_page(rows: usize) -> String {
                  .sk{height:24px;background-image:linear-gradient(90deg,#eee,#ddd,#eee);\
                  background-size:400px 100%;background-repeat:no-repeat;\
                  animation:shimmer 1.2s linear infinite}</style>";
-    base.replace("</body>", &format!("{extra}<div class=\"sk\"></div></body>"))
+    base.replace(
+        "</body>",
+        &format!("{extra}<div class=\"sk\"></div></body>"),
+    )
 }
 
 fn generate_corpus(dir: &str) -> std::io::Result<()> {
@@ -289,7 +319,10 @@ fn main() {
         return;
     }
     if let Some(idx) = args.iter().position(|a| a == "--gen") {
-        let dir = args.get(idx + 1).map(String::as_str).unwrap_or("tests/fixtures/perf");
+        let dir = args
+            .get(idx + 1)
+            .map(String::as_str)
+            .unwrap_or("tests/fixtures/perf");
         if let Err(err) = generate_corpus(dir) {
             eprintln!("failed to generate corpus: {err}");
             std::process::exit(1);
@@ -297,11 +330,23 @@ fn main() {
         return;
     }
 
-    let page = args
-        .iter()
-        .find(|a| !a.starts_with("--"))
-        .cloned()
-        .unwrap_or_else(|| "tests/fixtures/perf/cards.html".to_string());
+    let mut page: Option<String> = None;
+    let mut skip_next = false;
+    for a in &args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if a == "--iters" || a == "--baseline" || a == "--save" {
+            skip_next = true;
+            continue;
+        }
+        if !a.starts_with("--") {
+            page = Some(a.clone());
+            break;
+        }
+    }
+    let page = page.unwrap_or_else(|| "tests/fixtures/perf/cards.html".to_string());
     let value_of = |flag: &str| -> Option<String> {
         args.iter()
             .position(|a| a == flag)
@@ -310,7 +355,8 @@ fn main() {
     };
     let iters: usize = value_of("--iters")
         .and_then(|v| v.parse().ok())
-        .unwrap_or(8);
+        .unwrap_or(8)
+        .max(1);
 
     let html = match std::fs::read_to_string(&page) {
         Ok(html) => html,

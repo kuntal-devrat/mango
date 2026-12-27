@@ -1,7 +1,26 @@
 use super::super::stream::CssParser;
 use crate::tokenizer::Token;
-use crate::values::{GridAutoFlow, GridPlacement, GridTrackSize, Length, Value};
+use crate::values::{
+    AlignSelf, GridAutoFlow, GridPlacement, GridTrackSize, JustifySelf, Length, Value,
+};
+use lightningcss::traits::Parse;
 use mango_core::Color;
+
+fn lc_length_to_px(l: &lightningcss::values::length::Length) -> f32 {
+    if let Some(px) = l.to_px() {
+        return px;
+    }
+    match l {
+        lightningcss::values::length::Length::Value(v) => {
+            let (val, unit) = v.to_unit_value();
+            match unit {
+                "em" | "rem" => val * 16.0,
+                _ => val,
+            }
+        }
+        _ => 0.0,
+    }
+}
 
 impl CssParser {
     pub(crate) fn parse_grid_track_list(&self, tokens: &[Token]) -> Option<Value> {
@@ -36,6 +55,40 @@ impl CssParser {
         &self,
         tokens: &[Token],
     ) -> Option<crate::values::BoxShadow> {
+        let text: String = tokens
+            .iter()
+            .map(super::gradient::token_to_string)
+            .collect();
+        let raw = text.trim();
+
+        if let Ok(bs) = lightningcss::properties::box_shadow::BoxShadow::parse_string(raw) {
+            let ox = lc_length_to_px(&bs.x_offset);
+            let oy = lc_length_to_px(&bs.y_offset);
+            let blur_radius = lc_length_to_px(&bs.blur);
+            let spread_radius = lc_length_to_px(&bs.spread);
+            let color = match &bs.color {
+                lightningcss::values::color::CssColor::RGBA(rgba) => {
+                    Color::rgba(rgba.red, rgba.green, rgba.blue, rgba.alpha)
+                }
+                lightningcss::values::color::CssColor::CurrentColor => Color::rgba(0, 0, 0, 255),
+                other => {
+                    if let Ok(lightningcss::values::color::CssColor::RGBA(rgba)) = other.to_rgb() {
+                        Color::rgba(rgba.red, rgba.green, rgba.blue, rgba.alpha)
+                    } else {
+                        Color::rgba(0, 0, 0, 255)
+                    }
+                }
+            };
+            return Some(crate::values::BoxShadow {
+                offset_x: ox,
+                offset_y: oy,
+                blur_radius,
+                spread_radius,
+                color,
+                inset: bs.inset,
+            });
+        }
+
         let val = self.parse_value_from_tokens(tokens)?;
         match val {
             Value::BoxShadow(bs) => Some(bs),
@@ -282,13 +335,10 @@ impl CssParser {
                             if let Some(comma_idx) = comma_idx {
                                 let min_tokens = &inner[..comma_idx];
                                 let max_tokens = &inner[comma_idx + 1..];
-                                if let (Some(min_tok), Some(max_tok)) =
-                                    (min_tokens.first(), max_tokens.first())
-                                    && let (Some(min_t), Some(max_t)) = (
-                                        self.parse_single_track(min_tok),
-                                        self.parse_single_track(max_tok),
-                                    )
-                                {
+                                if let (Some(min_t), Some(max_t)) = (
+                                    self.parse_track_slice(min_tokens),
+                                    self.parse_track_slice(max_tokens),
+                                ) {
                                     tracks.push(GridTrackSize::MinMax(
                                         Box::new(min_t),
                                         Box::new(max_t),
@@ -298,6 +348,63 @@ impl CssParser {
                             i = end + 1;
                             continue;
                         }
+                    }
+                }
+                Token::Ident(name) if name.eq_ignore_ascii_case("fit-content") => {
+                    if i + 1 < filtered.len() && *filtered[i + 1] == Token::OpenParen {
+                        let mut depth = 1usize;
+                        let mut close_idx = None;
+                        for (idx, tok) in filtered.iter().enumerate().skip(i + 2) {
+                            if matches!(tok, Token::OpenParen) {
+                                depth += 1;
+                            } else if matches!(tok, Token::CloseParen) {
+                                depth -= 1;
+                                if depth == 0 {
+                                    close_idx = Some(idx);
+                                    break;
+                                }
+                            }
+                        }
+                        if let Some(end) = close_idx {
+                            let inner = &filtered[i + 2..end];
+                            if let Some(fit_track) = self.parse_fit_content_inner(inner) {
+                                tracks.push(fit_track);
+                            }
+                            i = end + 1;
+                            continue;
+                        }
+                    }
+                }
+                Token::Ident(name)
+                    if matches!(
+                        name.to_ascii_lowercase().as_str(),
+                        "calc" | "min" | "max" | "clamp" | "round" | "mod" | "rem" | "abs" | "sign"
+                    ) && i + 1 < filtered.len()
+                        && *filtered[i + 1] == Token::OpenParen =>
+                {
+                    let mut depth = 1usize;
+                    let mut close_idx = None;
+                    for (idx, tok) in filtered.iter().enumerate().skip(i + 2) {
+                        if matches!(tok, Token::OpenParen) {
+                            depth += 1;
+                        } else if matches!(tok, Token::CloseParen) {
+                            depth -= 1;
+                            if depth == 0 {
+                                close_idx = Some(idx);
+                                break;
+                            }
+                        }
+                    }
+                    if let Some(end) = close_idx {
+                        let owned: Vec<Token> =
+                            filtered[i..=end].iter().map(|t| (*t).clone()).collect();
+                        if let Some((Value::Length(len), consumed)) = self.parse_math_call(&owned)
+                            && consumed == owned.len()
+                        {
+                            tracks.push(GridTrackSize::Length(len));
+                        }
+                        i = end + 1;
+                        continue;
                     }
                 }
                 token => {
@@ -369,6 +476,61 @@ impl CssParser {
             },
             _ => None,
         }
+    }
+
+    pub(crate) fn parse_track_slice(&self, tokens: &[&Token]) -> Option<GridTrackSize> {
+        if tokens.is_empty() {
+            return None;
+        }
+        if tokens.len() == 1 {
+            return self.parse_single_track(tokens[0]);
+        }
+        if let (Token::Ident(fn_name), Token::OpenParen) = (tokens[0], tokens[1])
+            && **tokens.last()? == Token::CloseParen
+            && fn_name.eq_ignore_ascii_case("fit-content")
+        {
+            return self.parse_fit_content_inner(&tokens[2..tokens.len() - 1]);
+        }
+        let owned: Vec<Token> = tokens.iter().map(|t| (*t).clone()).collect();
+        if let Some((Value::Length(len), consumed)) = self.parse_math_call(&owned)
+            && consumed == owned.len()
+        {
+            return Some(GridTrackSize::Length(len));
+        }
+        if tokens.len() == 2
+            && let (
+                Token::Delim('-'),
+                Token::Dimension { .. } | Token::Percentage(_) | Token::Number(_),
+            ) = (tokens[0], tokens[1])
+            && let Some(t) = self.parse_single_track(tokens[1])
+        {
+            // Grid track sizes are non-negative; negative zero is allowed.
+            if let GridTrackSize::Length(Length::Px(0.0))
+            | GridTrackSize::Length(Length::Percent(0.0)) = t
+            {
+                return Some(t);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn parse_fit_content_inner(&self, inner: &[&Token]) -> Option<GridTrackSize> {
+        if inner.is_empty() {
+            return None;
+        }
+        if inner.len() == 1 {
+            return match self.parse_single_track(inner[0])? {
+                GridTrackSize::Length(len) => Some(GridTrackSize::FitContent(len)),
+                _ => None,
+            };
+        }
+        let owned: Vec<Token> = inner.iter().map(|t| (*t).clone()).collect();
+        if let Some((Value::Length(len), consumed)) = self.parse_math_call(&owned)
+            && consumed == owned.len()
+        {
+            return Some(GridTrackSize::FitContent(len));
+        }
+        None
     }
 
     /// Parses `grid-template: <rows> / <columns>` shorthand or with template areas.
@@ -479,4 +641,164 @@ impl CssParser {
 
         GridPlacement::Auto
     }
+}
+
+pub(crate) fn parse_align_self_words(words: &[&str]) -> Option<AlignSelf> {
+    match words {
+        ["auto"] => Some(AlignSelf::Auto),
+        ["normal"] => Some(AlignSelf::Normal),
+        ["stretch"] => Some(AlignSelf::Stretch),
+        ["flex-start"] | ["flow-start"] => Some(AlignSelf::FlexStart),
+        ["flex-end"] | ["flow-end"] => Some(AlignSelf::FlexEnd),
+        ["start"] => Some(AlignSelf::Start),
+        ["end"] => Some(AlignSelf::End),
+        ["center"] => Some(AlignSelf::Center),
+        ["self-start"] => Some(AlignSelf::SelfStart),
+        ["self-end"] => Some(AlignSelf::SelfEnd),
+        ["baseline"] | ["first", "baseline"] => Some(AlignSelf::Baseline),
+        ["last", "baseline"] => Some(AlignSelf::LastBaseline),
+        ["safe", "center"] => Some(AlignSelf::SafeCenter),
+        ["safe", "flex-start"] | ["safe", "flow-start"] => Some(AlignSelf::SafeFlexStart),
+        ["safe", "flex-end"] | ["safe", "flow-end"] => Some(AlignSelf::SafeFlexEnd),
+        ["safe", "start"] => Some(AlignSelf::SafeStart),
+        ["safe", "end"] => Some(AlignSelf::SafeEnd),
+        ["safe", "self-start"] => Some(AlignSelf::SafeSelfStart),
+        ["safe", "self-end"] => Some(AlignSelf::SafeSelfEnd),
+        ["unsafe", "center"] => Some(AlignSelf::UnsafeCenter),
+        ["unsafe", "flex-start"] | ["unsafe", "flow-start"] => Some(AlignSelf::UnsafeFlexStart),
+        ["unsafe", "flex-end"] | ["unsafe", "flow-end"] => Some(AlignSelf::UnsafeFlexEnd),
+        ["unsafe", "start"] => Some(AlignSelf::UnsafeStart),
+        ["unsafe", "end"] => Some(AlignSelf::UnsafeEnd),
+        ["unsafe", "self-start"] => Some(AlignSelf::UnsafeSelfStart),
+        ["unsafe", "self-end"] => Some(AlignSelf::UnsafeSelfEnd),
+        _ => None,
+    }
+}
+
+pub(crate) fn parse_justify_self_words(words: &[&str]) -> Option<JustifySelf> {
+    match words {
+        ["auto"] => Some(JustifySelf::Auto),
+        ["normal"] => Some(JustifySelf::Normal),
+        ["stretch"] => Some(JustifySelf::Stretch),
+        ["flex-start"] | ["flow-start"] => Some(JustifySelf::FlexStart),
+        ["flex-end"] | ["flow-end"] => Some(JustifySelf::FlexEnd),
+        ["start"] => Some(JustifySelf::Start),
+        ["end"] => Some(JustifySelf::End),
+        ["center"] => Some(JustifySelf::Center),
+        ["self-start"] => Some(JustifySelf::SelfStart),
+        ["self-end"] => Some(JustifySelf::SelfEnd),
+        ["left"] => Some(JustifySelf::Left),
+        ["right"] => Some(JustifySelf::Right),
+        ["baseline"] | ["first", "baseline"] => Some(JustifySelf::Baseline),
+        ["last", "baseline"] => Some(JustifySelf::LastBaseline),
+        ["safe", "center"] => Some(JustifySelf::SafeCenter),
+        ["safe", "flex-start"] | ["safe", "flow-start"] => Some(JustifySelf::SafeFlexStart),
+        ["safe", "flex-end"] | ["safe", "flow-end"] => Some(JustifySelf::SafeFlexEnd),
+        ["safe", "start"] => Some(JustifySelf::SafeStart),
+        ["safe", "end"] => Some(JustifySelf::SafeEnd),
+        ["safe", "self-start"] => Some(JustifySelf::SafeSelfStart),
+        ["safe", "self-end"] => Some(JustifySelf::SafeSelfEnd),
+        ["safe", "left"] => Some(JustifySelf::SafeLeft),
+        ["safe", "right"] => Some(JustifySelf::SafeRight),
+        ["unsafe", "center"] => Some(JustifySelf::UnsafeCenter),
+        ["unsafe", "flex-start"] | ["unsafe", "flow-start"] => Some(JustifySelf::UnsafeFlexStart),
+        ["unsafe", "flex-end"] | ["unsafe", "flow-end"] => Some(JustifySelf::UnsafeFlexEnd),
+        ["unsafe", "start"] => Some(JustifySelf::UnsafeStart),
+        ["unsafe", "end"] => Some(JustifySelf::UnsafeEnd),
+        ["unsafe", "self-start"] => Some(JustifySelf::UnsafeSelfStart),
+        ["unsafe", "self-end"] => Some(JustifySelf::UnsafeSelfEnd),
+        ["unsafe", "left"] => Some(JustifySelf::UnsafeLeft),
+        ["unsafe", "right"] => Some(JustifySelf::UnsafeRight),
+        _ => None,
+    }
+}
+
+pub(crate) fn extract_ident_words(tokens: &[Token]) -> Option<Vec<String>> {
+    let mut words = Vec::new();
+    for tok in tokens {
+        match tok {
+            Token::Whitespace | Token::Comment(_) => {}
+            Token::Ident(s) => words.push(s.to_ascii_lowercase()),
+            _ => return None,
+        }
+    }
+    if words.is_empty() { None } else { Some(words) }
+}
+
+pub(crate) fn is_css_wide_word(word: &str) -> bool {
+    matches!(
+        word,
+        "initial" | "inherit" | "unset" | "revert" | "revert-layer" | "revert-rule"
+    )
+}
+
+pub(crate) fn try_parse_align_self(tokens: &[Token]) -> Option<Value> {
+    if let Some((var_val, consumed)) =
+        crate::parser::declarations::functions::parse_var_call(tokens)
+        && tokens[consumed..]
+            .iter()
+            .all(|t| matches!(t, Token::Whitespace | Token::Comment(_)))
+    {
+        return Some(var_val);
+    }
+    let words = extract_ident_words(tokens)?;
+    let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+    if refs.len() == 1 && is_css_wide_word(refs[0]) {
+        return Some(Value::Keyword(refs[0].to_string()));
+    }
+    parse_align_self_words(&refs).map(Value::AlignSelf)
+}
+
+pub(crate) fn try_parse_justify_self(tokens: &[Token]) -> Option<Value> {
+    if let Some((var_val, consumed)) =
+        crate::parser::declarations::functions::parse_var_call(tokens)
+        && tokens[consumed..]
+            .iter()
+            .all(|t| matches!(t, Token::Whitespace | Token::Comment(_)))
+    {
+        return Some(var_val);
+    }
+    let words = extract_ident_words(tokens)?;
+    let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+    if refs.len() == 1 && is_css_wide_word(refs[0]) {
+        return Some(Value::Keyword(refs[0].to_string()));
+    }
+    parse_justify_self_words(&refs).map(Value::JustifySelf)
+}
+
+pub(crate) fn try_parse_place_self(tokens: &[Token]) -> Option<Value> {
+    if let Some((var_val, consumed)) =
+        crate::parser::declarations::functions::parse_var_call(tokens)
+        && tokens[consumed..]
+            .iter()
+            .all(|t| matches!(t, Token::Whitespace | Token::Comment(_)))
+    {
+        return Some(var_val);
+    }
+    let words = extract_ident_words(tokens)?;
+    let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+    if refs.len() == 1 && is_css_wide_word(refs[0]) {
+        return Some(Value::Keyword(refs[0].to_string()));
+    }
+    if let (Some(a), Some(j)) = (
+        parse_align_self_words(&refs),
+        parse_justify_self_words(&refs),
+    ) {
+        return Some(Value::List(vec![
+            Value::AlignSelf(a),
+            Value::JustifySelf(j),
+        ]));
+    }
+    for split_idx in 1..refs.len() {
+        if let (Some(a), Some(j)) = (
+            parse_align_self_words(&refs[..split_idx]),
+            parse_justify_self_words(&refs[split_idx..]),
+        ) {
+            return Some(Value::List(vec![
+                Value::AlignSelf(a),
+                Value::JustifySelf(j),
+            ]));
+        }
+    }
+    None
 }

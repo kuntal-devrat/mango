@@ -140,7 +140,13 @@ impl TileGrid {
 
     /// Marks all tiles intersecting the given damaged rectangle as dirty.
     pub fn invalidate_rect(&mut self, damage: Rect) {
-        if damage.width() <= 0.0 || damage.height() <= 0.0 {
+        if !damage.x().is_finite()
+            || !damage.y().is_finite()
+            || !damage.width().is_finite()
+            || !damage.height().is_finite()
+            || damage.width() <= 0.0
+            || damage.height() <= 0.0
+        {
             return;
         }
 
@@ -149,11 +155,26 @@ impl TileGrid {
         let start_row = (damage.y().max(0.0) / self.tile_size as f32).floor() as u32;
         let end_row = (damage.bottom().max(0.0) / self.tile_size as f32).ceil() as u32;
 
-        for col in start_col..end_col {
-            for row in start_row..end_row {
-                let coord = TileCoord::new(col, row);
-                if let Some(tile) = self.tiles.get_mut(&coord) {
+        // Iterate existing tiles when the damaged rect spans a huge region to avoid O(area) stalls.
+        let cols = end_col.saturating_sub(start_col) as u64;
+        let rows = end_row.saturating_sub(start_row) as u64;
+        if cols.saturating_mul(rows) > (self.tiles.len() as u64).saturating_mul(2) {
+            for (&coord, tile) in &mut self.tiles {
+                if coord.col >= start_col
+                    && coord.col < end_col
+                    && coord.row >= start_row
+                    && coord.row < end_row
+                {
                     tile.dirty = true;
+                }
+            }
+        } else {
+            for col in start_col..end_col {
+                for row in start_row..end_row {
+                    let coord = TileCoord::new(col, row);
+                    if let Some(tile) = self.tiles.get_mut(&coord) {
+                        tile.dirty = true;
+                    }
                 }
             }
         }
@@ -328,6 +349,8 @@ impl TileGrid {
             let mut entries: Vec<(TileCoord, u64)> = self
                 .tiles
                 .iter()
+                // Never evict tiles used on the current frame.
+                .filter(|(_, t)| t.last_used_frame != current_frame)
                 .map(|(c, t)| (*c, t.last_used_frame))
                 .collect();
             entries.sort_unstable_by_key(|&(_, last_used)| last_used);

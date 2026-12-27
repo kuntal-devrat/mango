@@ -113,15 +113,9 @@ pub(crate) fn matches_pseudo_class(
         }
         "link" => {
             (el.tag_name.eq_ignore_ascii_case("a") || el.tag_name.eq_ignore_ascii_case("area"))
-                && el
-                    .get_attribute("href")
-                    .map(|h| !h.is_empty())
-                    .unwrap_or(false)
+                && el.get_attribute("href").is_some()
         }
-        "visited" => {
-            (el.tag_name.eq_ignore_ascii_case("a") || el.tag_name.eq_ignore_ascii_case("area"))
-                && el.get_attribute("href") == Some("")
-        }
+        "visited" => false,
         "root" => {
             if el.tag_name.eq_ignore_ascii_case("html") {
                 true
@@ -337,6 +331,12 @@ pub(crate) fn matches_pseudo_class(
                 && (el.get_attribute("data-mango-popover-open") == Some("true")
                     || el.get_attribute(":popover-open") == Some("true"))
         }
+        "modal" => {
+            el.tag_name.eq_ignore_ascii_case("dialog")
+                && el.get_attribute("open").is_some()
+                && el.get_attribute("data-mango-modal") == Some("true")
+        }
+        "open" => el.get_attribute("open").is_some(),
         s if s.starts_with("nth-child(") && s.ends_with(')') => {
             let arg = pseudo[10..pseudo.len() - 1].trim();
             parse_and_match_nth_child(arg, node_id, doc, false)
@@ -479,8 +479,13 @@ pub(crate) fn matches_pseudo_class(
             }
         }
         s if s.starts_with("lang(") && s.ends_with(')') => {
-            let target = pseudo[5..pseudo.len() - 1].trim();
-            if target.is_empty() {
+            let target_list = &pseudo[5..pseudo.len() - 1];
+            let targets: Vec<&str> = target_list
+                .split(',')
+                .map(|t| t.trim().trim_matches('"').trim_matches('\''))
+                .filter(|t| !t.is_empty())
+                .collect();
+            if targets.is_empty() {
                 return false;
             }
             let mut curr = Some(node_id);
@@ -492,11 +497,27 @@ pub(crate) fn matches_pseudo_class(
                             .or_else(|| curr_el.get_attribute("xml:lang"))
                         {
                             let l = lang_val.trim();
-                            let t = target.trim();
-                            return l.eq_ignore_ascii_case(t)
-                                || (l.len() > t.len()
-                                    && l[..t.len()].eq_ignore_ascii_case(t)
-                                    && l.as_bytes()[t.len()] == b'-');
+                            for &t in &targets {
+                                if t == "*" {
+                                    return true;
+                                }
+                                if l.eq_ignore_ascii_case(t)
+                                    || (l.len() > t.len()
+                                        && l[..t.len()].eq_ignore_ascii_case(t)
+                                        && l.as_bytes()[t.len()] == b'-')
+                                {
+                                    return true;
+                                }
+                                if let Some(suffix) = t.strip_prefix("*-") {
+                                    if l.ends_with(suffix)
+                                        || l.split('-')
+                                            .any(|part| part.eq_ignore_ascii_case(suffix))
+                                    {
+                                        return true;
+                                    }
+                                }
+                            }
+                            return false;
                         }
                     }
                     curr = n.parent;
@@ -506,6 +527,120 @@ pub(crate) fn matches_pseudo_class(
             }
             false
         }
+        s if s.starts_with("dir(") && s.ends_with(')') => {
+            let target_dir = pseudo[4..pseudo.len() - 1].trim();
+            let mut resolved = "ltr";
+            let mut curr = Some(node_id);
+            while let Some(curr_id) = curr {
+                if let Some(n) = doc.get(curr_id) {
+                    if let NodeData::Element(curr_el) = &n.data
+                        && let Some(dir_val) = curr_el.get_attribute("dir")
+                    {
+                        let d = dir_val.trim();
+                        if d.eq_ignore_ascii_case("ltr") {
+                            resolved = "ltr";
+                            break;
+                        } else if d.eq_ignore_ascii_case("rtl") {
+                            resolved = "rtl";
+                            break;
+                        } else if d.eq_ignore_ascii_case("auto") {
+                            resolved = "ltr";
+                            break;
+                        }
+                    }
+                    curr = n.parent;
+                } else {
+                    break;
+                }
+            }
+            target_dir.eq_ignore_ascii_case(resolved)
+        }
         _ => false,
     }
+}
+
+/// Returns whether the given pseudo-class identifier or functional pseudo-class is supported by Mango.
+pub fn is_supported_pseudo_class(name: &str) -> bool {
+    let base = if let Some(idx) = name.find('(') {
+        &name[..idx]
+    } else {
+        name
+    };
+    matches!(
+        base.trim().to_ascii_lowercase().as_str(),
+        "first-child"
+            | "last-child"
+            | "only-child"
+            | "first-of-type"
+            | "last-of-type"
+            | "only-of-type"
+            | "any-link"
+            | "link"
+            | "visited"
+            | "root"
+            | "scope"
+            | "empty"
+            | "target"
+            | "checked"
+            | "indeterminate"
+            | "disabled"
+            | "enabled"
+            | "required"
+            | "optional"
+            | "valid"
+            | "invalid"
+            | "placeholder-shown"
+            | "read-write"
+            | "read-only"
+            | "focus-within"
+            | "focus"
+            | "focus-visible"
+            | "hover"
+            | "active"
+            | "popover-open"
+            | "modal"
+            | "open"
+            | "host"
+            | "host-context"
+            | "nth-child"
+            | "nth-last-child"
+            | "nth-of-type"
+            | "nth-last-of-type"
+            | "not"
+            | "is"
+            | "where"
+            | "has"
+            | "lang"
+            | "dir"
+            | "state"
+            | "defined"
+    )
+}
+
+/// Returns whether the given pseudo-element identifier is supported by Mango.
+pub fn is_supported_pseudo_element(name: &str) -> bool {
+    let base = if let Some(idx) = name.find('(') {
+        &name[..idx]
+    } else {
+        name
+    };
+    matches!(
+        base.trim().to_ascii_lowercase().as_str(),
+        "before"
+            | "after"
+            | "placeholder"
+            | "first-line"
+            | "first-letter"
+            | "selection"
+            | "marker"
+            | "backdrop"
+            | "file-selector-button"
+            | "slotted"
+            | "-webkit-slider-thumb"
+            | "-webkit-slider-runnable-track"
+            | "-webkit-scrollbar"
+            | "-webkit-progress-bar"
+            | "-webkit-progress-value"
+            | "-webkit-meter-bar"
+    )
 }

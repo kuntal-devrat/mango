@@ -60,6 +60,7 @@ impl WebDriverBrowser for BrowserChromeDriver {
         if let Some(browser) = self.browser.as_mut() {
             browser.wait_for_navigation();
         }
+        self.settle_resources(200);
     }
 
     fn current_url(&self) -> String {
@@ -85,8 +86,15 @@ impl WebDriverBrowser for BrowserChromeDriver {
 
     fn eval_js(&mut self, script: &str) -> Result<String, String> {
         self.ensure();
-        let browser = self.browser.as_mut().ok_or("browser not initialised")?;
-        browser.eval_js(script)
+        let res = {
+            let browser = self.browser.as_mut().ok_or("browser not initialised")?;
+            browser.eval_js(script)
+        };
+        if let Some(browser) = self.browser.as_mut() {
+            let _ = browser.tick_js();
+            let _ = browser.flush_pending_layout();
+        }
+        res
     }
 
     fn window_handles(&self) -> Vec<String> {
@@ -132,6 +140,7 @@ impl WebDriverBrowser for BrowserChromeDriver {
 
     fn screenshot(&mut self) -> Result<String, String> {
         self.ensure();
+        self.settle_resources(500);
         let browser = self.browser.as_mut().ok_or("browser not initialised")?;
         let height = window_height();
         let display_list = browser.build_display_list((PAGE_WIDTH, height));
@@ -180,6 +189,38 @@ impl WebDriverBrowser for BrowserChromeDriver {
                 let _ = browser.drain_pending_images();
             }
             std::thread::sleep(Duration::from_millis(1));
+        }
+        let _ = browser.flush_pending_layout();
+    }
+}
+
+impl BrowserChromeDriver {
+    fn settle_resources(&mut self, max_wait_ms: u64) {
+        let Some(browser) = self.browser.as_mut() else {
+            return;
+        };
+        let deadline = std::time::Instant::now() + Duration::from_millis(max_wait_ms);
+        let mut reloaded_image = false;
+        while (browser.has_pending_image_fetches() || browser.has_pending_font_fetches())
+            && std::time::Instant::now() < deadline
+        {
+            let mut progressed = false;
+            if browser.has_pending_image_fetches() && browser.drain_pending_images() {
+                reloaded_image = true;
+                progressed = true;
+            }
+            if browser.flush_pending_layout() {
+                progressed = true;
+            }
+            if !progressed {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let _ = browser.tick_js();
+        if reloaded_image {
+            browser.relayout();
+        } else {
+            let _ = browser.flush_pending_layout();
         }
     }
 }

@@ -1,6 +1,67 @@
 use crate::parser::declarations::gradient::token_to_string;
 use crate::tokenizer::Token;
 use crate::values::{Length, Transform, TransformFunction, Value};
+use lightningcss::properties::transform::{Transform as LcTransform, TransformList};
+use lightningcss::traits::Parse;
+use lightningcss::values::length::{LengthPercentage, LengthValue};
+use lightningcss::values::percentage::{DimensionPercentage, NumberOrPercentage};
+
+fn length_val_to_mango(lv: &LengthValue) -> Length {
+    let (val, unit) = lv.to_unit_value();
+    match unit {
+        "px" => Length::Px(val),
+        "em" => Length::Em(val),
+        "rem" => Length::Rem(val),
+        "ex" => Length::Ex(val),
+        "vw" => Length::Vw(val),
+        "vh" => Length::Vh(val),
+        "vmin" => Length::Vmin(val),
+        "vmax" => Length::Vmax(val),
+        "cqw" => Length::Cqw(val),
+        "cqh" => Length::Cqh(val),
+        "cqi" => Length::Cqi(val),
+        "cqb" => Length::Cqb(val),
+        "cqmin" => Length::Cqmin(val),
+        "cqmax" => Length::Cqmax(val),
+        _ => {
+            if let Some(px) = lv.to_px() {
+                Length::Px(px)
+            } else {
+                Length::Px(val)
+            }
+        }
+    }
+}
+
+fn length_percentage_to_mango(lp: &LengthPercentage) -> Length {
+    match lp {
+        DimensionPercentage::Dimension(d) => length_val_to_mango(d),
+        DimensionPercentage::Percentage(p) => Length::Percent(p.0 * 100.0),
+        DimensionPercentage::Calc(_) => Length::Px(0.0),
+    }
+}
+
+fn length_percentage_to_px(lp: &LengthPercentage) -> f32 {
+    match lp {
+        DimensionPercentage::Dimension(d) => d.to_px().unwrap_or(0.0),
+        DimensionPercentage::Percentage(_) => 0.0,
+        DimensionPercentage::Calc(_) => 0.0,
+    }
+}
+
+fn is_pure_px(lp: &LengthPercentage) -> Option<f32> {
+    match lp {
+        DimensionPercentage::Dimension(LengthValue::Px(px)) => Some(*px),
+        _ => None,
+    }
+}
+
+fn num_or_pct_to_f32(np: &NumberOrPercentage) -> f32 {
+    match np {
+        NumberOrPercentage::Number(n) => *n,
+        NumberOrPercentage::Percentage(p) => p.0,
+    }
+}
 
 /// Tries to parse `transform: func(...) func(...) ...` from the token slice.
 pub fn try_parse_transform_list(tokens: &[Token]) -> Option<Value> {
@@ -38,6 +99,86 @@ pub fn try_parse_transform_list(tokens: &[Token]) -> Option<Value> {
         return None;
     }
 
+    let raw = text.trim();
+
+    // Fast and standard-compliant path using lightningcss
+    if let Ok(list) = TransformList::parse_string(raw) {
+        if !list.0.is_empty() {
+            let mut funcs = Vec::with_capacity(list.0.len());
+            for t in list.0 {
+                let f = match t {
+                    LcTransform::Translate(x, y) => {
+                        if let (Some(px_x), Some(px_y)) = (is_pure_px(&x), is_pure_px(&y)) {
+                            TransformFunction::Translate(px_x, px_y)
+                        } else {
+                            TransformFunction::TranslateLen(
+                                length_percentage_to_mango(&x),
+                                length_percentage_to_mango(&y),
+                            )
+                        }
+                    }
+                    LcTransform::TranslateX(x) => {
+                        if let Some(px) = is_pure_px(&x) {
+                            TransformFunction::TranslateX(px)
+                        } else {
+                            TransformFunction::TranslateXLen(length_percentage_to_mango(&x))
+                        }
+                    }
+                    LcTransform::TranslateY(y) => {
+                        if let Some(px) = is_pure_px(&y) {
+                            TransformFunction::TranslateY(px)
+                        } else {
+                            TransformFunction::TranslateYLen(length_percentage_to_mango(&y))
+                        }
+                    }
+                    LcTransform::TranslateZ(z) => {
+                        TransformFunction::TranslateZ(z.to_px().unwrap_or(0.0))
+                    }
+                    LcTransform::Translate3d(x, y, z) => TransformFunction::Translate3d(
+                        length_percentage_to_px(&x),
+                        length_percentage_to_px(&y),
+                        z.to_px().unwrap_or(0.0),
+                    ),
+                    LcTransform::Rotate(a) => TransformFunction::Rotate(a.to_degrees()),
+                    LcTransform::RotateX(a) => TransformFunction::RotateX(a.to_degrees()),
+                    LcTransform::RotateY(a) => TransformFunction::RotateY(a.to_degrees()),
+                    LcTransform::RotateZ(a) => TransformFunction::RotateZ(a.to_degrees()),
+                    LcTransform::Rotate3d(x, y, z, a) => {
+                        TransformFunction::Rotate3d(x, y, z, a.to_degrees())
+                    }
+                    LcTransform::Scale(x, y) => {
+                        TransformFunction::Scale(num_or_pct_to_f32(&x), num_or_pct_to_f32(&y))
+                    }
+                    LcTransform::ScaleX(x) => TransformFunction::ScaleX(num_or_pct_to_f32(&x)),
+                    LcTransform::ScaleY(y) => TransformFunction::ScaleY(num_or_pct_to_f32(&y)),
+                    LcTransform::ScaleZ(z) => TransformFunction::ScaleZ(num_or_pct_to_f32(&z)),
+                    LcTransform::Scale3d(x, y, z) => TransformFunction::Scale3d(
+                        num_or_pct_to_f32(&x),
+                        num_or_pct_to_f32(&y),
+                        num_or_pct_to_f32(&z),
+                    ),
+                    LcTransform::Skew(ax, ay) => {
+                        TransformFunction::Skew(ax.to_degrees(), ay.to_degrees())
+                    }
+                    LcTransform::SkewX(ax) => TransformFunction::Skew(ax.to_degrees(), 0.0),
+                    LcTransform::SkewY(ay) => TransformFunction::Skew(0.0, ay.to_degrees()),
+                    LcTransform::Perspective(p) => {
+                        TransformFunction::Perspective(p.to_px().unwrap_or(0.0))
+                    }
+                    LcTransform::Matrix(m) => {
+                        TransformFunction::Matrix(m.a, m.b, m.c, m.d, m.e, m.f)
+                    }
+                    LcTransform::Matrix3d(m) => TransformFunction::Matrix3d([
+                        m.m11, m.m12, m.m13, m.m14, m.m21, m.m22, m.m23, m.m24, m.m31, m.m32,
+                        m.m33, m.m34, m.m41, m.m42, m.m43, m.m44,
+                    ]),
+                };
+                funcs.push(f);
+            }
+            return Some(Value::Transform(Transform(funcs)));
+        }
+    }
+
     let mut funcs: Vec<TransformFunction> = Vec::new();
     let raw = text.trim();
     let mut remaining = raw;
@@ -52,22 +193,28 @@ pub fn try_parse_transform_list(tokens: &[Token]) -> Option<Value> {
         let fn_name = remaining[..paren_pos].trim().to_ascii_lowercase();
         let args_start = paren_pos + 1;
         let mut depth = 1;
-        let mut end = args_start;
+        let mut end = None;
         for (i, ch) in remaining[args_start..].char_indices() {
             match ch {
                 '(' => depth += 1,
                 ')' => {
                     depth -= 1;
                     if depth == 0 {
-                        end = args_start + i;
+                        end = Some(args_start + i);
                         break;
                     }
                 }
                 _ => {}
             }
         }
-        let args_str = remaining[args_start..end].trim();
-        remaining = remaining[end + 1..].trim_start_matches(|c: char| c.is_ascii_whitespace());
+        let (args_str, rest) = match end {
+            Some(close_pos) => (
+                remaining[args_start..close_pos].trim(),
+                &remaining[close_pos + 1..],
+            ),
+            None => (remaining[args_start..].trim(), ""),
+        };
+        remaining = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
 
         let parse_num = |s: &str| -> f32 {
             let trimmed = s.trim();

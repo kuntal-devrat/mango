@@ -59,19 +59,23 @@ impl BrowserChrome {
 
         if state == KeyState::Released && button == MouseButton::Left {
             self.scrollbar_dragging = false;
+            let suppress_click = std::mem::take(&mut self.suppress_next_release_click);
 
             let mut link_to_navigate: Option<(String, Option<String>)> = None;
 
             if in_content {
                 let content_x = self.mouse_x - content_x_offset;
                 let content_y = self.mouse_y - HEADER_HEIGHT + self.scroll_y;
-                let hit_link = self
-                    .root_box
-                    .as_ref()
-                    .and_then(|root| {
-                        root.hit_test_link_full(mango_core::Point::new(content_x, content_y))
-                    })
-                    .map(|(s, f)| (s.to_string(), f.map(|frame| frame.to_string())));
+                let hit_link = if suppress_click {
+                    None
+                } else {
+                    self.root_box
+                        .as_ref()
+                        .and_then(|root| {
+                            root.hit_test_link_full(mango_core::Point::new(content_x, content_y))
+                        })
+                        .map(|(s, f)| (s.to_string(), f.map(|frame| frame.to_string())))
+                };
                 let hit_node = self
                     .root_box
                     .as_ref()
@@ -102,7 +106,9 @@ impl BrowserChrome {
                 } else if let Some(node_id) = hit_node {
                     self.fire_dom_event(node_id, "pointerup");
                     self.fire_dom_event(node_id, "mouseup");
-                    self.fire_dom_event(node_id, "click");
+                    if !suppress_click {
+                        self.fire_dom_event(node_id, "click");
+                    }
                 }
             }
 
@@ -134,6 +140,7 @@ impl BrowserChrome {
         if state != KeyState::Pressed {
             return;
         }
+        self.suppress_next_release_click = false;
 
         // Find-in-Page bar hit testing
         if button == MouseButton::Left && self.find_in_page.active {
@@ -553,21 +560,18 @@ impl BrowserChrome {
                 // Check if clicked inside a <button> or input-wrapping container
                 let pt = mango_core::Point::new(content_x, content_y);
                 if let Some(hit_nid) = self.root_box.as_ref().and_then(|r| r.hit_test(pt)) {
-                    let doc = self.active_document();
-                    // 1. Ancestor <button>
-                    if let Some(btn_id) = find_ancestor_button(&doc, hit_nid) {
-                        self.fire_dom_event(btn_id, "click");
-                        if let Some(ref mut rt) = self.js_runtime
-                            && let Some(onclick) = rt.get_node_attribute(btn_id, "onclick")
-                        {
-                            let _ = rt.execute_script(&onclick);
-                        }
-                        self.submit_form(btn_id);
-                        return;
+                    enum ClickAction {
+                        Button(mango_html::NodeId),
+                        Input(mango_layout::FormControlHit),
+                        None,
                     }
-                    // 2. Associated input / textarea (e.g. search box wrapper, icon, or label)
-                    if let Some(nested_input) = find_associated_input_control(&doc, hit_nid) {
-                        if let Some(inode) = doc.get(nested_input)
+                    let action = {
+                        let doc = self.document_view();
+                        if let Some(btn_id) = find_ancestor_button(&doc, hit_nid) {
+                            ClickAction::Button(btn_id)
+                        } else if let Some(nested_input) =
+                            find_associated_input_control(&doc, hit_nid)
+                            && let Some(inode) = doc.get(nested_input)
                             && let mango_html::dom::NodeData::Element(el) = &inode.data
                         {
                             let t_type = el
@@ -589,7 +593,7 @@ impl BrowserChrome {
                                         String::new()
                                     }
                                 });
-                            self.handle_form_control_click(mango_layout::FormControlHit {
+                            ClickAction::Input(mango_layout::FormControlHit {
                                 node_id: Some(nested_input),
                                 tag_name: el.tag_name.to_ascii_lowercase(),
                                 form_type: t_type,
@@ -601,9 +605,28 @@ impl BrowserChrome {
                                     el.get_attribute("checked").is_some()
                                 },
                                 click_offset_x: 0.0,
-                            });
+                            })
+                        } else {
+                            ClickAction::None
+                        }
+                    };
+                    match action {
+                        ClickAction::Button(btn_id) => {
+                            self.suppress_next_release_click = true;
+                            self.fire_dom_event(btn_id, "click");
+                            if let Some(ref mut rt) = self.js_runtime
+                                && let Some(onclick) = rt.get_node_attribute(btn_id, "onclick")
+                            {
+                                let _ = rt.execute_script(&onclick);
+                            }
+                            self.submit_form(btn_id);
                             return;
                         }
+                        ClickAction::Input(form_hit) => {
+                            self.handle_form_control_click(form_hit);
+                            return;
+                        }
+                        ClickAction::None => {}
                     }
                 }
 

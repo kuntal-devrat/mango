@@ -212,12 +212,6 @@ impl<K: std::hash::Hash + Eq + Clone> BoundedImageStore<K> {
         self.nodes[idx].as_ref().map(|n| &n.image)
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&K, &DecodedImage)> {
-        self.nodes
-            .iter()
-            .filter_map(|opt| opt.as_ref().map(|n| (&n.key, &n.image)))
-    }
-
     pub(crate) fn clear(&mut self) {
         self.map.clear();
         self.nodes.clear();
@@ -345,6 +339,16 @@ pub fn decode_image_async(key: String, bytes: Vec<u8>) {
     }
 
     render_image_pool().spawn(move || {
+        struct InFlightGuard(String);
+        impl Drop for InFlightGuard {
+            fn drop(&mut self) {
+                if let Ok(mut in_flight) = in_flight_set().lock() {
+                    in_flight.remove(&self.0);
+                }
+            }
+        }
+        let _guard = InFlightGuard(key.clone());
+
         if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
             if let Some(anim) = decode_animated_gif(&bytes) {
                 if anim.frames.len() > 1 {
@@ -358,9 +362,6 @@ pub fn decode_image_async(key: String, bytes: Vec<u8>) {
             }
         } else if let Some(decoded) = decode_image_bytes(&bytes) {
             cache_image(&key, decoded);
-        }
-        if let Ok(mut in_flight) = in_flight_set().lock() {
-            in_flight.remove(&key);
         }
     });
 }
@@ -402,13 +403,6 @@ pub fn get_cached_image(key: &str) -> Option<DecodedImage> {
         .unwrap_or(key);
     if let Some(img) = cache.get(clean_key) {
         return Some(img.clone());
-    }
-    if key.starts_with('/') {
-        for (k, img) in cache.iter() {
-            if k.ends_with(key) {
-                return Some(img.clone());
-            }
-        }
     }
     None
 }

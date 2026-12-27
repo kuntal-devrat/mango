@@ -15,7 +15,9 @@ pub mod scroll;
 pub mod types;
 pub mod worker;
 
-pub use incremental::{IncrementalRendererState, canvas_background_color, emit_frame};
+pub use incremental::{
+    IncrementalRendererState, canvas_background_color, emit_animation_frame, emit_frame,
+};
 pub use script::run_single_script;
 pub use scroll::*;
 pub use types::{

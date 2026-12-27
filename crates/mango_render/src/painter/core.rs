@@ -13,6 +13,7 @@ use crate::painter::borders::{draw_border_image, paint_border};
 use crate::painter::effects::{apply_filter_to_rect, restore_outside_clip_path, snapshot_rect};
 use crate::painter::image::blit_image;
 use crate::painter::shadows::{paint_box_shadow, paint_text_shadow};
+use crate::painter::shape_mask::{ShapeMaskLayer, paint_styled_border, restore_outside_shape_mask};
 use crate::painter::shapes::{
     RoundedClipSnapshot, draw_line_segment, fill_gradient, fill_rounded_rect, intersect_rect,
     restore_outside_rounded_corners, snapshot_corners,
@@ -84,6 +85,24 @@ pub fn paint_with_transform_and_clip(
     clip_rect: Rect,
     initial_transform: [f32; 6],
 ) {
+    paint_commands_with_transform_and_clip(
+        display_list.as_slice(),
+        buffer,
+        buf_width,
+        buf_height,
+        clip_rect,
+        initial_transform,
+    );
+}
+
+fn paint_commands_with_transform_and_clip(
+    commands: &[DisplayCommand],
+    buffer: &mut [u32],
+    buf_width: u32,
+    buf_height: u32,
+    clip_rect: Rect,
+    initial_transform: [f32; 6],
+) {
     let surface_clip = Rect::new(0.0, 0.0, buf_width as f32, buf_height as f32);
     let default_clip = intersect_rect(surface_clip, clip_rect);
     if default_clip.width() <= 0.0 || default_clip.height() <= 0.0 {
@@ -104,8 +123,13 @@ pub fn paint_with_transform_and_clip(
     let mut clip_path_stack: smallvec::SmallVec<
         [(mango_css::values::ClipPath, Rect, Vec<u32>); 2],
     > = smallvec::SmallVec::new();
+    let mut shape_mask_stack: smallvec::SmallVec<[Option<ShapeMaskLayer>; 2]> =
+        smallvec::SmallVec::new();
 
-    for command in display_list.iter() {
+    let mut cmd_idx = 0usize;
+    while cmd_idx < commands.len() {
+        let command = &commands[cmd_idx];
+        cmd_idx += 1;
         let active_clip = clip_stack.last().copied().unwrap_or(default_clip);
         let transform = transform_stack.last().copied().unwrap_or(IDENTITY);
         let active_blend = blend_mode_stack
@@ -571,6 +595,73 @@ pub fn paint_with_transform_and_clip(
                     );
                 }
             }
+            DisplayCommand::DrawStyledBorder {
+                geometry,
+                side_colors,
+                ..
+            } => {
+                paint_styled_border(
+                    buffer,
+                    buf_width,
+                    buf_height,
+                    geometry,
+                    *side_colors,
+                    active_clip,
+                    transform,
+                );
+            }
+            DisplayCommand::PushShapeMask { geometry, mode } => {
+                let raw_bounds = geometry.mask_bounds();
+                let eff_bounds = if is_identity(transform) {
+                    raw_bounds
+                } else {
+                    transformed_bounds(&raw_bounds, transform)
+                };
+                let ox = (eff_bounds.x().floor() as i32)
+                    .max(active_clip.x().floor() as i32)
+                    .max(0) as usize;
+                let oy = (eff_bounds.y().floor() as i32)
+                    .max(active_clip.y().floor() as i32)
+                    .max(0) as usize;
+                let ex = ((eff_bounds.right().ceil() as i32)
+                    .min(active_clip.right().ceil() as i32)
+                    .min(buf_width as i32))
+                .max(0) as usize;
+                let ey = ((eff_bounds.bottom().ceil() as i32)
+                    .min(active_clip.bottom().ceil() as i32)
+                    .min(buf_height as i32))
+                .max(0) as usize;
+                if ex > ox && ey > oy {
+                    let mw = ex - ox;
+                    let mh = ey - oy;
+                    let bw = buf_width as usize;
+                    let mut snapshot = Vec::with_capacity(mw * mh);
+                    for py_i in oy..ey {
+                        let start_idx = py_i * bw + ox;
+                        snapshot.extend_from_slice(&buffer[start_idx..start_idx + mw]);
+                    }
+                    clip_stack.push(Rect::new(ox as f32, oy as f32, mw as f32, mh as f32));
+                    shape_mask_stack.push(Some(ShapeMaskLayer {
+                        ox,
+                        oy,
+                        width: mw,
+                        height: mh,
+                        snapshot,
+                        geometry: geometry.clone(),
+                        mode: mode.clone(),
+                        transform,
+                    }));
+                } else {
+                    clip_stack.push(Rect::new(0.0, 0.0, 0.0, 0.0));
+                    shape_mask_stack.push(None);
+                }
+            }
+            DisplayCommand::PopShapeMask => {
+                let prev_clip = clip_stack.pop().unwrap_or(active_clip);
+                if let Some(Some(layer)) = shape_mask_stack.pop() {
+                    restore_outside_shape_mask(buffer, buf_width, buf_height, &layer, prev_clip);
+                }
+            }
             DisplayCommand::DrawBorderImage {
                 rect,
                 pixels,
@@ -648,7 +739,57 @@ pub fn paint_with_transform_and_clip(
                     active_clip,
                 );
             }
+            DisplayCommand::DrawTextClipped {
+                text,
+                x,
+                y,
+                bg_rect,
+                bg_commands,
+                fg_color,
+                font_size,
+                weight,
+                family,
+                style,
+                decoration: _,
+                letter_spacing,
+            } => {
+                let (eff_x, eff_y) = if is_identity(transform) {
+                    (*x, *y)
+                } else if let Some((tx, ty)) = is_pure_translation(transform) {
+                    (*x + tx, *y + ty)
+                } else {
+                    apply_matrix(transform, *x, *y)
+                };
+                let eff_rect = if is_identity(transform) {
+                    *bg_rect
+                } else if let Some((tx, ty)) = is_pure_translation(transform) {
+                    Rect::new(
+                        bg_rect.x() + tx,
+                        bg_rect.y() + ty,
+                        bg_rect.width(),
+                        bg_rect.height(),
+                    )
+                } else {
+                    transformed_bounds(bg_rect, transform)
+                };
+                crate::painter::text::paint_text_clipped(
+                    buffer,
+                    buf_width,
+                    buf_height,
+                    text,
+                    eff_x,
+                    eff_y,
+                    eff_rect,
+                    bg_commands,
+                    *fg_color,
+                    *font_size,
+                    *weight,
+                    *family,
+                    *style,
+                    *letter_spacing,
+                    active_clip,
+                );
+            }
         }
     }
 }
-

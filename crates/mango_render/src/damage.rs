@@ -65,7 +65,13 @@ impl DamageRegion {
     /// Ignores rectangles with zero or negative dimensions. If adding the rectangle
     /// causes the count to exceed [`MAX_DAMAGE_RECTS`], the region is coalesced.
     pub fn add_rect(&mut self, rect: Rect) {
-        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        if !rect.x().is_finite()
+            || !rect.y().is_finite()
+            || !rect.width().is_finite()
+            || !rect.height().is_finite()
+            || rect.width() <= 0.0
+            || rect.height() <= 0.0
+        {
             return;
         }
 

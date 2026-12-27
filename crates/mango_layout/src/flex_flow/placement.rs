@@ -1,6 +1,8 @@
 use mango_core::Rect;
 use mango_css::computed::ComputedStyle;
-use mango_css::values::{AlignItems, AlignSelf, BoxSizing, Length, Position, WritingMode};
+use mango_css::values::{
+    AlignItems, BoxSizing, Direction, FlexWrap, Length, Position, WritingMode,
+};
 
 use crate::box_tree::LayoutBox;
 use crate::dimensions::Dimensions;
@@ -92,31 +94,7 @@ pub fn position_flex_items_on_line(params: LinePlacementParams) {
         let child = &mut container.children[m.index];
         let child_style = child.style_arc();
 
-        let item_align = match child_style.align_self() {
-            AlignSelf::Auto => style.align_items(),
-            AlignSelf::Normal | AlignSelf::Stretch => AlignItems::Stretch,
-            AlignSelf::FlexStart | AlignSelf::Start => AlignItems::FlexStart,
-            AlignSelf::FlexEnd | AlignSelf::End => AlignItems::FlexEnd,
-            AlignSelf::Center => AlignItems::Center,
-            AlignSelf::Baseline => AlignItems::Baseline,
-            AlignSelf::LastBaseline => AlignItems::LastBaseline,
-            AlignSelf::SelfStart => AlignItems::SelfStart,
-            AlignSelf::SelfEnd => AlignItems::SelfEnd,
-            AlignSelf::SafeCenter => AlignItems::SafeCenter,
-            AlignSelf::SafeFlexStart => AlignItems::SafeFlexStart,
-            AlignSelf::SafeFlexEnd => AlignItems::SafeFlexEnd,
-            AlignSelf::SafeStart => AlignItems::SafeStart,
-            AlignSelf::SafeEnd => AlignItems::SafeEnd,
-            AlignSelf::SafeSelfStart => AlignItems::SafeSelfStart,
-            AlignSelf::SafeSelfEnd => AlignItems::SafeSelfEnd,
-            AlignSelf::UnsafeCenter => AlignItems::UnsafeCenter,
-            AlignSelf::UnsafeFlexStart => AlignItems::UnsafeFlexStart,
-            AlignSelf::UnsafeFlexEnd => AlignItems::UnsafeFlexEnd,
-            AlignSelf::UnsafeStart => AlignItems::UnsafeStart,
-            AlignSelf::UnsafeEnd => AlignItems::UnsafeEnd,
-            AlignSelf::UnsafeSelfStart => AlignItems::UnsafeSelfStart,
-            AlignSelf::UnsafeSelfEnd => AlignItems::UnsafeSelfEnd,
-        };
+        let item_align = super::cross::resolve_item_align(&child_style, style);
 
         let is_child_cross_auto = if is_row {
             child_style.height == Length::Auto
@@ -232,8 +210,10 @@ pub fn position_flex_items_on_line(params: LinePlacementParams) {
                 - (item_cross + m.pad_cross + m.border_cross + m.margin_cross))
                 .max(0.0);
             if is_row {
-                let is_top_auto = !child.trimmed_margins.top && child_style.margin_top == Length::Auto;
-                let is_bottom_auto = !child.trimmed_margins.bottom && child_style.margin_bottom == Length::Auto;
+                let is_top_auto =
+                    !child.trimmed_margins.top && child_style.margin_top == Length::Auto;
+                let is_bottom_auto =
+                    !child.trimmed_margins.bottom && child_style.margin_bottom == Length::Auto;
                 if is_top_auto && is_bottom_auto {
                     child.dimensions.margin.top = free_cross / 2.0;
                     child.dimensions.margin.bottom = free_cross / 2.0;
@@ -243,8 +223,10 @@ pub fn position_flex_items_on_line(params: LinePlacementParams) {
                     child.dimensions.margin.bottom = free_cross;
                 }
             } else {
-                let is_left_auto = !child.trimmed_margins.left && child_style.margin_left == Length::Auto;
-                let is_right_auto = !child.trimmed_margins.right && child_style.margin_right == Length::Auto;
+                let is_left_auto =
+                    !child.trimmed_margins.left && child_style.margin_left == Length::Auto;
+                let is_right_auto =
+                    !child.trimmed_margins.right && child_style.margin_right == Length::Auto;
                 if is_left_auto && is_right_auto {
                     child.dimensions.margin.left = free_cross / 2.0;
                     child.dimensions.margin.right = free_cross / 2.0;
@@ -255,44 +237,70 @@ pub fn position_flex_items_on_line(params: LinePlacementParams) {
                 }
             }
         } else {
-            let is_cross_reversed = if is_row {
-                if style.writing_mode.is_vertical() {
-                    (style.direction == mango_css::values::Direction::Rtl)
-                        ^ (style.flex_wrap() == mango_css::values::FlexWrap::WrapReverse)
-                } else {
-                    style.flex_wrap() == mango_css::values::FlexWrap::WrapReverse
-                }
+            let wrap_rev = matches!(
+                style.flex_wrap(),
+                FlexWrap::WrapReverse | FlexWrap::WrapReverseBalance
+            );
+            let phys_cross_reversed = if is_row {
+                style.writing_mode.is_vertical() && style.direction == Direction::Rtl
             } else if style.writing_mode.is_vertical() {
                 matches!(
                     style.writing_mode,
                     WritingMode::VerticalRl | WritingMode::SidewaysRl
-                ) ^ (style.flex_wrap() == mango_css::values::FlexWrap::WrapReverse)
+                )
             } else {
-                (style.direction == mango_css::values::Direction::Rtl)
-                    ^ (style.flex_wrap() == mango_css::values::FlexWrap::WrapReverse)
+                style.direction == Direction::Rtl
+            };
+            let is_cross_reversed = phys_cross_reversed ^ wrap_rev;
+            let self_cross_reversed = if is_row {
+                child_style.writing_mode.is_vertical() && child_style.direction == Direction::Rtl
+            } else if child_style.writing_mode.is_vertical() {
+                matches!(
+                    child_style.writing_mode,
+                    WritingMode::VerticalRl | WritingMode::SidewaysRl
+                )
+            } else {
+                child_style.direction == Direction::Rtl
             };
             let free =
                 line_cross_size - (item_cross + m.pad_cross + m.border_cross + m.margin_cross);
+            let safe_clamp = |off: f32, rev: bool| -> f32 {
+                if free < 0.0 {
+                    if rev { free } else { 0.0 }
+                } else {
+                    off
+                }
+            };
+            let align_start = |rev: bool, safe: bool| -> f32 {
+                let off = if rev { free } else { 0.0 };
+                if safe { safe_clamp(off, rev) } else { off }
+            };
+            let align_end = |rev: bool, safe: bool| -> f32 {
+                let off = if rev { 0.0 } else { free };
+                if safe { safe_clamp(off, rev) } else { off }
+            };
             cross_offset = match item_align {
-                AlignItems::Normal
-                | AlignItems::FlexStart
-                | AlignItems::Start
-                | AlignItems::SelfStart
-                | AlignItems::Stretch
-                | AlignItems::SafeFlexStart
-                | AlignItems::SafeStart
-                | AlignItems::SafeSelfStart
-                | AlignItems::UnsafeFlexStart
-                | AlignItems::UnsafeStart
-                | AlignItems::UnsafeSelfStart => {
+                AlignItems::Normal | AlignItems::Stretch => {
                     if is_cross_reversed {
                         free
                     } else {
                         0.0
                     }
                 }
+                AlignItems::FlexStart | AlignItems::UnsafeFlexStart => {
+                    align_start(is_cross_reversed, false)
+                }
+                AlignItems::SafeFlexStart => align_start(is_cross_reversed, true),
+                AlignItems::Start | AlignItems::UnsafeStart => {
+                    align_start(phys_cross_reversed, false)
+                }
+                AlignItems::SafeStart => align_start(phys_cross_reversed, true),
+                AlignItems::SelfStart | AlignItems::UnsafeSelfStart => {
+                    align_start(self_cross_reversed, false)
+                }
+                AlignItems::SafeSelfStart => align_start(self_cross_reversed, true),
                 AlignItems::Baseline => {
-                    if is_row && line_baseline_ascent > 0.0 {
+                    if line_baseline_ascent > 0.0 {
                         let base_offset = (line_baseline_ascent - m.baseline_ascent).max(0.0);
                         if is_cross_reversed {
                             let group_free = (line_cross_size - line_baseline_cross).max(0.0);
@@ -300,14 +308,14 @@ pub fn position_flex_items_on_line(params: LinePlacementParams) {
                         } else {
                             base_offset
                         }
-                    } else if is_cross_reversed && is_row {
+                    } else if is_cross_reversed {
                         free
                     } else {
                         0.0
                     }
                 }
                 AlignItems::LastBaseline => {
-                    if is_row && line_last_baseline_ascent > 0.0 {
+                    if line_last_baseline_ascent > 0.0 {
                         let base_offset =
                             (line_last_baseline_ascent - m.last_baseline_ascent).max(0.0);
                         if !is_cross_reversed {
@@ -322,31 +330,20 @@ pub fn position_flex_items_on_line(params: LinePlacementParams) {
                         free
                     }
                 }
-                AlignItems::FlexEnd
-                | AlignItems::End
-                | AlignItems::SelfEnd
-                | AlignItems::SafeFlexEnd
-                | AlignItems::SafeEnd
-                | AlignItems::SafeSelfEnd
-                | AlignItems::UnsafeFlexEnd
-                | AlignItems::UnsafeEnd
-                | AlignItems::UnsafeSelfEnd => {
-                    let off = if is_cross_reversed { 0.0 } else { free };
-                    if matches!(
-                        item_align,
-                        AlignItems::SafeFlexEnd | AlignItems::SafeEnd | AlignItems::SafeSelfEnd
-                    ) {
-                        off.max(0.0)
-                    } else {
-                        off
-                    }
+                AlignItems::FlexEnd | AlignItems::UnsafeFlexEnd => {
+                    align_end(is_cross_reversed, false)
                 }
-                AlignItems::Center
-                | AlignItems::SafeCenter
-                | AlignItems::UnsafeCenter => {
+                AlignItems::SafeFlexEnd => align_end(is_cross_reversed, true),
+                AlignItems::End | AlignItems::UnsafeEnd => align_end(phys_cross_reversed, false),
+                AlignItems::SafeEnd => align_end(phys_cross_reversed, true),
+                AlignItems::SelfEnd | AlignItems::UnsafeSelfEnd => {
+                    align_end(self_cross_reversed, false)
+                }
+                AlignItems::SafeSelfEnd => align_end(self_cross_reversed, true),
+                AlignItems::Center | AlignItems::SafeCenter | AlignItems::UnsafeCenter => {
                     let off = free / 2.0;
                     if item_align == AlignItems::SafeCenter {
-                        off.max(0.0)
+                        safe_clamp(off, is_cross_reversed)
                     } else {
                         off
                     }

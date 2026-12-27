@@ -300,6 +300,9 @@
     };
 
     CSSNestedDeclarations.prototype._serialize = function() {
+        if (this._style && this._style.cssText !== undefined) {
+            return this._style.cssText;
+        }
         var parts = [];
         var props = this._style._props || {};
         for (var k in props) {
@@ -361,14 +364,19 @@
 
     CSSStyleRule.prototype._serialize = function() {
         var sel = _normalizeNestedSelector(this._selectorText, this.parentRule);
-        var parts = [];
-        var props = this._style._props || {};
-        for (var k in props) {
-            if (Object.prototype.hasOwnProperty.call(props, k) && props[k] !== undefined && props[k] !== "") {
-                parts.push(k + ': ' + props[k] + ';');
+        var declsText = "";
+        if (this._style && typeof this._style === 'object' && this._style.cssText !== undefined) {
+            declsText = this._style.cssText;
+        } else {
+            var parts = [];
+            var props = this._style._props || {};
+            for (var k in props) {
+                if (Object.prototype.hasOwnProperty.call(props, k) && props[k] !== undefined && props[k] !== "") {
+                    parts.push(k + ': ' + props[k] + ';');
+                }
             }
+            declsText = parts.join(' ');
         }
-        var declsText = parts.join(' ');
         var inner = [];
         if (declsText) inner.push(declsText);
         if (this._rules && this._rules.length > 0) {

@@ -213,15 +213,10 @@
             enumerable: false,
         });
     }
-    globalThis.Document.prototype.createCDATASection = function(data) {
-        var DomEx = (globalThis && globalThis.DOMException) ? globalThis.DOMException : (typeof DOMException !== 'undefined' ? DOMException : Error);
-        if (!this._isXml && this.contentType === 'text/html') {
-            throw new DomEx("The operation is not supported.", "NotSupportedError");
-        }
-        var str = String(data);
-        if (str.indexOf("]]>") !== -1) {
-            throw new DomEx("String contains invalid characters", "InvalidCharacterError");
-        }
+    // Low-level CDATA node creation, shared with Text.splitText: splitting a
+    // CDATA section creates one directly and is allowed even when its document
+    // is HTML (where the createCDATASection() API itself must throw).
+    function _makeCDATASectionNode(doc, str) {
         var s = (typeof _origCTN === 'function' && typeof _wrapElement === 'function')
             ? _wrapElement(_origCTN(str))
             : Object.create(globalThis.CDATASection ? globalThis.CDATASection.prototype : (globalThis.Text ? globalThis.Text.prototype : Object.prototype));
@@ -232,12 +227,25 @@
             s.nodeType = 4;
             s._nodeName = "#cdata-section";
             s.nodeName = "#cdata-section";
-            s.ownerDocument = this;
-            s._ownerDocument = this;
+            s.ownerDocument = doc;
+            s._ownerDocument = doc;
             s.data = str;
             s._data = str;
         }
         return s;
+    }
+    globalThis._makeCDATASectionNode = _makeCDATASectionNode;
+
+    globalThis.Document.prototype.createCDATASection = function(data) {
+        var DomEx = (globalThis && globalThis.DOMException) ? globalThis.DOMException : (typeof DOMException !== 'undefined' ? DOMException : Error);
+        if (!this._isXml && this.contentType === 'text/html') {
+            throw new DomEx("The operation is not supported.", "NotSupportedError");
+        }
+        var str = String(data);
+        if (str.indexOf("]]>") !== -1) {
+            throw new DomEx("String contains invalid characters", "InvalidCharacterError");
+        }
+        return _makeCDATASectionNode(this, str);
     };
     Object.defineProperty(globalThis.Document.prototype, 'URL', {
         get: function() {
@@ -286,14 +294,18 @@
     _bodyProxiedEvents.forEach(function(evt) {
         var desc = {
             get: function() {
-                var doc = this.ownerDocument;
-                var win = doc ? doc.defaultView : null;
-                return win ? win[evt] : null;
+                var doc = this.ownerDocument || (typeof document !== 'undefined' ? document : null);
+                var win = (doc && doc.defaultView) ? doc.defaultView : (typeof globalThis.window !== 'undefined' ? globalThis.window : globalThis);
+                if (win && win[evt] !== undefined) {
+                    return win[evt];
+                }
+                return null;
             },
             set: function(fn) {
-                var doc = this.ownerDocument;
-                var win = doc ? doc.defaultView : null;
-                if (win) { win[evt] = fn; }
+                var doc = this.ownerDocument || (typeof document !== 'undefined' ? document : null);
+                var win = (doc && doc.defaultView) ? doc.defaultView : (typeof globalThis.window !== 'undefined' ? globalThis.window : globalThis);
+                var val = (typeof fn === 'function' || fn === null) ? fn : null;
+                if (win) { win[evt] = val; }
             },
             configurable: true,
             enumerable: true
@@ -306,6 +318,95 @@
         }
     });
     if (globalThis.HTMLIFrameElement && globalThis.HTMLIFrameElement.prototype) {
+        Object.defineProperty(globalThis.HTMLIFrameElement.prototype, 'src', {
+            get: function() {
+                var raw = (this.getAttributeNS ? this.getAttributeNS(null, 'src') : (this.getAttribute ? this.getAttribute('src') : '')) || '';
+                if (!raw) return '';
+                var base = (this.ownerDocument && this.ownerDocument.baseURI)
+                    || (typeof document !== 'undefined' && document.baseURI)
+                    || (typeof window !== 'undefined' && window.location && window.location.href ? window.location.href : 'about:blank');
+                try { return (new URL(raw, base)).href; } catch(e) { return raw; }
+            },
+            set: function(val) {
+                var prevRaw = this.getAttribute ? (this.getAttribute('src') || '') : '';
+                var s = String(val);
+                if (this.setAttribute) this.setAttribute('src', s);
+                var base = (this.ownerDocument && this.ownerDocument.baseURI)
+                    || (typeof window !== 'undefined' && window.location && window.location.href ? window.location.href : 'about:blank');
+                var newRegKey = s;
+                try { if (newRegKey && !/^[a-zA-Z]+:/.test(newRegKey)) newRegKey = new URL(newRegKey, base).href; } catch(e) {}
+                var parentHref = (typeof globalThis.location !== 'undefined' && globalThis.location.href) ? globalThis.location.href : '';
+                var parentOrg = (typeof globalThis._mangoOriginOfUrl === 'function') ? globalThis._mangoOriginOfUrl(parentHref) : null;
+                var newOrg = (typeof globalThis._mangoOriginOfUrl === 'function') ? globalThis._mangoOriginOfUrl(newRegKey, base) : null;
+                var sameOrig = !!(parentOrg && newOrg && typeof globalThis._mangoOriginsEqual === 'function' && globalThis._mangoOriginsEqual(parentOrg, newOrg));
+                if (sameOrig && this._lastSubframeHtml && typeof globalThis._mangoRegisterSubframeHtml === 'function') {
+                    globalThis._mangoRegisterSubframeHtml(newRegKey, this._lastSubframeHtml);
+                    if (typeof globalThis._mangoRegisterSubframePolicy === 'function') {
+                        globalThis._mangoRegisterSubframePolicy(newRegKey, this._lastSubframePolicy !== undefined ? this._lastSubframePolicy : null);
+                    }
+                } else {
+                    this._lastSubframeHtml = null;
+                    this._lastSubframePolicy = null;
+                    if (newRegKey && typeof globalThis._mangoRegisterSubframePolicy === 'function') {
+                        globalThis._mangoRegisterSubframePolicy(newRegKey, null);
+                    }
+                    if (newRegKey && typeof globalThis._mangoRegisterSubframeHtml === 'function') {
+                        globalThis._mangoRegisterSubframeHtml(newRegKey, '<!doctype html><html><head></head><body></body></html>');
+                    }
+                    if (typeof globalThis._mangoMarkDomDirty === 'function') {
+                        globalThis._mangoMarkDomDirty();
+                    }
+                    if (typeof globalThis._mangoNotifyObservers === 'function') {
+                        globalThis._mangoNotifyObservers();
+                    }
+                }
+                this._contentDocument = null;
+                var self = this;
+                if (self.isConnected && typeof _triggerFrameLoad === 'function') {
+                    setTimeout(function() { _triggerFrameLoad(self); }, sameOrig ? 0 : 16);
+                }
+            },
+            configurable: true,
+            enumerable: true
+        });
+        Object.defineProperty(globalThis.HTMLIFrameElement.prototype, 'srcdoc', {
+            get: function() { return this.getAttribute ? (this.getAttribute('srcdoc') || '') : ''; },
+            set: function(val) {
+                var s = String(val);
+                if (this.setAttribute) this.setAttribute('srcdoc', s);
+                this._contentDocument = null;
+                var self = this;
+                if (self.isConnected && typeof _triggerFrameLoad === 'function') {
+                    setTimeout(function() { _triggerFrameLoad(self); }, 0);
+                }
+            },
+            configurable: true,
+            enumerable: true
+        });
+        Object.defineProperty(globalThis.HTMLIFrameElement.prototype, 'name', {
+            get: function() { return this.getAttribute ? (this.getAttribute('name') || '') : ''; },
+            set: function(val) { if (this.setAttribute) this.setAttribute('name', String(val)); },
+            configurable: true,
+            enumerable: true
+        });
+        Object.defineProperty(globalThis.HTMLIFrameElement.prototype, 'width', {
+            get: function() { return this.getAttribute ? (this.getAttribute('width') || '') : ''; },
+            set: function(val) { if (this.setAttribute) this.setAttribute('width', String(val)); },
+            configurable: true,
+            enumerable: true
+        });
+        Object.defineProperty(globalThis.HTMLIFrameElement.prototype, 'height', {
+            get: function() { return this.getAttribute ? (this.getAttribute('height') || '') : ''; },
+            set: function(val) { if (this.setAttribute) this.setAttribute('height', String(val)); },
+            configurable: true,
+            enumerable: true
+        });
+        Object.defineProperty(globalThis.HTMLIFrameElement.prototype, 'frameBorder', {
+            get: function() { return this.getAttribute ? (this.getAttribute('frameborder') || '') : ''; },
+            set: function(val) { if (this.setAttribute) this.setAttribute('frameborder', String(val)); },
+            configurable: true,
+            enumerable: true
+        });
         Object.defineProperty(globalThis.HTMLIFrameElement.prototype, 'contentWindow', {
             get: function() { return (typeof _getIframeContentWindow === 'function') ? _getIframeContentWindow(this) : (this._contentWindow || null); },
             configurable: true,
@@ -319,6 +420,9 @@
         globalThis.HTMLIFrameElement.prototype.getSVGDocument = function() {
             return this.contentDocument || null;
         };
+        if (typeof globalThis._defineAttrTokenListProp === 'function') {
+            globalThis._defineAttrTokenListProp(globalThis.HTMLIFrameElement.prototype, 'sandbox', 'sandbox', '_sandbox');
+        }
     }
     if (globalThis.HTMLObjectElement && globalThis.HTMLObjectElement.prototype) {
         Object.defineProperty(globalThis.HTMLObjectElement.prototype, 'contentDocument', {

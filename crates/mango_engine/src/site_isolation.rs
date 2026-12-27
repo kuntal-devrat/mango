@@ -279,7 +279,7 @@ impl ProcessPool {
 
     /// Terminates an isolated renderer process (e.g. tab closed or crash).
     pub fn terminate_process(&mut self, pid: ProcessId) {
-        if let Some(proc) = self.processes.get_mut(&pid) {
+        if let Some(mut proc) = self.processes.remove(&pid) {
             proc.status = ProcessStatus::Terminated;
             proc.ipc_endpoint.close();
             self.site_to_process.remove(&proc.site);

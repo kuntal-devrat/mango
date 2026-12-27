@@ -11,7 +11,15 @@ winit.workspace = true
 softbuffer.workspace = true
 arboard.workspace = true
 log.workspace = true
-wgpu.workspace = true
-pollster.workspace = true
-bytemuck.workspace = true
+wgpu = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+bytemuck = { workspace = true, optional = true }
 libc.workspace = true
+
+[features]
+default = ["gpu"]
+gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
+
+[[test]]
+name = "test_shader"
+required-features = ["gpu"]

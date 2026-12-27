@@ -28,7 +28,7 @@ use mango_layout::box_tree::LayoutBox;
 use mango_platform::input::{KeyState, MouseButton};
 use mango_render::painter::paint;
 
-#[cfg(not(target_env = "msvc"))]
+#[cfg(all(feature = "mimalloc", not(target_env = "msvc")))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
@@ -73,10 +73,26 @@ fn main() {
     let mut wait_sec: u64 = 0;
 
     let mut remote_debugging_port = None;
+    let mut webdriver_port = None;
 
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
+            arg if arg.starts_with("--webdriver=") => {
+                if let Ok(port) = arg["--webdriver=".len()..].parse::<u16>() {
+                    webdriver_port = Some(port);
+                }
+                i += 1;
+            }
+            "--webdriver" => {
+                if i + 1 < args.len()
+                    && let Ok(port) = args[i + 1].parse::<u16>()
+                {
+                    webdriver_port = Some(port);
+                    i += 1;
+                }
+                i += 1;
+            }
             arg if arg.starts_with("--remote-debugging-port=") => {
                 if let Ok(port) = arg["--remote-debugging-port=".len()..].parse::<u16>() {
                     remote_debugging_port = Some(port);
@@ -181,6 +197,14 @@ fn main() {
         }
     }
 
+    if let Some(port) = webdriver_port {
+        unsafe {
+            std::env::set_var("MANGO_WEBDRIVER_MODE", "1");
+        }
+        mango_browser::webdriver::run(port);
+        return;
+    }
+
     let _cdp_server = if let Some(port) = remote_debugging_port {
         match mango_browser::cdp::CdpServer::start(port) {
             Ok(server) => {
@@ -268,10 +292,10 @@ fn main() {
         url
     };
     let page_url = base_url_override.unwrap_or_else(|| {
-        if url.starts_with("http://") || url.starts_with("https://") {
+        if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("file://") {
             url.to_string()
         } else {
-            "https://www.youtube.com/".to_string()
+            format!("file://{file_path}")
         }
     });
     let load_local = |b: &mut BrowserChrome, content: String, target_url: String| {
@@ -572,7 +596,7 @@ fn probe(browser: &BrowserChrome, selector: &str) {
         return;
     };
 
-    let doc = browser.active_document();
+    let doc = browser.document_view();
     let mut matches: Vec<NodeId> = Vec::new();
     collect_matches(&doc, doc.root(), &selector_list, &mut matches);
     if let Some(root_node) = doc.find_element_by_id(doc.root(), "root") {
@@ -652,7 +676,9 @@ fn probe(browser: &BrowserChrome, selector: &str) {
             );
             println!(
                 "      grid_cols: {:?}, grid_col: ({:?} / {:?})",
-                s.grid_template_columns(), s.grid_column_start(), s.grid_column_end()
+                s.grid_template_columns(),
+                s.grid_column_start(),
+                s.grid_column_end()
             );
         }
         println!(

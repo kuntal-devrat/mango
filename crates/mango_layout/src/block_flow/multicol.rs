@@ -1,5 +1,7 @@
 use mango_core::{EdgeSizes, Point, Rect};
-use mango_css::values::{BreakInside, ColumnSpan, Display, Position, WritingMode};
+use mango_css::values::{
+    BoxDecorationBreak, BreakInside, ColumnSpan, Display, Position, WritingMode,
+};
 
 use crate::box_tree::LayoutBox;
 use crate::dimensions::Dimensions;
@@ -144,9 +146,15 @@ pub(crate) fn layout_multicol_children(
                             Some(Display::Flex) | Some(Display::InlineFlex)
                         ) {
                             crate::flex_flow::layout_flex(it, &col_cb, float_ctx);
-                        } else if child_display == Some(Display::Grid)
-                            || child_display == Some(Display::InlineGrid)
-                        {
+                        } else if matches!(
+                            child_display,
+                            Some(
+                                Display::Grid
+                                    | Display::InlineGrid
+                                    | Display::GridLanes
+                                    | Display::InlineGridLanes
+                            )
+                        ) {
                             crate::grid_flow::layout_grid(it, &col_cb, float_ctx);
                         } else if child_display == Some(Display::Table)
                             || it.tag_name.as_deref() == Some("table")
@@ -166,13 +174,9 @@ pub(crate) fn layout_multicol_children(
                 let target_col_h = (unfragmented_total_h / num_cols as f32).max(20.0);
 
                 // Fragment splittable blocks across column boundary
-                let mut fragmented_items = Vec::with_capacity(items.len() * 2);
-                for mut item in items.into_iter() {
-                    let break_inside = item
-                        .style
-                        .as_ref()
-                        .map_or(BreakInside::Auto, |s| s.break_inside());
-
+                let mut fragmented_items: Vec<(LayoutBox, bool)> =
+                    Vec::with_capacity(items.len() * 2);
+                for item in items.into_iter() {
                     if is_vertical {
                         let item_w = item.dimensions.border_box().width();
                         if item_w > col_block_size * 1.05 && col_block_size > 0.0 {
@@ -182,7 +186,7 @@ pub(crate) fn layout_multicol_children(
                                     let mut frag = item.clone();
                                     frag.dimensions.content.size.width = col_block_size;
                                     frag.dimensions.content.size.height = col_inline_size;
-                                    fragmented_items.push(frag);
+                                    fragmented_items.push((frag, true));
                                 }
                             } else {
                                 let orig_content_x = item.dimensions.content.origin.x;
@@ -213,38 +217,20 @@ pub(crate) fn layout_multicol_children(
                                         }
                                     }
                                     frag.children = frag_children;
-                                    fragmented_items.push(frag);
+                                    fragmented_items.push((frag, true));
                                 }
                             }
                         } else {
-                            fragmented_items.push(item);
+                            fragmented_items.push((item, false));
                         }
                     } else {
-                        let can_fragment_children = break_inside == BreakInside::Auto
-                            && item.children.len() > 1
-                            && item.dimensions.margin_box().height() > target_col_h * 0.8;
-
-                        if can_fragment_children {
-                            let mut sub_children = std::mem::take(&mut item.children);
-                            let mid = sub_children.len().div_ceil(2);
-                            let second_half = sub_children.split_off(mid);
-
-                            let mut frag1 = item.clone();
-                            frag1.children = sub_children;
-                            calculate_block_width(&mut frag1, &col_cb);
-                            layout_block_children(&mut frag1, &col_cb, float_ctx);
-                            calculate_block_height(&mut frag1, &col_cb);
-                            fragmented_items.push(frag1);
-
-                            let mut frag2 = item;
-                            frag2.children = second_half;
-                            calculate_block_width(&mut frag2, &col_cb);
-                            layout_block_children(&mut frag2, &col_cb, float_ctx);
-                            calculate_block_height(&mut frag2, &col_cb);
-                            fragmented_items.push(frag2);
-                        } else {
-                            fragmented_items.push(item);
-                        }
+                        fragmented_items.extend(fragment_box_into_columns(
+                            item,
+                            target_col_h,
+                            num_cols,
+                            &col_cb,
+                            float_ctx,
+                        ));
                     }
                 }
 
@@ -261,7 +247,7 @@ pub(crate) fn layout_multicol_children(
                     float_ctx,
                 );
 
-                result_children.extend(fragmented_items);
+                result_children.extend(fragmented_items.into_iter().map(|(b, _)| b));
                 current_offset += chunk_size;
             }
             MulticolChunk::Spanning(mut span_child) => {
@@ -329,7 +315,8 @@ pub(crate) fn layout_multicol_children(
             .as_ref()
             .map(|s| {
                 let mt = s.margin_trim();
-                mt.split_whitespace().any(|t| t == "block" || t == "block-end")
+                mt.split_whitespace()
+                    .any(|t| t == "block" || t == "block-end")
             })
             .unwrap_or(false);
         if !parent_has_bottom_trim {
@@ -359,7 +346,7 @@ pub(crate) fn layout_multicol_children(
 }
 
 fn layout_multicol_segment(
-    children: &mut [LayoutBox],
+    children: &mut [(LayoutBox, bool)],
     wm: WritingMode,
     container_inline_origin: f32,
     container_block_origin: f32,
@@ -374,7 +361,7 @@ fn layout_multicol_segment(
 
     if is_vertical {
         let mut cur_col = 0;
-        for child in children.iter_mut() {
+        for (child, _) in children.iter_mut() {
             let child_pos = child
                 .style
                 .as_ref()
@@ -416,7 +403,7 @@ fn layout_multicol_segment(
         let mut cur_col_y = 0.0f32;
         let mut col_heights = vec![0.0f32; num_cols];
 
-        for child in children.iter_mut() {
+        for (child, keep_sliced_h) in children.iter_mut() {
             let child_pos = child
                 .style
                 .as_ref()
@@ -426,15 +413,32 @@ fn layout_multicol_segment(
                 continue;
             }
 
+            let saved_sliced_h = if *keep_sliced_h {
+                Some((
+                    child.dimensions.content.size.height,
+                    child.dimensions.margin,
+                    child.dimensions.border,
+                    child.dimensions.padding,
+                ))
+            } else {
+                None
+            };
+
             let child_display = child.style.as_ref().map(|s| s.display);
             if matches!(
                 child_display,
                 Some(Display::Flex) | Some(Display::InlineFlex)
             ) {
                 crate::flex_flow::layout_flex(child, &col_cb, float_ctx);
-            } else if child_display == Some(Display::Grid)
-                || child_display == Some(Display::InlineGrid)
-            {
+            } else if matches!(
+                child_display,
+                Some(
+                    Display::Grid
+                        | Display::InlineGrid
+                        | Display::GridLanes
+                        | Display::InlineGridLanes
+                )
+            ) {
                 crate::grid_flow::layout_grid(child, &col_cb, float_ctx);
             } else if child_display == Some(Display::Table)
                 || child.tag_name.as_deref() == Some("table")
@@ -443,9 +447,21 @@ fn layout_multicol_segment(
             } else {
                 calculate_block_width(child, &col_cb);
                 layout_block_children(child, &col_cb, float_ctx);
-                calculate_block_height(child, &col_cb);
+                if saved_sliced_h.is_none() {
+                    calculate_block_height(child, &col_cb);
+                }
                 center_button_children(child);
                 layout_positioned_children_with_cb(child, &col_cb, float_ctx);
+            }
+
+            if let Some((sh, sm, sb, sp)) = saved_sliced_h {
+                child.dimensions.content.size.height = sh;
+                child.dimensions.margin.top = sm.top;
+                child.dimensions.margin.bottom = sm.bottom;
+                child.dimensions.border.top = sb.top;
+                child.dimensions.border.bottom = sb.bottom;
+                child.dimensions.padding.top = sp.top;
+                child.dimensions.padding.bottom = sp.bottom;
             }
 
             let h = child.dimensions.margin_box().height();
@@ -486,4 +502,142 @@ fn layout_multicol_segment(
 
         col_heights.into_iter().fold(0.0f32, f32::max)
     }
+}
+
+fn fragment_box_into_columns(
+    mut item: LayoutBox,
+    target_col_h: f32,
+    num_cols: usize,
+    col_cb: &Dimensions,
+    float_ctx: &mut FloatContext,
+) -> Vec<(LayoutBox, bool)> {
+    let break_inside = item
+        .style
+        .as_ref()
+        .map_or(BreakInside::Auto, |s| s.break_inside());
+    if break_inside != BreakInside::Auto {
+        return vec![(item, false)];
+    }
+
+    let item_h = item.dimensions.margin_box().height();
+    if item.children.len() == 1 && item_h > target_col_h * 0.8 && num_cols > 1 {
+        let inner = item.children.remove(0);
+        let inner_frags =
+            fragment_box_into_columns(inner, target_col_h, num_cols, col_cb, float_ctx);
+        let clone_decorations = item
+            .style
+            .as_deref()
+            .is_some_and(|s| s.box_decoration_break() == BoxDecorationBreak::Clone);
+        if inner_frags.len() > 1 {
+            let total_frags = inner_frags.len();
+            let mut out = Vec::with_capacity(total_frags);
+            for (k, (sub_frag, keep_h)) in inner_frags.into_iter().enumerate() {
+                let mut frag = item.clone();
+                if k > 0 && !clone_decorations {
+                    frag.dimensions.margin.top = 0.0;
+                    frag.dimensions.border.top = 0.0;
+                    frag.dimensions.padding.top = 0.0;
+                }
+                if k + 1 < total_frags && !clone_decorations {
+                    frag.dimensions.margin.bottom = 0.0;
+                    frag.dimensions.border.bottom = 0.0;
+                    frag.dimensions.padding.bottom = 0.0;
+                }
+                if keep_h {
+                    frag.dimensions.content.size.height = sub_frag.dimensions.margin_box().height();
+                }
+                frag.children = vec![sub_frag];
+                out.push((frag, keep_h));
+            }
+            return out;
+        } else if let Some((only, _)) = inner_frags.into_iter().next() {
+            item.children.push(only);
+        }
+        return vec![(item, false)];
+    }
+
+    if item.children.len() > 1 && item_h > target_col_h * 0.8 {
+        let mut sub_children = std::mem::take(&mut item.children);
+        let mut buckets: Vec<Vec<LayoutBox>> = Vec::new();
+        let mut cur_bucket: Vec<LayoutBox> = Vec::new();
+        let mut cur_h = 0.0f32;
+        for ch in sub_children.drain(..) {
+            let ch_h = ch.dimensions.margin_box().height().max(1.0);
+            if !cur_bucket.is_empty()
+                && cur_h + ch_h > target_col_h + 0.5
+                && buckets.len() + 1 < num_cols
+            {
+                buckets.push(std::mem::take(&mut cur_bucket));
+                cur_h = 0.0;
+            }
+            cur_h += ch_h;
+            cur_bucket.push(ch);
+        }
+        if !cur_bucket.is_empty() {
+            buckets.push(cur_bucket);
+        }
+        let clone_decorations = item
+            .style
+            .as_deref()
+            .is_some_and(|s| s.box_decoration_break() == BoxDecorationBreak::Clone);
+        if buckets.len() > 1 {
+            let total_buckets = buckets.len();
+            let mut out = Vec::with_capacity(total_buckets);
+            for (k, bucket) in buckets.into_iter().enumerate() {
+                let mut frag = item.clone();
+                frag.children = bucket;
+                if k > 0 && !clone_decorations {
+                    frag.dimensions.margin.top = 0.0;
+                    frag.dimensions.border.top = 0.0;
+                    frag.dimensions.padding.top = 0.0;
+                }
+                if k + 1 < total_buckets && !clone_decorations {
+                    frag.dimensions.margin.bottom = 0.0;
+                    frag.dimensions.border.bottom = 0.0;
+                    frag.dimensions.padding.bottom = 0.0;
+                }
+                calculate_block_width(&mut frag, col_cb);
+                layout_block_children(&mut frag, col_cb, float_ctx);
+                calculate_block_height(&mut frag, col_cb);
+                out.push((frag, false));
+            }
+            return out;
+        }
+        if let Some(only) = buckets.into_iter().next() {
+            item.children = only;
+        }
+        return vec![(item, false)];
+    }
+
+    if item.children.is_empty()
+        && item.dimensions.content.size.height > target_col_h + 0.5
+        && num_cols > 1
+    {
+        let clone_decorations = item
+            .style
+            .as_deref()
+            .is_some_and(|s| s.box_decoration_break() == BoxDecorationBreak::Clone);
+        let total_h = item.dimensions.content.size.height;
+        let num_frags = ((total_h / target_col_h).round() as usize).clamp(2, num_cols);
+        let slice_h = total_h / num_frags as f32;
+        let mut out = Vec::with_capacity(num_frags);
+        for k in 0..num_frags {
+            let mut frag = item.clone();
+            frag.dimensions.content.size.height = slice_h;
+            if k > 0 && !clone_decorations {
+                frag.dimensions.margin.top = 0.0;
+                frag.dimensions.border.top = 0.0;
+                frag.dimensions.padding.top = 0.0;
+            }
+            if k + 1 < num_frags && !clone_decorations {
+                frag.dimensions.margin.bottom = 0.0;
+                frag.dimensions.border.bottom = 0.0;
+                frag.dimensions.padding.bottom = 0.0;
+            }
+            out.push((frag, true));
+        }
+        return out;
+    }
+
+    vec![(item, false)]
 }

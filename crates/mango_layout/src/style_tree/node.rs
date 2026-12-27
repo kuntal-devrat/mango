@@ -60,4 +60,30 @@ impl StyledNode {
     pub fn is_text(&self) -> bool {
         self.text.is_some()
     }
+
+    /// Recursively finds a styled node matching `target_node_id`.
+    pub fn find_node(&self, target_node_id: NodeId) -> Option<&StyledNode> {
+        if self.node_id == Some(target_node_id) {
+            return Some(self);
+        }
+        for child in &self.children {
+            if let Some(found) = child.find_node(target_node_id) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    /// Recursively finds a mutable styled node matching `target_node_id`.
+    pub fn find_node_mut(&mut self, target_node_id: NodeId) -> Option<&mut StyledNode> {
+        if self.node_id == Some(target_node_id) {
+            return Some(self);
+        }
+        for child in &mut self.children {
+            if let Some(found) = child.find_node_mut(target_node_id) {
+                return Some(found);
+            }
+        }
+        None
+    }
 }

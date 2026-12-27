@@ -18,7 +18,7 @@ pub fn compute_line_cross_sizes(
     item_metrics: &[ItemMetric],
     container: &LayoutBox,
     style: &ComputedStyle,
-    is_row: bool,
+    _is_row: bool,
     is_wrap: bool,
     container_cross_size: f32,
     min_cross_size: f32,
@@ -82,7 +82,7 @@ pub fn compute_line_cross_sizes(
             };
 
             let outer_cross = m.cross + m.pad_cross + m.border_cross + m.margin_cross;
-            if is_row && align == AlignItems::Baseline {
+            if align == AlignItems::Baseline {
                 has_baseline = true;
                 let ascent = m.baseline_ascent;
                 let descent = (outer_cross - ascent).max(0.0);
@@ -94,7 +94,7 @@ pub fn compute_line_cross_sizes(
                     non_collapsed_max_ascent = non_collapsed_max_ascent.max(ascent);
                     non_collapsed_max_descent = non_collapsed_max_descent.max(descent);
                 }
-            } else if is_row && align == AlignItems::LastBaseline {
+            } else if align == AlignItems::LastBaseline {
                 has_last_baseline = true;
                 let ascent = m.last_baseline_ascent;
                 let descent = (outer_cross - ascent).max(0.0);

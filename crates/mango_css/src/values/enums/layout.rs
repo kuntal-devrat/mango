@@ -13,9 +13,12 @@ pub enum Display {
     InlineFlex,
     Grid,
     InlineGrid,
+    GridLanes,
+    InlineGridLanes,
     FlowRoot,
     Contents,
     Table,
+    InlineTable,
     TableRow,
     TableCell,
     TableCaption,
@@ -41,6 +44,8 @@ impl Display {
                 | Display::InlineBlock
                 | Display::InlineFlex
                 | Display::InlineGrid
+                | Display::InlineGridLanes
+                | Display::InlineTable
                 | Display::Ruby
                 | Display::RubyBase
                 | Display::RubyText
@@ -90,6 +95,42 @@ pub enum BoxSizing {
     BorderBox,
 }
 
+/// CSS `frame-sizing` property values (CSS Sizing Level 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FrameSizing {
+    #[default]
+    Auto,
+    ContentWidth,
+    ContentHeight,
+    ContentInlineSize,
+    ContentBlockSize,
+}
+
+impl FrameSizing {
+    #[inline]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FrameSizing::Auto => "auto",
+            FrameSizing::ContentWidth => "content-width",
+            FrameSizing::ContentHeight => "content-height",
+            FrameSizing::ContentInlineSize => "content-inline-size",
+            FrameSizing::ContentBlockSize => "content-block-size",
+        }
+    }
+
+    #[inline]
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "auto" => Some(FrameSizing::Auto),
+            "content-width" => Some(FrameSizing::ContentWidth),
+            "content-height" => Some(FrameSizing::ContentHeight),
+            "content-inline-size" => Some(FrameSizing::ContentInlineSize),
+            "content-block-size" => Some(FrameSizing::ContentBlockSize),
+            _ => None,
+        }
+    }
+}
+
 /// CSS `appearance` property values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Appearance {
@@ -103,7 +144,10 @@ pub enum Appearance {
 impl Appearance {
     #[inline]
     pub fn is_none_or_base(&self) -> bool {
-        matches!(self, Appearance::None | Appearance::Base | Appearance::BaseSelect)
+        matches!(
+            self,
+            Appearance::None | Appearance::Base | Appearance::BaseSelect
+        )
     }
 }
 
@@ -189,6 +233,8 @@ pub enum JustifyItems {
     SafeEnd,
     SafeSelfStart,
     SafeSelfEnd,
+    SafeLeft,
+    SafeRight,
     UnsafeCenter,
     UnsafeFlexStart,
     UnsafeFlexEnd,
@@ -196,6 +242,8 @@ pub enum JustifyItems {
     UnsafeEnd,
     UnsafeSelfStart,
     UnsafeSelfEnd,
+    UnsafeLeft,
+    UnsafeRight,
 }
 
 impl JustifyItems {
@@ -221,6 +269,8 @@ impl JustifyItems {
             JustifyItems::SafeEnd => "safe end",
             JustifyItems::SafeSelfStart => "safe self-start",
             JustifyItems::SafeSelfEnd => "safe self-end",
+            JustifyItems::SafeLeft => "safe left",
+            JustifyItems::SafeRight => "safe right",
             JustifyItems::UnsafeCenter => "unsafe center",
             JustifyItems::UnsafeFlexStart => "unsafe flex-start",
             JustifyItems::UnsafeFlexEnd => "unsafe flex-end",
@@ -228,6 +278,20 @@ impl JustifyItems {
             JustifyItems::UnsafeEnd => "unsafe end",
             JustifyItems::UnsafeSelfStart => "unsafe self-start",
             JustifyItems::UnsafeSelfEnd => "unsafe self-end",
+            JustifyItems::UnsafeLeft => "unsafe left",
+            JustifyItems::UnsafeRight => "unsafe right",
+        }
+    }
+
+    pub fn as_computed_str(self) -> &'static str {
+        match self {
+            JustifyItems::FlexStart => "flow-start",
+            JustifyItems::FlexEnd => "flow-end",
+            JustifyItems::SafeFlexStart => "safe flow-start",
+            JustifyItems::SafeFlexEnd => "safe flow-end",
+            JustifyItems::UnsafeFlexStart => "unsafe flow-start",
+            JustifyItems::UnsafeFlexEnd => "unsafe flow-end",
+            other => other.as_str(),
         }
     }
 }
@@ -257,6 +321,8 @@ pub enum JustifySelf {
     SafeEnd,
     SafeSelfStart,
     SafeSelfEnd,
+    SafeLeft,
+    SafeRight,
     UnsafeCenter,
     UnsafeFlexStart,
     UnsafeFlexEnd,
@@ -264,6 +330,8 @@ pub enum JustifySelf {
     UnsafeEnd,
     UnsafeSelfStart,
     UnsafeSelfEnd,
+    UnsafeLeft,
+    UnsafeRight,
 }
 
 impl JustifySelf {
@@ -290,6 +358,8 @@ impl JustifySelf {
             JustifySelf::SafeEnd => "safe end",
             JustifySelf::SafeSelfStart => "safe self-start",
             JustifySelf::SafeSelfEnd => "safe self-end",
+            JustifySelf::SafeLeft => "safe left",
+            JustifySelf::SafeRight => "safe right",
             JustifySelf::UnsafeCenter => "unsafe center",
             JustifySelf::UnsafeFlexStart => "unsafe flex-start",
             JustifySelf::UnsafeFlexEnd => "unsafe flex-end",
@@ -297,6 +367,20 @@ impl JustifySelf {
             JustifySelf::UnsafeEnd => "unsafe end",
             JustifySelf::UnsafeSelfStart => "unsafe self-start",
             JustifySelf::UnsafeSelfEnd => "unsafe self-end",
+            JustifySelf::UnsafeLeft => "unsafe left",
+            JustifySelf::UnsafeRight => "unsafe right",
+        }
+    }
+
+    pub fn as_computed_str(self) -> &'static str {
+        match self {
+            JustifySelf::FlexStart => "flow-start",
+            JustifySelf::FlexEnd => "flow-end",
+            JustifySelf::SafeFlexStart => "safe flow-start",
+            JustifySelf::SafeFlexEnd => "safe flow-end",
+            JustifySelf::UnsafeFlexStart => "unsafe flow-start",
+            JustifySelf::UnsafeFlexEnd => "unsafe flow-end",
+            other => other.as_str(),
         }
     }
 }
@@ -360,6 +444,18 @@ impl AlignItems {
             AlignItems::UnsafeEnd => "unsafe end",
             AlignItems::UnsafeSelfStart => "unsafe self-start",
             AlignItems::UnsafeSelfEnd => "unsafe self-end",
+        }
+    }
+
+    pub fn as_computed_str(self) -> &'static str {
+        match self {
+            AlignItems::FlexStart => "flow-start",
+            AlignItems::FlexEnd => "flow-end",
+            AlignItems::SafeFlexStart => "safe flow-start",
+            AlignItems::SafeFlexEnd => "safe flow-end",
+            AlignItems::UnsafeFlexStart => "unsafe flow-start",
+            AlignItems::UnsafeFlexEnd => "unsafe flow-end",
+            other => other.as_str(),
         }
     }
 }
@@ -427,6 +523,18 @@ impl AlignSelf {
             AlignSelf::UnsafeSelfEnd => "unsafe self-end",
         }
     }
+
+    pub fn as_computed_str(self) -> &'static str {
+        match self {
+            AlignSelf::FlexStart => "flow-start",
+            AlignSelf::FlexEnd => "flow-end",
+            AlignSelf::SafeFlexStart => "safe flow-start",
+            AlignSelf::SafeFlexEnd => "safe flow-end",
+            AlignSelf::UnsafeFlexStart => "unsafe flow-start",
+            AlignSelf::UnsafeFlexEnd => "unsafe flow-end",
+            other => other.as_str(),
+        }
+    }
 }
 
 /// CSS `align-content` property values.
@@ -451,6 +559,7 @@ pub enum Overflow {
     Hidden,
     Scroll,
     Auto,
+    Clip,
 }
 
 /// CSS `visibility` property values.
@@ -652,6 +761,8 @@ pub enum GridTrackSize {
     MinContent,
     /// Maximum content size.
     MaxContent,
+    /// `fit-content(<length-percentage>)`
+    FitContent(Length),
     /// minmax(min, max) sizing constraint.
     MinMax(Box<GridTrackSize>, Box<GridTrackSize>),
     /// Subgrid: adopts tracks from parent grid.
@@ -660,6 +771,39 @@ pub enum GridTrackSize {
     RepeatAutoFill(Box<GridTrackSize>),
     /// `repeat(auto-fit, ...)`
     RepeatAutoFit(Box<GridTrackSize>),
+}
+
+impl GridTrackSize {
+    /// Serializes this track sizing function into CSS text.
+    pub fn to_css_string(&self) -> String {
+        match self {
+            GridTrackSize::Length(l) => crate::values::Value::Length(*l).to_css_string(),
+            GridTrackSize::Fr(f) => format!("{f}fr"),
+            GridTrackSize::Auto => "auto".to_string(),
+            GridTrackSize::MinContent => "min-content".to_string(),
+            GridTrackSize::MaxContent => "max-content".to_string(),
+            GridTrackSize::Subgrid => "subgrid".to_string(),
+            GridTrackSize::FitContent(l) => {
+                format!(
+                    "fit-content({})",
+                    crate::values::Value::Length(*l).to_css_string()
+                )
+            }
+            GridTrackSize::MinMax(min_t, max_t) => {
+                format!(
+                    "minmax({}, {})",
+                    min_t.to_css_string(),
+                    max_t.to_css_string()
+                )
+            }
+            GridTrackSize::RepeatAutoFill(inner) => {
+                format!("repeat(auto-fill, {})", inner.to_css_string())
+            }
+            GridTrackSize::RepeatAutoFit(inner) => {
+                format!("repeat(auto-fit, {})", inner.to_css_string())
+            }
+        }
+    }
 }
 
 /// CSS `grid-auto-flow` property values.

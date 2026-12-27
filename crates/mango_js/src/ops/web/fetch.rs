@@ -1,49 +1,101 @@
-use deno_core::{OpState, op2};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
+
+use crate::op_compat::OpState;
 use mango_net::http::HttpClient;
 use mango_net::url::Url;
 
 use crate::dom_bindings::CookieStore;
 use crate::web_apis::SharedEventLoop;
+use crate::worker::BlobRegistry;
+
+// ── Bounded Background Fetch Worker Pool ─────────────────────────────────────
+
+const FETCH_WORKER_COUNT: usize = 6;
+
+type FetchJob = Box<dyn FnOnce() + Send + 'static>;
+
+fn fetch_pool_tx() -> &'static mpsc::Sender<FetchJob> {
+    static TX: OnceLock<mpsc::Sender<FetchJob>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<FetchJob>();
+        let shared_rx = Arc::new(Mutex::new(rx));
+        for i in 0..FETCH_WORKER_COUNT {
+            let rx_clone = Arc::clone(&shared_rx);
+            let _ = std::thread::Builder::new()
+                .name(format!("mango-js-fetch-{i}"))
+                .spawn(move || {
+                    loop {
+                        let job = {
+                            let Ok(guard) = rx_clone.lock() else {
+                                break;
+                            };
+                            guard.recv()
+                        };
+                        match job {
+                            Ok(f) => f(),
+                            Err(_) => break,
+                        }
+                    }
+                });
+        }
+        tx
+    })
+}
 
 // ── Fetch ────────────────────────────────────────────────────────────────────
 
-fn parse_simple_headers_json(json: &str) -> Vec<(String, String)> {
-    let mut pairs = Vec::new();
+fn parse_headers_json(json: &str) -> Vec<(String, String)> {
     let trimmed = json.trim();
-    if !trimmed.starts_with('{') || !trimmed.ends_with('}') {
-        return pairs;
+    if trimmed.is_empty() || trimmed == "{}" {
+        return Vec::new();
     }
-    let inner = &trimmed[1..trimmed.len() - 1];
-    for item in inner.split(',') {
-        if let Some((k, v)) = item.split_once(':') {
-            let clean_k = k.trim().trim_matches('"').trim_matches('\'').to_string();
-            let clean_v = v.trim().trim_matches('"').trim_matches('\'').to_string();
-            if !clean_k.is_empty() {
-                pairs.push((clean_k, clean_v));
-            }
-        }
+    if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        return map
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let val = match v {
+                    serde_json::Value::String(s) => s,
+                    serde_json::Value::Number(n) => n.to_string(),
+                    serde_json::Value::Bool(b) => b.to_string(),
+                    _ => return None,
+                };
+                if k.is_empty() { None } else { Some((k, val)) }
+            })
+            .collect();
     }
-    pairs
+    Vec::new()
 }
 
 fn encode_base64_bytes(bytes: &[u8]) -> String {
     crate::web_apis::encode_base64_bytes(bytes)
 }
 
-fn format_fetch_response_json(result: Result<mango_net::HttpResponse, String>) -> String {
+fn format_fetch_response_json(
+    result: Result<mango_net::HttpResponse, String>,
+    requested_url: &str,
+) -> String {
     match result {
         Ok(resp) => {
-            let body_str = resp.body_as_string();
-            let body_b64 = encode_base64_bytes(&resp.body);
+            // Only emit base64 for non-UTF-8 binary payloads; valid UTF-8 text/JSON/HTML/JS
+            // avoids double memory + base64 encoding overhead.
+            let (body_str, body_b64) = match std::str::from_utf8(&resp.body) {
+                Ok(utf8) => (utf8.to_string(), String::new()),
+                Err(_) => (resp.body_as_string(), encode_base64_bytes(&resp.body)),
+            };
             let ct = resp
                 .headers
                 .get("content-type")
                 .cloned()
                 .unwrap_or_else(|| "text/plain".to_string());
+            let final_url = resp.final_url.as_str();
+            let redirected = !final_url.is_empty() && final_url != requested_url;
             let v = serde_json::json!({
                 "ok": resp.is_success(),
                 "status": resp.status,
                 "statusText": resp.status_text,
+                "url": final_url,
+                "redirected": redirected,
                 "contentType": ct,
                 "headers": resp.headers,
                 "body": body_str,
@@ -57,6 +109,8 @@ fn format_fetch_response_json(result: Result<mango_net::HttpResponse, String>) -
                 "ok": false,
                 "status": 0,
                 "statusText": "",
+                "url": "",
+                "redirected": false,
                 "contentType": "",
                 "headers": {},
                 "body": "",
@@ -68,218 +122,215 @@ fn format_fetch_response_json(result: Result<mango_net::HttpResponse, String>) -
     }
 }
 
-#[op2]
-#[string]
-pub fn op_mango_fetch(
-    state: &mut OpState,
-    #[string] url_str: String,
-    #[string] method_str: String,
-    #[string] headers_json: String,
-    #[string] body_str: Option<String>,
-    #[string] origin_str: String,
-    #[string] mode_str: String,
+#[allow(clippy::too_many_arguments)]
+fn execute_fetch_request(
+    client: &HttpClient,
+    blobs: Option<&BlobRegistry>,
+    url_str: &str,
+    method_str: &str,
+    headers_json: &str,
+    body_str: &str,
+    origin_str: &str,
+    mode_str: &str,
     creds_bool: bool,
-) -> String {
-    let method_str = method_str.to_uppercase();
-    let mode_str = mode_str.to_lowercase();
-    let body_str = body_str.unwrap_or_default();
+) -> Result<mango_net::HttpResponse, String> {
+    let method_upper = method_str.to_uppercase();
+    let mode_lower = mode_str.to_lowercase();
 
-    let cj = state
-        .try_borrow::<CookieStore>()
-        .cloned()
-        .unwrap_or_else(|| std::sync::Arc::new(std::sync::Mutex::new(mango_net::CookieJar::new())));
-
-    let client = HttpClient::with_timeout_and_cookie_jar(std::time::Duration::from_secs(30), cj);
-    let mut custom_headers = parse_simple_headers_json(&headers_json);
-
-    let result = (|| -> Result<mango_net::HttpResponse, String> {
-        let url = Url::parse(&url_str).map_err(|e| format!("Invalid URL: {e}"))?;
-
-        let is_cross_origin =
-            !origin_str.is_empty() && !mango_net::security::is_same_origin(&origin_str, &url_str);
-
-        if is_cross_origin {
-            if mode_str == "same-origin" {
-                return Err("Same-Origin Policy: request to cross-origin resource blocked in same-origin mode".to_string());
-            }
-
-            if mode_str == "cors" {
-                let headers_map: std::collections::HashMap<String, String> =
-                    custom_headers.iter().cloned().collect();
-                let is_simple =
-                    mango_net::security::is_cors_simple_request(&method_str, &headers_map);
-                if !is_simple {
-                    let mut preflight_headers = Vec::new();
-                    preflight_headers.push(("Origin".to_string(), origin_str.clone()));
-                    preflight_headers.push((
-                        "Access-Control-Request-Method".to_string(),
-                        method_str.clone(),
-                    ));
-                    let req_h_keys: Vec<String> =
-                        custom_headers.iter().map(|(k, _)| k.clone()).collect();
-                    if !req_h_keys.is_empty() {
-                        preflight_headers.push((
-                            "Access-Control-Request-Headers".to_string(),
-                            req_h_keys.join(", "),
-                        ));
-                    }
-                    let preflight_resp = client
-                        .request("OPTIONS", &url, &preflight_headers, None)
-                        .map_err(|e| format!("CORS preflight failed: {e}"))?;
-
-                    let header_refs: Vec<&str> = req_h_keys.iter().map(|s| s.as_str()).collect();
-                    let preflight_cors = mango_net::security::validate_cors_preflight(
-                        preflight_resp.status,
-                        &preflight_resp.headers,
-                        &origin_str,
-                        &method_str,
-                        &header_refs,
-                    );
-                    if let Err(e) = preflight_cors {
-                        return Err(format!("CORS preflight validation rejected: {e}"));
-                    }
-                }
-                custom_headers.retain(|(k, _)| !k.eq_ignore_ascii_case("Origin"));
-                custom_headers.push(("Origin".to_string(), origin_str.clone()));
-            }
+    if url_str.starts_with("blob:") {
+        if method_upper != "GET" && method_upper != "HEAD" {
+            return Err(format!("Unsupported method {method_upper} for blob: URL"));
         }
-
-        let body_opt = if body_str.is_empty() {
-            None
+        let entry = blobs
+            .and_then(|reg| reg.lock().ok())
+            .and_then(|map| map.get(url_str).cloned())
+            .ok_or_else(|| format!("Blob URL not found: {url_str}"))?;
+        let mut headers = HashMap::new();
+        let ct = if entry.content_type.is_empty() {
+            "application/octet-stream".to_string()
         } else {
-            Some(body_str.as_bytes())
+            entry.content_type
         };
+        headers.insert("content-type".to_string(), ct);
+        headers.insert("content-length".to_string(), entry.bytes.len().to_string());
+        let body = if method_upper == "HEAD" {
+            Vec::new()
+        } else {
+            entry.bytes
+        };
+        return Ok(mango_net::HttpResponse {
+            final_url: Url::parse(url_str).unwrap_or_else(|_| Url::parse("about:blank").unwrap()),
+            status: 200,
+            status_text: "OK".to_string(),
+            headers,
+            version: mango_net::http2::HttpVersion::Http11,
+            body,
+        });
+    }
 
-        let mut resp = client
-            .request(&method_str, &url, &custom_headers, body_opt)
-            .map_err(|e| e.to_string())?;
+    let mut custom_headers = parse_headers_json(headers_json);
+    let url = Url::parse(url_str).map_err(|e| format!("Invalid URL: {e}"))?;
 
-        if is_cross_origin && mode_str == "cors" {
-            let exposed =
-                mango_net::security::validate_cors_response(&resp.headers, &origin_str, creds_bool)
-                    .map_err(|e| format!("CORS response validation failed: {e}"))?;
-            resp.headers
-                .retain(|k, _| exposed.contains(&k.to_ascii_lowercase()));
+    let is_cross_origin =
+        !origin_str.is_empty() && !mango_net::security::is_same_origin(origin_str, url_str);
+
+    if is_cross_origin {
+        if mode_lower == "same-origin" {
+            return Err(
+                "Same-Origin Policy: request to cross-origin resource blocked in same-origin mode"
+                    .to_string(),
+            );
         }
 
-        Ok(resp)
-    })();
+        if mode_lower == "cors" {
+            let headers_map: HashMap<String, String> = custom_headers.iter().cloned().collect();
+            let is_simple =
+                mango_net::security::is_cors_simple_request(&method_upper, &headers_map);
+            if !is_simple {
+                let mut preflight_headers = Vec::new();
+                preflight_headers.push(("Origin".to_string(), origin_str.to_string()));
+                preflight_headers.push((
+                    "Access-Control-Request-Method".to_string(),
+                    method_upper.clone(),
+                ));
+                let req_h_keys: Vec<String> =
+                    custom_headers.iter().map(|(k, _)| k.clone()).collect();
+                if !req_h_keys.is_empty() {
+                    preflight_headers.push((
+                        "Access-Control-Request-Headers".to_string(),
+                        req_h_keys.join(", "),
+                    ));
+                }
+                let preflight_resp = client
+                    .request("OPTIONS", &url, &preflight_headers, None)
+                    .map_err(|e| format!("CORS preflight failed: {e}"))?;
 
-    format_fetch_response_json(result)
+                let header_refs: Vec<&str> = req_h_keys.iter().map(|s| s.as_str()).collect();
+                mango_net::security::validate_cors_preflight(
+                    preflight_resp.status,
+                    &preflight_resp.headers,
+                    origin_str,
+                    &method_upper,
+                    &header_refs,
+                )
+                .map_err(|e| format!("CORS preflight validation rejected: {e}"))?;
+            }
+            custom_headers.retain(|(k, _)| !k.eq_ignore_ascii_case("Origin"));
+            custom_headers.push(("Origin".to_string(), origin_str.to_string()));
+        }
+    }
+
+    let body_opt = if body_str.is_empty() {
+        None
+    } else {
+        Some(body_str.as_bytes())
+    };
+
+    let mut resp = client
+        .request(&method_upper, &url, &custom_headers, body_opt)
+        .map_err(|e| e.to_string())?;
+
+    if is_cross_origin && mode_lower == "cors" {
+        let exposed =
+            mango_net::security::validate_cors_response(&resp.headers, origin_str, creds_bool)
+                .map_err(|e| format!("CORS response validation failed: {e}"))?;
+        resp.headers
+            .retain(|k, _| exposed.contains(&k.to_ascii_lowercase()));
+    }
+
+    Ok(resp)
 }
 
-#[op2(fast)]
+pub fn op_mango_fetch(
+    state: &mut OpState,
+    url_str: String,
+    method_str: String,
+    headers_json: String,
+    body_str: Option<String>,
+    origin_str: String,
+    mode_str: String,
+    creds_bool: bool,
+) -> String {
+    let _ = origin_str; // Never trust JS-supplied Origin; derive from Rust OpState.
+    let trusted_origin = crate::ops::web::origin::get_page_origin(state);
+    let body_str = body_str.unwrap_or_default();
+    let blobs = state
+        .try_borrow::<crate::worker::WorkerManager>()
+        .map(|wm| wm.blob_urls());
+    let client = if let Some(shared) = state.try_borrow::<HttpClient>() {
+        shared.clone()
+    } else {
+        let cj = state
+            .try_borrow::<CookieStore>()
+            .cloned()
+            .unwrap_or_else(|| Arc::new(Mutex::new(mango_net::CookieJar::new())));
+        HttpClient::with_timeout_and_cookie_jar(std::time::Duration::from_secs(30), cj)
+    };
+    let result = execute_fetch_request(
+        &client,
+        blobs.as_ref(),
+        &url_str,
+        &method_str,
+        &headers_json,
+        &body_str,
+        &trusted_origin,
+        &mode_str,
+        creds_bool,
+    );
+    format_fetch_response_json(result, &url_str)
+}
+
 pub fn op_mango_start_fetch(
     state: &mut OpState,
     id: u32,
-    #[string] url_str: String,
-    #[string] method_str: String,
-    #[string] headers_json: String,
-    #[string] body_str: String,
-    #[string] origin_str: String,
-    #[string] mode_str: String,
+    url_str: String,
+    method_str: String,
+    headers_json: String,
+    body_str: String,
+    origin_str: String,
+    mode_str: String,
     creds_bool: bool,
 ) {
+    let _ = origin_str; // Never trust JS-supplied Origin; derive from Rust OpState.
+    let trusted_origin = crate::ops::web::origin::get_page_origin(state);
     let event_loop = match state.try_borrow::<SharedEventLoop>() {
         Some(el) => el.clone(),
         None => return,
     };
-    let cj = state
-        .try_borrow::<CookieStore>()
-        .cloned()
-        .unwrap_or_else(|| std::sync::Arc::new(std::sync::Mutex::new(mango_net::CookieJar::new())));
+    let blobs = state
+        .try_borrow::<crate::worker::WorkerManager>()
+        .map(|wm| wm.blob_urls());
+    let client = if let Some(shared) = state.try_borrow::<HttpClient>() {
+        shared.clone()
+    } else {
+        let cj = state
+            .try_borrow::<CookieStore>()
+            .cloned()
+            .unwrap_or_else(|| Arc::new(Mutex::new(mango_net::CookieJar::new())));
+        HttpClient::with_cookie_jar(cj)
+    };
 
     let tasks = event_loop.borrow().task_queue();
 
-    std::thread::spawn(move || {
-        let client = HttpClient::with_cookie_jar(cj);
-        let mut custom_headers = parse_simple_headers_json(&headers_json);
-
-        let result = (|| -> Result<mango_net::HttpResponse, String> {
-            let url = Url::parse(&url_str).map_err(|e| format!("Invalid URL: {e}"))?;
-
-            let is_cross_origin = !origin_str.is_empty()
-                && !mango_net::security::is_same_origin(&origin_str, &url_str);
-
-            if is_cross_origin {
-                if mode_str == "same-origin" {
-                    return Err("Same-Origin Policy: request to cross-origin resource blocked in same-origin mode".to_string());
-                }
-
-                if mode_str == "cors" {
-                    let headers_map: std::collections::HashMap<String, String> =
-                        custom_headers.iter().cloned().collect();
-                    let is_simple =
-                        mango_net::security::is_cors_simple_request(&method_str, &headers_map);
-                    if !is_simple {
-                        let mut preflight_headers = Vec::new();
-                        preflight_headers.push(("Origin".to_string(), origin_str.clone()));
-                        preflight_headers.push((
-                            "Access-Control-Request-Method".to_string(),
-                            method_str.clone(),
-                        ));
-                        let req_h_keys: Vec<String> =
-                            custom_headers.iter().map(|(k, _)| k.clone()).collect();
-                        if !req_h_keys.is_empty() {
-                            preflight_headers.push((
-                                "Access-Control-Request-Headers".to_string(),
-                                req_h_keys.join(", "),
-                            ));
-                        }
-                        let preflight_resp = client
-                            .request("OPTIONS", &url, &preflight_headers, None)
-                            .map_err(|e| format!("CORS preflight failed: {e}"))?;
-
-                        let header_refs: Vec<&str> =
-                            req_h_keys.iter().map(|s| s.as_str()).collect();
-                        let preflight_cors = mango_net::security::validate_cors_preflight(
-                            preflight_resp.status,
-                            &preflight_resp.headers,
-                            &origin_str,
-                            &method_str,
-                            &header_refs,
-                        );
-                        if let Err(e) = preflight_cors {
-                            return Err(format!("CORS preflight validation rejected: {e}"));
-                        }
-                    }
-                    custom_headers.retain(|(k, _)| !k.eq_ignore_ascii_case("Origin"));
-                    custom_headers.push(("Origin".to_string(), origin_str.clone()));
-                }
-            }
-
-            let body_opt = if body_str.is_empty() {
-                None
-            } else {
-                Some(body_str.as_bytes())
-            };
-
-            let mut resp = client
-                .request(&method_str, &url, &custom_headers, body_opt)
-                .map_err(|e| e.to_string())?;
-
-            if is_cross_origin && mode_str == "cors" {
-                let exposed = mango_net::security::validate_cors_response(
-                    &resp.headers,
-                    &origin_str,
-                    creds_bool,
-                )
-                .map_err(|e| format!("CORS response validation failed: {e}"))?;
-                resp.headers
-                    .retain(|k, _| exposed.contains(&k.to_ascii_lowercase()));
-            }
-
-            Ok(resp)
-        })();
-
-        let json = format_fetch_response_json(result);
+    let _ = fetch_pool_tx().send(Box::new(move || {
+        let result = execute_fetch_request(
+            &client,
+            blobs.as_ref(),
+            &url_str,
+            &method_str,
+            &headers_json,
+            &body_str,
+            &trusted_origin,
+            &mode_str,
+            creds_bool,
+        );
+        let json = format_fetch_response_json(result, &url_str);
         let js = format!(
-            "if (typeof globalThis._mangoResolveFetch === 'function') globalThis._mangoResolveFetch({}, {}); else if (typeof _mangoDispatchFetch === 'function') _mangoDispatchFetch({}, {});",
-            id, json, id, json
+            "if (typeof globalThis._mangoResolveFetch === 'function') globalThis._mangoResolveFetch({id}, {json});"
         );
         if let Ok(mut q) = tasks.lock() {
             q.push(js);
         }
         mango_core::wake_event_loop();
-    });
+    }));
 }

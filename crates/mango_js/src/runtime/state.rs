@@ -34,8 +34,7 @@ impl JsRuntime {
         *self.layout_margins.borrow_mut() = margins;
     }
 
-    /// Clears and mutates existing layout bounds and margins in place, avoiding
-    /// allocating and deallocating large HashMaps on every relayout pass.
+    /// Clears and mutates existing layout bounds, margins, and resolved grid tracks in place.
     pub fn update_layout_bounds_and_margins<F>(&self, f: F)
     where
         F: FnOnce(
@@ -50,9 +49,75 @@ impl JsRuntime {
         f(&mut bounds, &mut margins);
     }
 
+    /// Clears and mutates existing layout bounds, margins, grid tracks, and scroll sizes in place.
+    pub fn update_layout_metrics<F>(&self, f: F)
+    where
+        F: FnOnce(
+            &mut std::collections::HashMap<u32, [f32; 4]>,
+            &mut std::collections::HashMap<u32, [f32; 4]>,
+            &mut std::collections::HashMap<u32, (String, String)>,
+            &mut std::collections::HashMap<u32, [f32; 2]>,
+        ),
+    {
+        let mut bounds = self.layout_bounds.borrow_mut();
+        let mut margins = self.layout_margins.borrow_mut();
+        let mut grid_tracks = self.layout_grid_tracks.borrow_mut();
+        let mut scroll_sizes = self.layout_scroll_sizes.borrow_mut();
+        bounds.clear();
+        margins.clear();
+        grid_tracks.clear();
+        scroll_sizes.clear();
+        f(
+            &mut bounds,
+            &mut margins,
+            &mut grid_tracks,
+            &mut scroll_sizes,
+        );
+    }
+
+    /// Publishes resolved grid track lists for CSSOM `getComputedStyle`.
+    pub fn set_layout_grid_tracks(&self, tracks: std::collections::HashMap<u32, (String, String)>) {
+        *self.layout_grid_tracks.borrow_mut() = tracks;
+    }
+
+    /// Publishes scrollable extents for CSSOM `scrollWidth` / `scrollHeight`.
+    pub fn set_layout_scroll_sizes(&self, sizes: std::collections::HashMap<u32, [f32; 2]>) {
+        *self.layout_scroll_sizes.borrow_mut() = sizes;
+    }
+
     /// Returns the current viewport scroll offset `(scroll_x, scroll_y)`.
     pub fn viewport_scroll(&self) -> (f32, f32) {
         *self.viewport_scroll.borrow()
+    }
+
+    /// Updates external `<link rel="stylesheet">` stylesheets exposed to `getComputedStyle`.
+    pub fn set_external_stylesheets(&self, sheets: Vec<mango_css::parser::Stylesheet>) {
+        *self.external_stylesheets.borrow_mut() = sheets;
+        *self.cached_stylesheets.borrow_mut() = None;
+    }
+
+    /// Publishes live CSS `@keyframes` animation snapshots from `BrowserChrome::anim_state`.
+    pub fn set_css_animations(&self, snaps: &[mango_css::CssAnimationSnapshot]) {
+        let mut guard = self.css_animations.0.borrow_mut();
+        guard.snapshots.clear();
+        for s in snaps {
+            guard
+                .snapshots
+                .entry(s.node_id)
+                .or_default()
+                .push(s.clone());
+        }
+    }
+
+    /// Publishes known CSS `@keyframes` rule names for DOM `getAnimations()` discovery.
+    pub fn set_css_keyframe_names(&self, names: std::collections::HashSet<String>) {
+        self.css_animations.0.borrow_mut().keyframe_names = names;
+    }
+
+    /// Returns `true` if script has queried CSS animations (e.g. `element.getAnimations()`),
+    /// meaning JS-side animation objects need per-frame sync.
+    pub fn has_css_animation_watchers(&self) -> bool {
+        self.css_animations.0.borrow().has_js_observers
     }
 
     /// Sets an on-demand layout provider callback that is invoked automatically
@@ -62,6 +127,38 @@ impl JsRuntime {
         F: Fn(&Document, f32, f32) -> std::collections::HashMap<u32, [f32; 4]> + 'static,
     {
         *self.layout_callback.borrow_mut() = Some(Box::new(cb));
+    }
+
+    /// Sets an on-demand layout provider updating both box bounds and used margins.
+    pub fn set_layout_with_margins_callback<F>(&self, cb: F)
+    where
+        F: Fn(
+                &Document,
+                f32,
+                f32,
+            ) -> (
+                std::collections::HashMap<u32, [f32; 4]>,
+                std::collections::HashMap<u32, [f32; 4]>,
+            ) + 'static,
+    {
+        *self.layout_margins_callback.borrow_mut() = Some(Box::new(cb));
+    }
+
+    /// Sets an on-demand layout provider updating bounds, margins, grid tracks, and scroll sizes.
+    pub fn set_layout_full_callback<F>(&self, cb: F)
+    where
+        F: Fn(
+                &Document,
+                f32,
+                f32,
+            ) -> (
+                std::collections::HashMap<u32, [f32; 4]>,
+                std::collections::HashMap<u32, [f32; 4]>,
+                std::collections::HashMap<u32, (String, String)>,
+                std::collections::HashMap<u32, [f32; 2]>,
+            ) + 'static,
+    {
+        *self.layout_full_callback.borrow_mut() = Some(Box::new(cb));
     }
 
     /// Sets an on-demand hit-test provider callback invoked when `document.elementFromPoint`
@@ -75,36 +172,42 @@ impl JsRuntime {
 
     /// Sets cross-origin isolation status directly on the runtime.
     pub fn set_cross_origin_isolated(&mut self, isolated: bool) {
-        let _ = self.execute_script(&format!("globalThis.__setCrossOriginIsolated({isolated});"));
+        let mut state = self.op_state.borrow_mut();
+        if let Some(coi) = state.try_borrow_mut::<crate::ops::web::CrossOriginIsolationState>() {
+            coi.0 = isolated;
+        } else {
+            state.put(crate::ops::web::CrossOriginIsolationState(isolated));
+        }
     }
 
     /// Configures Cross-Origin-Opener-Policy (COOP) and Cross-Origin-Embedder-Policy (COEP)
     /// headers, updating `crossOriginIsolated` per the HTML specification.
     pub fn set_cross_origin_isolation_headers(&mut self, coop: &str, coep: &str) {
-        let _ = self.execute_script(&format!(
-            "globalThis.__setCrossOriginIsolationHeaders('{coop}', '{coep}');"
-        ));
+        let coop_ok = coop.trim() == "same-origin";
+        let coep_trimmed = coep.trim();
+        let coep_ok = coep_trimmed == "require-corp" || coep_trimmed == "credentialless";
+        self.set_cross_origin_isolated(coop_ok && coep_ok);
     }
 
     /// Returns whether the JavaScript environment is currently cross-origin isolated.
     pub fn is_cross_origin_isolated(&mut self) -> bool {
-        let _guard = self.enter_isolate();
-        let val = self
-            .runtime
-            .execute_script("<coi>", "globalThis.crossOriginIsolated");
-        match val {
-            Ok(global) => {
-                deno_core::v8::scope!(scope, self.runtime.v8_isolate());
-                let local = deno_core::v8::Local::new(scope, global);
-                local.is_true()
-            }
-            Err(_) => false,
-        }
+        let state = self.op_state.borrow();
+        state
+            .try_borrow::<crate::ops::web::CrossOriginIsolationState>()
+            .is_some_and(|coi| coi.0)
     }
 
     /// Returns true if the DOM has been mutated since the last check.
     pub fn is_dom_dirty(&self) -> bool {
         *self.dom_dirty.borrow()
+    }
+
+    /// Returns and clears the host relayout flag (set whenever DOM mutations occur,
+    /// even if temporary measurement queries already consumed `dom_dirty`).
+    pub fn take_host_relayout_needed(&self) -> bool {
+        let dirty = *self.dom_dirty.borrow();
+        let flag = std::mem::replace(&mut *self.host_relayout_needed.borrow_mut(), false);
+        dirty || flag
     }
 
     /// Clears the DOM dirty flag.

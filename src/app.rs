@@ -192,7 +192,7 @@ impl ApplicationHandler for MangoApp {
             if state.browser.renderer_actor.is_none() {
                 let had_scripts =
                     state.browser.has_pending_scripts() && !state.browser.has_pending_layout();
-                if state.browser.has_pending_timers() || state.browser.is_loading() || had_scripts {
+                if state.browser.has_due_timers() || state.browser.is_loading() || had_scripts {
                     let mutated = state.browser.tick_js();
                     if mutated || had_scripts {
                         needs_redraw = true;
@@ -229,15 +229,18 @@ impl ApplicationHandler for MangoApp {
                 .as_mut()
                 .and_then(|rt| rt.take_pending_navigation())
             {
-                let resolved_url = if let Some(base) = &state.browser.base_url {
-                    base.resolve(&nav_url)
-                        .map(|u| u.to_string())
-                        .unwrap_or(nav_url)
-                } else {
-                    nav_url
-                };
-                state.browser.navigate(&resolved_url);
-                needs_redraw = true;
+                let trimmed = nav_url.trim();
+                if !trimmed.is_empty() && trimmed != "null" && trimmed != "undefined" {
+                    let resolved_url = if let Some(base) = &state.browser.base_url {
+                        base.resolve(trimmed)
+                            .map(|u| u.to_string())
+                            .unwrap_or_else(|_| trimmed.to_string())
+                    } else {
+                        trimmed.to_string()
+                    };
+                    state.browser.navigate(&resolved_url);
+                    needs_redraw = true;
+                }
             }
 
             // Drive CSS transitions and @keyframes animations
@@ -405,7 +408,9 @@ impl ApplicationHandler for MangoApp {
                             state.browser.handle_wheel_scroll_smooth(x, y);
                         }
                         MouseScrollDelta::PixelDelta(pos) => {
-                            state.browser.handle_wheel_scroll_pixels(pos.x as f32, pos.y as f32);
+                            state
+                                .browser
+                                .handle_wheel_scroll_pixels(pos.x as f32, pos.y as f32);
                         }
                     }
                     state.window.request_redraw();

@@ -122,8 +122,8 @@ impl BrowserChrome {
             self.scroll_to_y(0.0, false);
             return;
         }
-        let doc = self.active_document();
-        if let Some(node_id) = find_anchor_target(&doc, frag) {
+        let target = find_anchor_target(&self.document_view(), frag);
+        if let Some(node_id) = target {
             self.scroll_to_element(node_id, false);
         }
     }
@@ -152,24 +152,30 @@ impl BrowserChrome {
             }
         }
         if let Some(redirect) = redirect {
-            let nav_url = if let Some(base) = &self.base_url {
-                base.resolve(&redirect)
-                    .map(|u| u.to_string())
-                    .unwrap_or(redirect)
-            } else {
-                redirect
-            };
-            self.navigate(&nav_url);
+            let trimmed = redirect.trim();
+            if !trimmed.is_empty() && trimmed != "null" && trimmed != "undefined" {
+                let nav_url = if let Some(base) = &self.base_url {
+                    base.resolve(trimmed)
+                        .map(|u| u.to_string())
+                        .unwrap_or_else(|_| trimmed.to_string())
+                } else {
+                    trimmed.to_string()
+                };
+                self.navigate(&nav_url);
+            }
         }
         if let Some(open_req) = open_req {
-            let nav_url = if let Some(base) = &self.base_url {
-                base.resolve(&open_req.url)
-                    .map(|u| u.to_string())
-                    .unwrap_or(open_req.url)
-            } else {
-                open_req.url
-            };
-            self.new_tab_and_navigate(&nav_url);
+            let trimmed = open_req.url.trim();
+            if !trimmed.is_empty() && trimmed != "null" && trimmed != "undefined" {
+                let nav_url = if let Some(base) = &self.base_url {
+                    base.resolve(trimmed)
+                        .map(|u| u.to_string())
+                        .unwrap_or_else(|_| trimmed.to_string())
+                } else {
+                    trimmed.to_string()
+                };
+                self.new_tab_and_navigate(&nav_url);
+            }
         }
     }
 

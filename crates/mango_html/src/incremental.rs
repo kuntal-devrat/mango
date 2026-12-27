@@ -34,6 +34,9 @@ pub struct IncrementalParser {
     /// 0-3 byte incomplete UTF-8 tail waiting for more data.
     pending: Vec<u8>,
     scanned_up_to: usize,
+    /// When inside `<script>` or `<style>`, holds the expected ASCII closing prefix
+    /// (`"</script"` or `"</style"`) so script/CSS text is not parsed as HTML tags.
+    in_rawtext_tag: Option<&'static str>,
     discovered_hints: Vec<PreloadHint>,
     /// Membership index for `discovered_hints`; keeps streaming deduplication
     /// close to O(1) per hint while the Vec preserves discovery order.
@@ -50,7 +53,11 @@ impl IncrementalParser {
     ///
     /// Returns any newly discovered speculative preload hints in this chunk.
     pub fn feed_str(&mut self, chunk: &str) -> Vec<PreloadHint> {
-        self.push_bytes(chunk.as_bytes());
+        if self.pending.is_empty() {
+            self.buffer.push_str(chunk);
+        } else {
+            self.push_bytes(chunk.as_bytes());
+        }
         self.scan_new_hints()
     }
 
@@ -87,6 +94,41 @@ impl IncrementalParser {
         loop {
             let total_len = self.buffer.len();
             if self.scanned_up_to >= total_len {
+                break;
+            }
+            if let Some(end_tag) = self.in_rawtext_tag {
+                let slice = &self.buffer[self.scanned_up_to..];
+                if let Some(end_rel) = find_ascii_ci(slice, end_tag) {
+                    let after_tag_name = &slice[end_rel + end_tag.len()..];
+                    if after_tag_name.is_empty() {
+                        // Chunk split right after `</script` or `</style`; wait for next byte.
+                        self.scanned_up_to += end_rel;
+                        break;
+                    }
+                    let valid_boundary = after_tag_name
+                        .as_bytes()
+                        .first()
+                        .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>' || *b == b'/');
+                    if valid_boundary {
+                        if let Some(gt_rel) = after_tag_name.find('>') {
+                            self.scanned_up_to += end_rel + end_tag.len() + gt_rel + 1;
+                            self.in_rawtext_tag = None;
+                            continue;
+                        }
+                        self.scanned_up_to += end_rel;
+                        break;
+                    }
+                    self.scanned_up_to += end_rel + end_tag.len();
+                    continue;
+                }
+                let safe_keep = end_tag.len().saturating_sub(1);
+                if total_len.saturating_sub(self.scanned_up_to) > safe_keep {
+                    let mut next_pos = total_len - safe_keep;
+                    while next_pos > self.scanned_up_to && !self.buffer.is_char_boundary(next_pos) {
+                        next_pos -= 1;
+                    }
+                    self.scanned_up_to = next_pos;
+                }
                 break;
             }
             // scanned_up_to is always on a char boundary (we only advance past ASCII).
@@ -149,6 +191,18 @@ impl IncrementalParser {
 
             let tag_content = after_open[..tag_close].trim();
             self.scanned_up_to = tag_abs_start + 1 + tag_close + 1;
+
+            if !tag_content.starts_with('/') {
+                let name_end = tag_content
+                    .find(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
+                    .unwrap_or(tag_content.len());
+                let tag_name = &tag_content[..name_end];
+                if tag_name.eq_ignore_ascii_case("script") {
+                    self.in_rawtext_tag = Some("</script");
+                } else if tag_name.eq_ignore_ascii_case("style") {
+                    self.in_rawtext_tag = Some("</style");
+                }
+            }
 
             for hint in parse_tag_for_preload(tag_content) {
                 let key = (hint.url.clone(), hint.kind.clone(), hint.as_attr.clone());
@@ -246,6 +300,19 @@ fn incomplete_tail_len(data: &[u8]) -> usize {
     }
     // All last 4 bytes are continuations (invalid); not incomplete.
     0
+}
+
+fn find_ascii_ci(haystack: &str, needle: &str) -> Option<usize> {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    if n.is_empty() || h.len() < n.len() {
+        return None;
+    }
+    h.windows(n.len()).position(|w| {
+        w.iter()
+            .zip(n.iter())
+            .all(|(a, b)| a.to_ascii_lowercase() == b.to_ascii_lowercase())
+    })
 }
 
 fn rel_token_contains(rel: &str, token: &str) -> bool {
@@ -677,5 +744,22 @@ mod tests {
             .find_element_by_tag(doc2.root(), "div")
             .expect("div element present in final doc");
         assert_eq!(doc2.text_content(div), "Chunk 2");
+    }
+
+    #[test]
+    fn test_incremental_skips_rawtext_script_and_style_contents() {
+        let mut parser = IncrementalParser::new();
+        let h1 = parser.feed_str(
+            r#"<script src="app.js">const x = '<link rel="stylesheet" href="fake.css">'; if (a < b && c > d) {}</scr"#,
+        );
+        assert_eq!(h1.len(), 1);
+        assert_eq!(h1[0].url, "app.js");
+
+        let h2 = parser.feed_str(
+            r#"ipt><style>/* <img src="fake.png"> */ body::before { content: "</styl>"; }</style><img src="real.png">"#,
+        );
+        assert_eq!(h2.len(), 1);
+        assert_eq!(h2[0].url, "real.png");
+        assert_eq!(h2[0].kind, PreloadHintKind::Image);
     }
 }

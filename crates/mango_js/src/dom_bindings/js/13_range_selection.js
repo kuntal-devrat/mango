@@ -19,12 +19,44 @@
         return 0;
     }
 
+    function _isSameNode(a, b) {
+        if (a === b) return true;
+        if (!a || !b) return false;
+        if (a._nodeId !== undefined && b._nodeId !== undefined && a._nodeId === b._nodeId) return true;
+        return false;
+    }
+
+    function _getRoot(node) {
+        if (!node) return null;
+        if (typeof node.getRootNode === 'function') {
+            return node.getRootNode();
+        }
+        var cur = node;
+        while (cur.parentNode || cur._parentNode) {
+            cur = cur.parentNode || cur._parentNode;
+        }
+        return cur;
+    }
+
     function _getNodeLength(node) {
         if (!node) return 0;
-        if (node.nodeType === 3 || node.nodeType === 4 || node.nodeType === 8) {
-            return (node.nodeValue !== null && node.nodeValue !== undefined) ? String(node.nodeValue).length : (node.data ? String(node.data).length : (node.textContent || '').length);
+        var nt = node.nodeType;
+        if (nt === 10) { // DocumentType
+            return 0;
         }
-        return (node.childNodes || node._childNodes || []).length;
+        if (nt === 3 || nt === 4 || nt === 7 || nt === 8) { // Text, CDATASection, ProcessingInstruction, Comment
+            if (node.nodeValue !== null && node.nodeValue !== undefined) return String(node.nodeValue).length;
+            if (node.data !== null && node.data !== undefined) return String(node.data).length;
+            return (node.textContent || '').length;
+        }
+        var kids = node.childNodes || node._childNodes || [];
+        return kids.length;
+    }
+
+    function _isPartiallyContained(node, range) {
+        var isAncStart = _isInclusiveAncestor(node, range.startContainer);
+        var isAncEnd = _isInclusiveAncestor(node, range.endContainer);
+        return (isAncStart && !isAncEnd) || (!isAncStart && isAncEnd);
     }
 
     function _getCommonAncestor(a, b) {
@@ -139,18 +171,153 @@
     }
     globalThis._compareDocumentPositionNodes = _compareDocumentPositionNodes;
 
-    var _liveRanges = new Set();
-    globalThis._liveRanges = _liveRanges;
+    var _liveRangeRegistry = (typeof FinalizationRegistry !== 'undefined') ? new FinalizationRegistry(function(held) {
+        var root = held.rangeRoot;
+        if (root && root._liveRanges) {
+            root._liveRanges.delete(held.ref);
+        }
+    }) : null;
+
+    function _registerLiveRange(range) {
+        var root = _getRoot(range.startContainer);
+        range._root = root;
+        var ref = (typeof WeakRef !== 'undefined') ? new WeakRef(range) : range;
+        range._weakRef = ref;
+        if (root) {
+            if (!root._liveRanges) {
+                root._liveRanges = new Set();
+            }
+            root._liveRanges.add(ref);
+        }
+        if (_liveRangeRegistry && typeof WeakRef !== 'undefined') {
+            _liveRangeRegistry.register(range, { ref: ref, rangeRoot: root }, range);
+        }
+    }
+
+    // "Replace data": boundaries that point inside the replaced span are
+    // pulled back to its start. Both documents' test ranges rely on this, and
+    // it is what collapses a range after deleteContents() on a text node.
+    function _adjustRangesForReplaceData(node, offset, count) {
+        if (!node || node._nodeId === undefined || !count) return;
+        var root = _getRoot(node);
+        if (!root || !root._liveRanges || root._liveRanges.size === 0) return;
+        var end = offset + count;
+        var refs = [];
+        root._liveRanges.forEach(function(r) { refs.push(r); });
+        for (var i = 0; i < refs.length; i++) {
+            var ref = refs[i];
+            var r = (ref && typeof ref.deref === 'function') ? ref.deref() : ref;
+            if (!r) continue;
+            var touchesStart = r.startContainer && r.startContainer._nodeId === node._nodeId;
+            var touchesEnd = r.endContainer && r.endContainer._nodeId === node._nodeId;
+            if (!touchesStart && !touchesEnd) continue;
+            if (touchesStart && r._startOffset > offset && r._startOffset <= end) {
+                r._startOffset = offset;
+            }
+            if (touchesEnd && r._endOffset > offset && r._endOffset <= end) {
+                r._endOffset = offset;
+            }
+            if (r._updateState) r._updateState();
+        }
+    }
+    globalThis._adjustRangesForReplaceData = _adjustRangesForReplaceData;
+
+    function _updateRangeRoot(range) {
+        var oldRoot = range._root;
+        var newRoot = _getRoot(range.startContainer);
+        if (oldRoot === newRoot) return;
+        if (oldRoot && oldRoot._liveRanges) {
+            oldRoot._liveRanges.delete(range._weakRef || range);
+        }
+        range._root = newRoot;
+        if (newRoot) {
+            if (!newRoot._liveRanges) {
+                newRoot._liveRanges = new Set();
+            }
+            newRoot._liveRanges.add(range._weakRef || range);
+        }
+        if (_liveRangeRegistry && typeof WeakRef !== 'undefined') {
+            try { _liveRangeRegistry.unregister(range); } catch(e) {}
+            _liveRangeRegistry.register(range, { ref: range._weakRef, rangeRoot: newRoot }, range);
+        }
+    }
+    globalThis._updateRangeRoot = _updateRangeRoot;
+
+    function _unregisterLiveRange(range) {
+        var root = range._root;
+        if (root && root._liveRanges) {
+            root._liveRanges.delete(range._weakRef || range);
+        }
+        if (_liveRangeRegistry) {
+            try { _liveRangeRegistry.unregister(range); } catch(e) {}
+        }
+        range._root = null;
+    }
+
+    function AbstractRange() {
+        throw new TypeError("Illegal constructor");
+    }
+    AbstractRange.prototype = Object.create(Object.prototype);
+    AbstractRange.prototype.constructor = AbstractRange;
+    Object.defineProperty(AbstractRange.prototype, 'startContainer', {
+        get: function() {
+            if (this === AbstractRange.prototype) throw new TypeError("Illegal invocation");
+            return this._startContainer !== undefined ? this._startContainer : null;
+        },
+        configurable: true,
+        enumerable: true
+    });
+    Object.defineProperty(AbstractRange.prototype, 'startOffset', {
+        get: function() {
+            if (this === AbstractRange.prototype) throw new TypeError("Illegal invocation");
+            return this._startOffset !== undefined ? this._startOffset : 0;
+        },
+        configurable: true,
+        enumerable: true
+    });
+    Object.defineProperty(AbstractRange.prototype, 'endContainer', {
+        get: function() {
+            if (this === AbstractRange.prototype) throw new TypeError("Illegal invocation");
+            return this._endContainer !== undefined ? this._endContainer : null;
+        },
+        configurable: true,
+        enumerable: true
+    });
+    Object.defineProperty(AbstractRange.prototype, 'endOffset', {
+        get: function() {
+            if (this === AbstractRange.prototype) throw new TypeError("Illegal invocation");
+            return this._endOffset !== undefined ? this._endOffset : 0;
+        },
+        configurable: true,
+        enumerable: true
+    });
+    Object.defineProperty(AbstractRange.prototype, 'collapsed', {
+        get: function() {
+            if (this === AbstractRange.prototype) throw new TypeError("Illegal invocation");
+            var sc = this.startContainer;
+            var ec = this.endContainer;
+            var same = (sc === ec) || (sc && ec && sc._nodeId !== undefined && sc._nodeId === ec._nodeId);
+            return Boolean(same && this.startOffset === this.endOffset);
+        },
+        configurable: true,
+        enumerable: true
+    });
+    globalThis.AbstractRange = AbstractRange;
 
     function Range() {
-        this.startContainer = (typeof document !== 'undefined') ? document : null;
-        this.startOffset = 0;
-        this.endContainer = this.startContainer;
-        this.endOffset = 0;
-        this.collapsed = true;
-        this.commonAncestorContainer = this.startContainer;
-        _liveRanges.add(this);
+        if (!(this instanceof Range)) {
+            throw new TypeError("Failed to construct 'Range': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+        }
+        var initDoc = (typeof document !== 'undefined') ? document : null;
+        this._startContainer = initDoc;
+        this._startOffset = 0;
+        this._endContainer = initDoc;
+        this._endOffset = 0;
+        this.commonAncestorContainer = initDoc;
+        _registerLiveRange(this);
     }
+    Range.prototype = Object.create(AbstractRange.prototype);
+    Range.prototype.constructor = Range;
 
     Range.START_TO_START = 0;
     Range.START_TO_END = 1;
@@ -163,549 +330,193 @@
     Range.prototype.END_TO_START = 3;
 
     Range.prototype._updateState = function() {
-        this.collapsed = (this.startContainer === this.endContainer || (this.startContainer && this.endContainer && this.startContainer._nodeId !== undefined && this.startContainer._nodeId === this.endContainer._nodeId)) && (this.startOffset === this.endOffset);
-        this.commonAncestorContainer = _getCommonAncestor(this.startContainer, this.endContainer);
+        this.commonAncestorContainer = _getCommonAncestor(this._startContainer, this._endContainer);
+        _updateRangeRoot(this);
     };
 
     Range.prototype.setStart = function(node, offset) {
-        if (!node) throw new TypeError("Failed to execute 'setStart' on 'Range': parameter 1 is not of type 'Node'.");
-        offset = Math.max(0, parseInt(offset, 10) || 0);
-        var nodeRoot = node.getRootNode ? node.getRootNode() : (node.ownerDocument || document);
-        var currentRoot = this.startContainer ? (this.startContainer.getRootNode ? this.startContainer.getRootNode() : (this.startContainer.ownerDocument || document)) : null;
-        if (currentRoot && nodeRoot !== currentRoot) {
-            this.endContainer = node;
-            this.endOffset = offset;
+        if (arguments.length < 2) {
+            throw new TypeError("Failed to execute 'setStart' on 'Range': 2 arguments required, but only " + arguments.length + " present.");
         }
-        this.startContainer = node;
-        this.startOffset = offset;
-        if (!this.endContainer || _comparePoints(this.startContainer, this.startOffset, this.endContainer, this.endOffset) > 0) {
-            this.endContainer = node;
-            this.endOffset = offset;
+        if (!node || typeof node !== 'object') {
+            throw new TypeError("Failed to execute 'setStart' on 'Range': parameter 1 is not of type 'Node'.");
         }
+        if (node.nodeType === 10) {
+            throw new DOMException("The node cannot be a doctype.", "InvalidNodeTypeError");
+        }
+        var numOffset = Number(offset);
+        if (isNaN(numOffset) || numOffset < 0 || numOffset > _getNodeLength(node)) {
+            throw new DOMException("The offset " + offset + " is not in the allowed range.", "IndexSizeError");
+        }
+        offset = Math.floor(numOffset);
+
+        var nodeRoot = _getRoot(node);
+        var currentRoot = _getRoot(this._startContainer);
+        if (!_isSameNode(nodeRoot, currentRoot) || _comparePoints(node, offset, this._endContainer, this._endOffset) > 0) {
+            this._endContainer = node;
+            this._endOffset = offset;
+        }
+        this._startContainer = node;
+        this._startOffset = offset;
         this._updateState();
     };
 
     Range.prototype.setEnd = function(node, offset) {
-        if (!node) throw new TypeError("Failed to execute 'setEnd' on 'Range': parameter 1 is not of type 'Node'.");
-        offset = Math.max(0, parseInt(offset, 10) || 0);
-        var nodeRoot = node.getRootNode ? node.getRootNode() : (node.ownerDocument || document);
-        var currentRoot = this.startContainer ? (this.startContainer.getRootNode ? this.startContainer.getRootNode() : (this.startContainer.ownerDocument || document)) : null;
-        if (currentRoot && nodeRoot !== currentRoot) {
-            this.startContainer = node;
-            this.startOffset = offset;
+        if (arguments.length < 2) {
+            throw new TypeError("Failed to execute 'setEnd' on 'Range': 2 arguments required, but only " + arguments.length + " present.");
         }
-        this.endContainer = node;
-        this.endOffset = offset;
-        if (!this.startContainer || _comparePoints(this.startContainer, this.startOffset, this.endContainer, this.endOffset) > 0) {
-            this.startContainer = node;
-            this.startOffset = offset;
+        if (!node || typeof node !== 'object') {
+            throw new TypeError("Failed to execute 'setEnd' on 'Range': parameter 1 is not of type 'Node'.");
         }
+        if (node.nodeType === 10) {
+            throw new DOMException("The node cannot be a doctype.", "InvalidNodeTypeError");
+        }
+        var numOffset = Number(offset);
+        if (isNaN(numOffset) || numOffset < 0 || numOffset > _getNodeLength(node)) {
+            throw new DOMException("The offset " + offset + " is not in the allowed range.", "IndexSizeError");
+        }
+        offset = Math.floor(numOffset);
+
+        var nodeRoot = _getRoot(node);
+        var currentRoot = _getRoot(this._startContainer);
+        if (!_isSameNode(nodeRoot, currentRoot) || _comparePoints(node, offset, this._startContainer, this._startOffset) < 0) {
+            this._startContainer = node;
+            this._startOffset = offset;
+        }
+        this._endContainer = node;
+        this._endOffset = offset;
         this._updateState();
     };
 
     Range.prototype.setStartBefore = function(node) {
-        if (!node || !node.parentNode) throw new Error("InvalidNodeTypeError");
-        this.setStart(node.parentNode, _getNodeIndex(node));
+        if (arguments.length < 1) throw new TypeError("Failed to execute 'setStartBefore' on 'Range': 1 argument required.");
+        if (!node || typeof node !== 'object') throw new TypeError("Failed to execute 'setStartBefore' on 'Range': parameter 1 is not of type 'Node'.");
+        var p = node.parentNode || node._parentNode;
+        if (!p) {
+            throw new DOMException("The node provided does not have a parent.", "InvalidNodeTypeError");
+        }
+        this.setStart(p, _getNodeIndex(node));
     };
 
     Range.prototype.setStartAfter = function(node) {
-        if (!node || !node.parentNode) throw new Error("InvalidNodeTypeError");
-        this.setStart(node.parentNode, _getNodeIndex(node) + 1);
+        if (arguments.length < 1) throw new TypeError("Failed to execute 'setStartAfter' on 'Range': 1 argument required.");
+        if (!node || typeof node !== 'object') throw new TypeError("Failed to execute 'setStartAfter' on 'Range': parameter 1 is not of type 'Node'.");
+        var p = node.parentNode || node._parentNode;
+        if (!p) {
+            throw new DOMException("The node provided does not have a parent.", "InvalidNodeTypeError");
+        }
+        this.setStart(p, _getNodeIndex(node) + 1);
     };
 
     Range.prototype.setEndBefore = function(node) {
-        if (!node || !node.parentNode) throw new Error("InvalidNodeTypeError");
-        this.setEnd(node.parentNode, _getNodeIndex(node));
+        if (arguments.length < 1) throw new TypeError("Failed to execute 'setEndBefore' on 'Range': 1 argument required.");
+        if (!node || typeof node !== 'object') throw new TypeError("Failed to execute 'setEndBefore' on 'Range': parameter 1 is not of type 'Node'.");
+        var p = node.parentNode || node._parentNode;
+        if (!p) {
+            throw new DOMException("The node provided does not have a parent.", "InvalidNodeTypeError");
+        }
+        this.setEnd(p, _getNodeIndex(node));
     };
 
     Range.prototype.setEndAfter = function(node) {
-        if (!node || !node.parentNode) throw new Error("InvalidNodeTypeError");
-        this.setEnd(node.parentNode, _getNodeIndex(node) + 1);
+        if (arguments.length < 1) throw new TypeError("Failed to execute 'setEndAfter' on 'Range': 1 argument required.");
+        if (!node || typeof node !== 'object') throw new TypeError("Failed to execute 'setEndAfter' on 'Range': parameter 1 is not of type 'Node'.");
+        var p = node.parentNode || node._parentNode;
+        if (!p) {
+            throw new DOMException("The node provided does not have a parent.", "InvalidNodeTypeError");
+        }
+        this.setEnd(p, _getNodeIndex(node) + 1);
     };
 
     Range.prototype.collapse = function(toStart) {
         if (toStart) {
-            this.endContainer = this.startContainer;
-            this.endOffset = this.startOffset;
+            this._endContainer = this._startContainer;
+            this._endOffset = this._startOffset;
         } else {
-            this.startContainer = this.endContainer;
-            this.startOffset = this.endOffset;
+            this._startContainer = this._endContainer;
+            this._startOffset = this._endOffset;
         }
         this._updateState();
     };
 
     Range.prototype.selectNode = function(node) {
-        if (!node || !node.parentNode) throw new Error("InvalidNodeTypeError");
+        if (arguments.length < 1) throw new TypeError("Failed to execute 'selectNode' on 'Range': 1 argument required.");
+        if (!node || typeof node !== 'object') throw new TypeError("Failed to execute 'selectNode' on 'Range': parameter 1 is not of type 'Node'.");
+        var p = node.parentNode || node._parentNode;
+        if (!p) {
+            throw new DOMException("The node provided does not have a parent.", "InvalidNodeTypeError");
+        }
         var idx = _getNodeIndex(node);
-        this.setStart(node.parentNode, idx);
-        this.setEnd(node.parentNode, idx + 1);
+        this.setStart(p, idx);
+        this.setEnd(p, idx + 1);
     };
 
     Range.prototype.selectNodeContents = function(node) {
-        if (!node) throw new Error("TypeError: Node must not be null");
+        if (arguments.length < 1) throw new TypeError("Failed to execute 'selectNodeContents' on 'Range': 1 argument required.");
+        if (!node || typeof node !== 'object') throw new TypeError("Failed to execute 'selectNodeContents' on 'Range': parameter 1 is not of type 'Node'.");
+        if (node.nodeType === 10) {
+            throw new DOMException("The node cannot be a doctype.", "InvalidNodeTypeError");
+        }
         this.setStart(node, 0);
         this.setEnd(node, _getNodeLength(node));
     };
 
     Range.prototype.compareBoundaryPoints = function(how, sourceRange) {
-        if (!sourceRange) throw new Error("TypeError: sourceRange must not be null");
-        if (how === 0) {
-            return _comparePoints(this.startContainer, this.startOffset, sourceRange.startContainer, sourceRange.startOffset);
-        } else if (how === 1) {
-            return _comparePoints(this.endContainer, this.endOffset, sourceRange.startContainer, sourceRange.startOffset);
-        } else if (how === 2) {
-            return _comparePoints(this.endContainer, this.endOffset, sourceRange.endContainer, sourceRange.endOffset);
-        } else if (how === 3) {
-            return _comparePoints(this.startContainer, this.startOffset, sourceRange.endContainer, sourceRange.endOffset);
+        if (arguments.length < 2) {
+            throw new TypeError("Failed to execute 'compareBoundaryPoints' on 'Range': 2 arguments required, but only " + arguments.length + " present.");
         }
-        throw new Error("NotSupportedError: Invalid comparison method");
+        if (!sourceRange || typeof sourceRange !== 'object' || !(sourceRange instanceof Range || sourceRange.startContainer !== undefined)) {
+            throw new TypeError("Failed to execute 'compareBoundaryPoints' on 'Range': parameter 2 is not of type 'Range'.");
+        }
+        var n = Number(how);
+        var u16;
+        if (!isFinite(n) || n === 0) {
+            u16 = 0;
+        } else {
+            var intVal = Math.trunc(n);
+            u16 = intVal % 65536;
+            if (u16 < 0) u16 += 65536;
+        }
+        if (u16 !== 0 && u16 !== 1 && u16 !== 2 && u16 !== 3) {
+            throw new DOMException("The comparison method provided must be 0, 1, 2 or 3.", "NotSupportedError");
+        }
+        how = u16;
+        var rootA = _getRoot(this.startContainer);
+        var rootB = _getRoot(sourceRange.startContainer);
+        if (!_isSameNode(rootA, rootB)) {
+            throw new DOMException("The two ranges are in different documents or subtrees.", "WrongDocumentError");
+        }
+        var thisNode, thisOffset, otherNode, otherOffset;
+        if (how === 0) { // START_TO_START
+            thisNode = this.startContainer; thisOffset = this.startOffset;
+            otherNode = sourceRange.startContainer; otherOffset = sourceRange.startOffset;
+        } else if (how === 1) { // START_TO_END
+            thisNode = this.endContainer; thisOffset = this.endOffset;
+            otherNode = sourceRange.startContainer; otherOffset = sourceRange.startOffset;
+        } else if (how === 2) { // END_TO_END
+            thisNode = this.endContainer; thisOffset = this.endOffset;
+            otherNode = sourceRange.endContainer; otherOffset = sourceRange.endOffset;
+        } else { // END_TO_START (how === 3)
+            thisNode = this.startContainer; thisOffset = this.startOffset;
+            otherNode = sourceRange.endContainer; otherOffset = sourceRange.endOffset;
+        }
+        return _comparePoints(thisNode, thisOffset, otherNode, otherOffset);
     };
 
     Range.prototype.cloneRange = function() {
         var r = new Range();
-        r.setStart(this.startContainer, this.startOffset);
-        r.setEnd(this.endContainer, this.endOffset);
+        r._startContainer = this._startContainer;
+        r._startOffset = this._startOffset;
+        r._endContainer = this._endContainer;
+        r._endOffset = this._endOffset;
+        r.commonAncestorContainer = this.commonAncestorContainer;
         return r;
     };
 
+    // Both "is after the start" and "is before the end" are strict, so a node
+    // whose boundary coincides with the range boundary is not contained.
     function _isContained(node, range) {
-        return _comparePoints(range.startContainer, range.startOffset, node, 0) <= 0 &&
-               _comparePoints(node, _getNodeLength(node), range.endContainer, range.endOffset) <= 0;
+        return _comparePoints(range.startContainer, range.startOffset, node, 0) < 0 &&
+               _comparePoints(node, _getNodeLength(node), range.endContainer, range.endOffset) < 0;
     }
-
-    function _extractRangeContents(range, cloneOnly) {
-        var sc = range.startContainer, so = range.startOffset;
-        var ec = range.endContainer, eo = range.endOffset;
-        var ownerDoc = sc ? (sc.ownerDocument || sc._ownerDocument || (sc.nodeType === 9 ? sc : document)) : document;
-        var frag = ownerDoc.createDocumentFragment ? ownerDoc.createDocumentFragment() : _wrapElement(_createFragment());
-        if (range.collapsed) return frag;
-
-        var isSame = (sc === ec || (sc && ec && sc._nodeId !== undefined && sc._nodeId === ec._nodeId));
-        if (isSame && (sc.nodeType === 3 || sc.nodeType === 4 || sc.nodeType === 8)) {
-            var clone = sc.cloneNode(false);
-            var str = (sc.data || sc.nodeValue || '').substring(so, eo);
-            clone.nodeValue = str;
-            frag.appendChild(clone);
-            if (!cloneOnly) {
-                var full = sc.data || sc.nodeValue || '';
-                var remaining = full.substring(0, so) + full.substring(eo);
-                sc.nodeValue = remaining;
-            }
-            return frag;
-        }
-
-        var common = range.commonAncestorContainer || _getCommonAncestor(sc, ec);
-        var firstPartiallyContained = null;
-        if (!_isInclusiveAncestor(sc, ec)) {
-            var cur = sc;
-            while (cur && (cur.parentNode || cur._parentNode) !== common && !(cur.parentNode && cur.parentNode._nodeId !== undefined && common._nodeId !== undefined && cur.parentNode._nodeId === common._nodeId)) {
-                cur = cur.parentNode || cur._parentNode;
-            }
-            firstPartiallyContained = cur;
-        }
-
-        var lastPartiallyContained = null;
-        if (!_isInclusiveAncestor(ec, sc)) {
-            var cur = ec;
-            while (cur && (cur.parentNode || cur._parentNode) !== common && !(cur.parentNode && cur.parentNode._nodeId !== undefined && common._nodeId !== undefined && cur.parentNode._nodeId === common._nodeId)) {
-                cur = cur.parentNode || cur._parentNode;
-            }
-            lastPartiallyContained = cur;
-        }
-
-        var commonKids = common.childNodes ? Array.prototype.slice.call(common.childNodes) : (common._childNodes ? Array.prototype.slice.call(common._childNodes) : []);
-        var containedChildren = [];
-        for (var i = 0; i < commonKids.length; i++) {
-            var k = commonKids[i];
-            if (k && _isContained(k, range)) {
-                containedChildren.push(k);
-            }
-        }
-
-        var newOffset = 0;
-        if (firstPartiallyContained) {
-            newOffset = _getNodeIndex(firstPartiallyContained) + 1;
-        } else if (containedChildren.length > 0) {
-            newOffset = _getNodeIndex(containedChildren[0]);
-        }
-
-        if (firstPartiallyContained) {
-            if (firstPartiallyContained.nodeType === 3 || firstPartiallyContained.nodeType === 4 || firstPartiallyContained.nodeType === 8) {
-                var clone = firstPartiallyContained.cloneNode(false);
-                var full = firstPartiallyContained.data || firstPartiallyContained.nodeValue || '';
-                clone.nodeValue = full.substring(so);
-                frag.appendChild(clone);
-                if (!cloneOnly) {
-                    firstPartiallyContained.nodeValue = full.substring(0, so);
-                }
-            } else {
-                var clone = firstPartiallyContained.cloneNode(false);
-                frag.appendChild(clone);
-                var subrange = new Range();
-                subrange.setStart(sc, so);
-                subrange.setEnd(firstPartiallyContained, _getNodeLength(firstPartiallyContained));
-                var subfrag = _extractRangeContents(subrange, cloneOnly);
-                clone.appendChild(subfrag);
-            }
-        }
-
-        for (var j = 0; j < containedChildren.length; j++) {
-            var ck = containedChildren[j];
-            if (cloneOnly) {
-                frag.appendChild(ck.cloneNode(true));
-            } else {
-                frag.appendChild(ck);
-            }
-        }
-
-        if (lastPartiallyContained) {
-            if (lastPartiallyContained.nodeType === 3 || lastPartiallyContained.nodeType === 4 || lastPartiallyContained.nodeType === 8) {
-                var clone = lastPartiallyContained.cloneNode(false);
-                var full = lastPartiallyContained.data || lastPartiallyContained.nodeValue || '';
-                clone.nodeValue = full.substring(0, eo);
-                frag.appendChild(clone);
-                if (!cloneOnly) {
-                    lastPartiallyContained.nodeValue = full.substring(eo);
-                }
-            } else {
-                var clone = lastPartiallyContained.cloneNode(false);
-                frag.appendChild(clone);
-                var subrange = new Range();
-                subrange.setStart(lastPartiallyContained, 0);
-                subrange.setEnd(ec, eo);
-                var subfrag = _extractRangeContents(subrange, cloneOnly);
-                clone.appendChild(subfrag);
-            }
-        }
-
-        if (!cloneOnly) {
-            range.setStart(common, newOffset);
-            range.collapse(true);
-        }
-        return frag;
-    }
-
-    Range.prototype.deleteContents = function() {
-        _extractRangeContents(this, false);
-    };
-
-    Range.prototype.cloneContents = function() {
-        return _extractRangeContents(this, true);
-    };
-
-    Range.prototype.extractContents = function() {
-        return _extractRangeContents(this, false);
-    };
-
-    Range.prototype.insertNode = function(node) {
-        if (!node) throw new TypeError("Failed to execute 'insertNode' on 'Range': parameter 1 is not of type 'Node'.");
-        if (this.startContainer.nodeType === 7 || this.startContainer.nodeType === 8 ||
-            (this.startContainer.nodeType === 3 && !this.startContainer.parentNode) ||
-            this.startContainer === node) {
-            throw new DOMException("The node cannot be inserted at the specified point in the hierarchy.", "HierarchyRequestError");
-        }
-        var referenceNode = null;
-        if (this.startContainer.nodeType === 3) {
-            referenceNode = this.startContainer;
-        } else {
-            var scKids = this.startContainer.childNodes || this.startContainer._childNodes || [];
-            referenceNode = (this.startOffset < scKids.length) ? scKids[this.startOffset] : null;
-        }
-        var parent = referenceNode === null ? this.startContainer : (referenceNode.parentNode || referenceNode._parentNode);
-
-        if (this.startContainer.nodeType === 3) {
-            referenceNode = this.startContainer.splitText(this.startOffset);
-            parent = referenceNode.parentNode || referenceNode._parentNode;
-        }
-        if (node === referenceNode) {
-            referenceNode = referenceNode.nextSibling;
-        }
-        if (node.parentNode) {
-            node.parentNode.removeChild(node);
-        }
-        var newOffset = referenceNode === null ? _getNodeLength(parent) : _getNodeIndex(referenceNode);
-        var isFrag = node.nodeType === 11;
-        var nodeLen = isFrag ? (node.childNodes ? node.childNodes.length : 0) : 1;
-        newOffset += nodeLen;
-
-        parent.insertBefore(node, referenceNode);
-        if (this.collapsed) {
-            this.setEnd(parent, newOffset);
-        }
-    };
-
-    Range.prototype.surroundContents = function(newParent) {
-        if (!newParent) throw new TypeError("Failed to execute 'surroundContents' on 'Range': parameter 1 is not of type 'Node'.");
-        var npType = newParent.nodeType;
-        if (npType === 9 || npType === 10 || npType === 11) {
-            throw new DOMException("The node provided is invalid.", "InvalidNodeTypeError");
-        }
-        var sc = this.startContainer, ec = this.endContainer;
-        if (sc !== ec) {
-            if (_isPartiallyContained(sc, this) && sc.nodeType !== 3) {
-                throw new DOMException("The Range has partially contained non-Text boundary points.", "InvalidStateError");
-            }
-            if (_isPartiallyContained(ec, this) && ec.nodeType !== 3) {
-                throw new DOMException("The Range has partially contained non-Text boundary points.", "InvalidStateError");
-            }
-            var common = this.commonAncestorContainer || _getCommonAncestor(sc, ec);
-            var kids = common.childNodes || common._childNodes || [];
-            for (var i = 0; i < kids.length; i++) {
-                var k = kids[i];
-                if (k && k.nodeType !== 3 && _isPartiallyContained(k, this)) {
-                    throw new DOMException("The Range has partially contained non-Text nodes.", "InvalidStateError");
-                }
-            }
-        }
-        var frag = this.extractContents();
-        while (newParent.firstChild) newParent.removeChild(newParent.firstChild);
-        this.insertNode(newParent);
-        newParent.appendChild(frag);
-        this.selectNode(newParent);
-    };
-
-    Range.prototype.createContextualFragment = function(html) {
-        var frag = _wrapElement(_createFragment());
-        frag.innerHTML = String(html);
-        return frag;
-    };
-
-    Range.prototype.toString = function() {
-        if (this.collapsed) return '';
-        var sc = this.startContainer, so = this.startOffset;
-        var ec = this.endContainer, eo = this.endOffset;
-        var isSame = (sc === ec || (sc && ec && sc._nodeId !== undefined && sc._nodeId === ec._nodeId));
-        if (isSame && (sc.nodeType === 3 || sc.nodeType === 4)) {
-            return (sc.data || sc.nodeValue || '').substring(so, eo);
-        }
-        var s = '';
-        if (sc.nodeType === 3 || sc.nodeType === 4) {
-            s += (sc.data || sc.nodeValue || '').substring(so);
-        }
-        var root = this.commonAncestorContainer || sc;
-        if (root) {
-            function walkText(node) {
-                if (!node) return;
-                if (node.nodeType === 3 || node.nodeType === 4) {
-                    var sameStart = (node === sc || (sc && node._nodeId !== undefined && node._nodeId === sc._nodeId));
-                    var sameEnd = (node === ec || (ec && node._nodeId !== undefined && node._nodeId === ec._nodeId));
-                    if (!sameStart && !sameEnd) {
-                        var len = _getNodeLength(node);
-                        var afterStart = _comparePoints(sc, so, node, 0) <= 0;
-                        var beforeEnd = _comparePoints(node, len, ec, eo) <= 0;
-                        if (afterStart && beforeEnd) {
-                            s += (node.data || node.nodeValue || '');
-                        }
-                    }
-                } else {
-                    var kids = node.childNodes || node._childNodes || [];
-                    for (var i = 0; i < kids.length; i++) {
-                        walkText(kids[i]);
-                    }
-                }
-            }
-            var rootKids = root.childNodes || root._childNodes || [];
-            for (var i = 0; i < rootKids.length; i++) {
-                walkText(rootKids[i]);
-            }
-        }
-        if ((ec.nodeType === 3 || ec.nodeType === 4) && !isSame) {
-            s += (ec.data || ec.nodeValue || '').substring(0, eo);
-        }
-        return s;
-    };
-
-    Range.prototype.isPointInRange = function(node, offset) {
-        return _comparePoints(node, offset, this.startContainer, this.startOffset) >= 0 && _comparePoints(node, offset, this.endContainer, this.endOffset) <= 0;
-    };
-
-    Range.prototype.comparePoint = function(node, offset) {
-        if (_comparePoints(node, offset, this.startContainer, this.startOffset) < 0) return -1;
-        if (_comparePoints(node, offset, this.endContainer, this.endOffset) > 0) return 1;
-        return 0;
-    };
-
-    Range.prototype.intersectsNode = function(node) {
-        if (!node) return false;
-        var p = node.parentNode;
-        if (!p) return false;
-        var idx = _getNodeIndex(node);
-        return _comparePoints(p, idx, this.endContainer, this.endOffset) < 0 && _comparePoints(p, idx + 1, this.startContainer, this.startOffset) > 0;
-    };
-
-    Range.prototype.getBoundingClientRect = function() {
-        var startNode = this.startContainer;
-        while (startNode && startNode.nodeType !== 1) startNode = startNode.parentElement || startNode.parentNode;
-        var endNode = this.endContainer;
-        while (endNode && endNode.nodeType !== 1) endNode = endNode.parentElement || endNode.parentNode;
-
-        var startRect = (startNode && typeof startNode.getBoundingClientRect === 'function') ? startNode.getBoundingClientRect() : null;
-        var endRect = (endNode && typeof endNode.getBoundingClientRect === 'function') ? endNode.getBoundingClientRect() : null;
-
-        if (startRect && endRect && startRect !== endRect) {
-            var left = Math.min(startRect.left, endRect.left);
-            var top = Math.min(startRect.top, endRect.top);
-            var right = Math.max(startRect.right, endRect.right);
-            var bottom = Math.max(startRect.bottom, endRect.bottom);
-            var w = Math.max(0, right - left);
-            var h = Math.max(0, bottom - top);
-            return {
-                x: left, y: top, left: left, top: top, right: right, bottom: bottom, width: w, height: h,
-                toJSON: function() { return this; }
-            };
-        }
-        if (startRect) return startRect;
-        if (endRect) return endRect;
-        return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: function() { return this; } };
-    };
-
-    Range.prototype.getClientRects = function() {
-        var r = this.getBoundingClientRect();
-        if (r && (r.width > 0 || r.height > 0)) return [r];
-        return [];
-    };
-
-    Range.prototype.detach = function() {
-        if (_liveRanges) _liveRanges.delete(this);
-    };
-
-    globalThis.Range = Range;
-
-    function _notifyRangeNodeRemoved(parent, node, index) {
-        if (!_liveRanges || _liveRanges.size === 0) return;
-        _liveRanges.forEach(function(range) {
-            var updated = false;
-            if (range.startContainer === node || _isDescendantOf(range.startContainer, node)) {
-                range.startContainer = parent;
-                range.startOffset = index;
-                updated = true;
-            } else if (range.startContainer === parent && range.startOffset > index) {
-                range.startOffset--;
-                updated = true;
-            }
-            if (range.endContainer === node || _isDescendantOf(range.endContainer, node)) {
-                range.endContainer = parent;
-                range.endOffset = index;
-                updated = true;
-            } else if (range.endContainer === parent && range.endOffset > index) {
-                range.endOffset--;
-                updated = true;
-            }
-            if (updated && range._updateState) range._updateState();
-        });
-    }
-    globalThis._notifyRangeNodeRemoved = _notifyRangeNodeRemoved;
-
-    function _notifyRangeSplitText(node, newNode, offset) {
-        if (!_liveRanges || _liveRanges.size === 0) return;
-        var parent = node.parentNode || node._parentNode;
-        var nodeIndex = -1;
-        if (parent && parent._childNodes) {
-            nodeIndex = parent._childNodes.indexOf(node);
-        }
-        if (nodeIndex === -1 && typeof _getNodeIndex === 'function') {
-            nodeIndex = _getNodeIndex(node);
-        }
-        _liveRanges.forEach(function(range) {
-            var updated = false;
-            if (range.startContainer === node && range.startOffset > offset) {
-                range.startContainer = newNode;
-                range.startOffset -= offset;
-                updated = true;
-            }
-            if (range.endContainer === node && range.endOffset > offset) {
-                range.endContainer = newNode;
-                range.endOffset -= offset;
-                updated = true;
-            }
-            if (parent && (range.startContainer === parent || (range.startContainer && parent && range.startContainer._nodeId !== undefined && range.startContainer._nodeId === parent._nodeId)) && range.startOffset === nodeIndex + 1) {
-                range.startOffset++;
-                updated = true;
-            }
-            if (parent && (range.endContainer === parent || (range.endContainer && parent && range.endContainer._nodeId !== undefined && range.endContainer._nodeId === parent._nodeId)) && range.endOffset === nodeIndex + 1) {
-                range.endOffset++;
-                updated = true;
-            }
-            if (updated && range._updateState) range._updateState();
-        });
-    }
-    globalThis._notifyRangeSplitText = _notifyRangeSplitText;
-
-    function _notifyRangeNormalizeMerge(node, prevLength, sibling) {
-        if (!_liveRanges || _liveRanges.size === 0) return;
-        var parent = sibling.parentNode || sibling._parentNode;
-        var siblingIndex = -1;
-        if (parent && parent._childNodes) {
-            siblingIndex = parent._childNodes.indexOf(sibling);
-        }
-        if (siblingIndex === -1 && typeof _getNodeIndex === 'function') {
-            siblingIndex = _getNodeIndex(sibling);
-        }
-        _liveRanges.forEach(function(range) {
-            var updated = false;
-            if (range.startContainer === sibling || (range.startContainer && sibling && range.startContainer._nodeId !== undefined && range.startContainer._nodeId === sibling._nodeId)) {
-                range.startContainer = node;
-                range.startOffset = prevLength + range.startOffset;
-                updated = true;
-            }
-            if (range.endContainer === sibling || (range.endContainer && sibling && range.endContainer._nodeId !== undefined && range.endContainer._nodeId === sibling._nodeId)) {
-                range.endContainer = node;
-                range.endOffset = prevLength + range.endOffset;
-                updated = true;
-            }
-            if (parent && (range.startContainer === parent || (range.startContainer && parent && range.startContainer._nodeId !== undefined && range.startContainer._nodeId === parent._nodeId)) && range.startOffset === siblingIndex) {
-                range.startContainer = node;
-                range.startOffset = prevLength;
-                updated = true;
-            }
-            if (parent && (range.endContainer === parent || (range.endContainer && parent && range.endContainer._nodeId !== undefined && range.endContainer._nodeId === parent._nodeId)) && range.endOffset === siblingIndex) {
-                range.endContainer = node;
-                range.endOffset = prevLength;
-                updated = true;
-            }
-            if (updated && range._updateState) range._updateState();
-        });
-    }
-    globalThis._notifyRangeNormalizeMerge = _notifyRangeNormalizeMerge;
-
-    function _isExclusiveTextNode(node) {
-        if (!node) return false;
-        if (node.nodeType !== 3) return false;
-        if (node._isCDATA) return false;
-        if (node.nodeName !== "#text") return false;
-        if (typeof CDATASection !== 'undefined' && node instanceof CDATASection) return false;
-        return true;
-    }
-    globalThis._isExclusiveTextNode = _isExclusiveTextNode;
-
-    function _normalizeNode(root) {
-        if (!root) return;
-        var child = root.firstChild;
-        while (child) {
-            var next = child.nextSibling;
-            if (_isExclusiveTextNode(child)) {
-                var dataLen = (child.data !== undefined && child.data !== null) ? child.data.length : ((child.nodeValue !== undefined && child.nodeValue !== null) ? child.nodeValue.length : 0);
-                if (dataLen === 0) {
-                    root.removeChild(child);
-                    child = next;
-                    continue;
-                }
-                var sib = child.nextSibling;
-                while (sib && _isExclusiveTextNode(sib)) {
-                    var sibNext = sib.nextSibling;
-                    var sibData = (sib.data !== undefined && sib.data !== null) ? sib.data : (sib.nodeValue || "");
-                    var prevLen = (child.data !== undefined && child.data !== null) ? child.data.length : (child.nodeValue ? child.nodeValue.length : 0);
-                    _notifyRangeNormalizeMerge(child, prevLen, sib);
-                    child.data = (child.data || "") + sibData;
-                    root.removeChild(sib);
-                    sib = sibNext;
-                }
-                child = sib;
-            } else {
-                _normalizeNode(child);
-                child = next;
-            }
-        }
-    }
-    globalThis._normalizeNode = _normalizeNode;
 

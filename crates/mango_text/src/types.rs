@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub use mango_paint::{FontFamily, FontStyle, FontWeight, TextDecoration};
 use fontdue::Font;
+pub use mango_paint::{FontFamily, FontStyle, FontWeight, TextDecoration};
 use quick_cache::Weighter;
 use quick_cache::sync::Cache;
 
@@ -33,7 +33,7 @@ pub struct CachedGlyph {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GlyphKey {
     Char(char),
-    Index { glyph_id: u16, font_ptr: usize },
+    Index { glyph_id: u16, font_hash: usize },
 }
 
 pub(crate) type GlyphCacheKey = (FontFamily, FontWeight, u32, GlyphKey);
@@ -173,7 +173,7 @@ impl super::manager::FontManager {
             size_key,
             GlyphKey::Index {
                 glyph_id,
-                font_ptr: font as *const Font as usize,
+                font_hash: font.file_hash(),
             },
         );
 

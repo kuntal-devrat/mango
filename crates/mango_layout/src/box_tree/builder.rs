@@ -185,6 +185,7 @@ pub fn build_box_tree_with_maps(
             Display::Block
             | Display::FlowRoot
             | Display::Grid
+            | Display::GridLanes
             | Display::Flex
             | Display::Table
             | Display::TableRow
@@ -199,9 +200,11 @@ pub fn build_box_tree_with_maps(
             Display::Inline | Display::Ruby | Display::RubyBase | Display::RubyText => {
                 BoxType::InlineNode
             }
-            Display::InlineBlock | Display::InlineFlex | Display::InlineGrid => {
-                BoxType::InlineBlock
-            }
+            Display::InlineBlock
+            | Display::InlineFlex
+            | Display::InlineGrid
+            | Display::InlineGridLanes
+            | Display::InlineTable => BoxType::InlineBlock,
             Display::None | Display::Contents => BoxType::AnonymousBlock, // Handled before reaching here
         }
     };
@@ -224,11 +227,12 @@ pub fn build_box_tree_with_maps(
             .all(|c| c.style.display != Display::Contents)
     {
         use rayon::prelude::*;
+        let ctx = crate::ParallelLayoutContext::capture(true);
         styled_node
             .children
             .par_iter()
             .filter(|c| c.style.display != Display::None)
-            .map(|c| build_box_tree_with_maps(c, maps))
+            .map(|c| ctx.run(|| build_box_tree_with_maps(c, maps)).0)
             .collect::<Vec<LayoutBox>>()
     } else {
         let mut raw_children = Vec::with_capacity(styled_node.children.len());
@@ -240,11 +244,14 @@ pub fn build_box_tree_with_maps(
 
     let is_flex = styled_node.style.display == Display::Flex
         || styled_node.style.display == Display::InlineFlex;
-    let is_grid = styled_node.style.display == Display::Grid
-        || styled_node.style.display == Display::InlineGrid;
+    let is_grid = matches!(
+        styled_node.style.display,
+        Display::Grid | Display::InlineGrid | Display::GridLanes | Display::InlineGridLanes
+    );
     let is_table_context = matches!(
         styled_node.style.display,
         Display::Table
+            | Display::InlineTable
             | Display::TableRow
             | Display::TableRowGroup
             | Display::TableHeaderGroup
@@ -295,7 +302,8 @@ pub fn build_box_tree_with_maps(
                 if is_stray_text {
                     child.is_independent_formatting_context = false;
                     let anon = current_anon_text.get_or_insert_with(|| {
-                        let anon_style = create_anonymous_box_style(&styled_node.style, Display::Block);
+                        let anon_style =
+                            create_anonymous_box_style(&styled_node.style, Display::Block);
                         let mut b = LayoutBox::new_anonymous_block(Some(anon_style.into()));
                         b.is_independent_formatting_context = true;
                         b
@@ -354,8 +362,10 @@ pub fn build_box_tree_with_maps(
             })
             .collect();
 
-        let is_table_root = styled_node.style.display == Display::Table
-            || styled_node.tag_name.as_deref() == Some("table");
+        let is_table_root = matches!(
+            styled_node.style.display,
+            Display::Table | Display::InlineTable
+        ) || styled_node.tag_name.as_deref() == Some("table");
 
         if is_table_root {
             // Apply CSS 2.1 §17.2.1 Anonymous table objects
@@ -439,8 +449,14 @@ pub fn build_box_tree_with_maps(
         }
     } else if !matches!(
         styled_node.style.display,
-        Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
-    ) && (root_box.is_block() || root_box.box_type == BoxType::InlineBlock) {
+        Display::Flex
+            | Display::InlineFlex
+            | Display::Grid
+            | Display::InlineGrid
+            | Display::GridLanes
+            | Display::InlineGridLanes
+    ) && (root_box.is_block() || root_box.box_type == BoxType::InlineBlock)
+    {
         // Apply CSS 2.1 §9.2.1.1: If an inline child contains an in-flow block-level box,
         // break the inline box around the block box so the block becomes an in-flow child of this container.
         let has_inlines = raw_children.iter().any(|c| c.is_inline());
@@ -467,9 +483,7 @@ pub fn build_box_tree_with_maps(
             let mut final_children = Vec::with_capacity(raw_children.len());
             let mut current_anonymous: Option<LayoutBox> = None;
 
-            let is_ignorable_whitespace_box = |b: &LayoutBox| -> bool {
-                is_whitespace_only_box(b)
-            };
+            let is_ignorable_whitespace_box = |b: &LayoutBox| -> bool { is_whitespace_only_box(b) };
 
             for child in raw_children {
                 if child.is_out_of_flow() {

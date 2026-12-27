@@ -642,13 +642,21 @@ impl ComplexSelector {
         let is_scope_anchor = |compound: &CompoundSelector| -> bool {
             compound.simple_selectors == [SimpleSelector::Universal]
                 || compound.simple_selectors == [SimpleSelector::Nesting]
-                || compound.simple_selectors.iter().any(|s| matches!(s, SimpleSelector::PseudoClass(pc) if pc == "scope"))
+                || compound
+                    .simple_selectors
+                    .iter()
+                    .any(|s| matches!(s, SimpleSelector::PseudoClass(pc) if pc == "scope"))
         };
 
         match combinator {
             Combinator::Child => {
                 let origin = expected_origin.or_else(current_scope_root);
-                let Some(parent) = parent_element(current_node, doc) else {
+                let parent_opt = parent_element(current_node, doc).or_else(|| {
+                    doc.get(current_node)
+                        .and_then(|n| n.parent)
+                        .and_then(|pid| doc.get_host_for_shadow_root(pid))
+                });
+                let Some(parent) = parent_opt else {
                     if tail_idx == 0 && origin == Some(doc.root()) {
                         if doc.get(current_node).and_then(|n| n.parent) == Some(doc.root()) {
                             if is_scope_anchor(prev_compound) {
@@ -658,8 +666,14 @@ impl ComplexSelector {
                     }
                     return false;
                 };
+                let direct_shadow_parent = doc
+                    .get(current_node)
+                    .and_then(|n| n.parent)
+                    .filter(|&pid| doc.get_host_for_shadow_root(pid) == Some(parent));
                 if tail_idx == 0 && origin.is_some() {
-                    if Some(parent) != origin {
+                    let origin_matches = Some(parent) == origin
+                        || (direct_shadow_parent.is_some() && direct_shadow_parent == origin);
+                    if !origin_matches {
                         return false;
                     }
                     let is_anchor = is_scope_anchor(prev_compound);

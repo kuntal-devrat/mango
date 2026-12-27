@@ -85,6 +85,10 @@ pub struct LayoutBox {
     pub containing_block_direction: Option<mango_css::values::Direction>,
     /// Flags indicating which margins have been trimmed by `margin-trim`.
     pub trimmed_margins: TrimmedMargins,
+    /// Pre-child-collapse own bottom margin (so CSSOM resolved values retain the box's own margin while layout propagates collapsed descendant margins).
+    pub own_margin_bottom: Option<f32>,
+    /// Resolved CSSOM `grid-template-columns` and `grid-template-rows` track lists after layout.
+    pub resolved_grid_tracks: Option<(String, String)>,
 }
 
 /// Tracks whether margins are trimmed by `margin-trim` per physical edge.
@@ -126,6 +130,8 @@ impl Clone for LayoutBox {
             containing_block_writing_mode: self.containing_block_writing_mode,
             containing_block_direction: self.containing_block_direction,
             trimmed_margins: self.trimmed_margins,
+            own_margin_bottom: self.own_margin_bottom,
+            resolved_grid_tracks: self.resolved_grid_tracks.clone(),
         }
     }
 }
@@ -156,6 +162,7 @@ impl PartialEq for LayoutBox {
             && self.containing_block_writing_mode == other.containing_block_writing_mode
             && self.containing_block_direction == other.containing_block_direction
             && self.trimmed_margins == other.trimmed_margins
+            && self.own_margin_bottom == other.own_margin_bottom
     }
 }
 

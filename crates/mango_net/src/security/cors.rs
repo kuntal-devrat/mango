@@ -26,19 +26,39 @@ impl Origin {
             _ => 0,
         };
         let after_scheme = &trimmed[idx + 3..];
-        let host_part = after_scheme
+        let authority = after_scheme
             .split(['/', '?', '#'])
             .next()?
             .to_ascii_lowercase();
+        // Strip optional userinfo (`user:pass@host:port`) before parsing host/port.
+        let host_port = authority
+            .rsplit_once('@')
+            .map(|(_, hp)| hp)
+            .unwrap_or(&authority);
 
-        let (host, port) = if let Some(colon) = host_part.rfind(':') {
-            let h = host_part[..colon].to_string();
-            let p = host_part[colon + 1..]
-                .parse::<u16>()
-                .unwrap_or(default_port);
-            (h, p)
+        let (host, port) = if let Some(rest) = host_port.strip_prefix('[') {
+            // IPv6 literal `[::1]` or `[::1]:8080`
+            let end_bracket = rest.find(']')?;
+            let ipv6 = format!("[{}]", &rest[..end_bracket]);
+            let after_bracket = &rest[end_bracket + 1..];
+            if after_bracket.is_empty() {
+                (ipv6, default_port)
+            } else {
+                let port_str = after_bracket.strip_prefix(':')?;
+                if port_str.is_empty() {
+                    (ipv6, default_port)
+                } else {
+                    (ipv6, port_str.parse::<u16>().ok()?)
+                }
+            }
+        } else if let Some((h, port_str)) = host_port.rsplit_once(':') {
+            if port_str.is_empty() {
+                (h.to_string(), default_port)
+            } else {
+                (h.to_string(), port_str.parse::<u16>().ok()?)
+            }
         } else {
-            (host_part, default_port)
+            (host_port.to_string(), default_port)
         };
 
         if host.is_empty() {

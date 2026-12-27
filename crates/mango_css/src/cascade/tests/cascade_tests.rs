@@ -629,3 +629,20 @@ fn test_host_cascading() {
         Some(&Value::Length(crate::values::Length::Px(2.0)))
     );
 }
+
+#[test]
+fn test_ancestor_and_sibling_combinator_matching() {
+    let html = r#"<div class="container"><p class="intro">Intro</p><span class="target">Target</span></div>"#;
+    let doc = parse_html(html);
+    let root = doc.root();
+    let span_id = doc.find_element_by_tag(root, "span").unwrap();
+
+    let css = r#"div.container > p.intro + span.target { color: rgb(0, 128, 0); }"#;
+    let sheet = parse_stylesheet(css);
+    let mut order = 0;
+    let mut index = RuleIndex::new();
+    index.add_stylesheet(&sheet, Origin::Author, &mut order);
+
+    let style = crate::computed::compute_style_with_index(span_id, &doc, &index, None);
+    assert_eq!(style.color, mango_core::Color::rgb(0, 128, 0));
+}

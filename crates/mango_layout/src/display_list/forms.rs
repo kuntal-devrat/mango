@@ -150,7 +150,8 @@ pub(crate) fn render_form_control(
                         let is_default_bg = s.background_color == Color::rgb(239, 239, 239)
                             || s.background_color == Color::rgb(240, 240, 240);
                         if is_default_bg && border_box.width() > 4.0 && border_box.height() > 4.0 {
-                            let bevel_color = apply_opacity(Color::rgba(255, 255, 255, 90), opacity);
+                            let bevel_color =
+                                apply_opacity(Color::rgba(255, 255, 255, 90), opacity);
                             let shadow_color = apply_opacity(Color::rgba(0, 0, 0, 30), opacity);
                             list.push(DisplayCommand::DrawLine {
                                 x1: border_box.x() + 2.0,
@@ -651,11 +652,12 @@ pub(crate) fn render_form_control(
                     || box_node.get_attribute("data-mango-popover-open") == Some("true");
 
                 if is_open {
-                    let options_raw = box_node
-                        .get_attribute("_mango_all_options")
-                        .unwrap_or("");
+                    let options_raw = box_node.get_attribute("_mango_all_options").unwrap_or("");
                     let options: Vec<&str> = if !options_raw.is_empty() {
-                        options_raw.split('\u{1F}').filter(|s| !s.is_empty()).collect()
+                        options_raw
+                            .split('\u{1F}')
+                            .filter(|s| !s.is_empty())
+                            .collect()
                     } else if !selected_text.is_empty() {
                         vec![selected_text]
                     } else {
@@ -858,10 +860,9 @@ pub(crate) fn render_form_control(
                 render_progress_element(box_node, s, opacity, list, content);
             }
         }
-        "meter"
-            if s.appearance != mango_css::values::Appearance::None => {
-                render_meter_element(box_node, s, opacity, list, content);
-            }
+        "meter" if s.appearance != mango_css::values::Appearance::None => {
+            render_meter_element(box_node, s, opacity, list, content);
+        }
         _ => {}
     }
 }

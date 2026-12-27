@@ -177,158 +177,159 @@ pub(crate) fn resolve_inline_containing_blocks(
                 })
                 .collect();
         }
-        let cb_rect = if !matching.is_empty() {
-            match wm {
-                WritingMode::VerticalRl
-                | WritingMode::VerticalLr
-                | WritingMode::SidewaysRl
-                | WritingMode::SidewaysLr => {
-                    let mut first_boxes: Vec<&LayoutBox> = Vec::new();
-                    let first_x = matching[0].dimensions.content.x();
-                    for b in &matching {
-                        if (b.dimensions.content.x() - first_x).abs() < 1.0 {
-                            first_boxes.push(b);
-                        } else {
-                            break;
+        let cb_rect =
+            if let (Some(first_match), Some(last_match)) = (matching.first(), matching.last()) {
+                match wm {
+                    WritingMode::VerticalRl
+                    | WritingMode::VerticalLr
+                    | WritingMode::SidewaysRl
+                    | WritingMode::SidewaysLr => {
+                        let mut first_boxes: Vec<&LayoutBox> = Vec::new();
+                        let first_x = first_match.dimensions.content.x();
+                        for b in &matching {
+                            if (b.dimensions.content.x() - first_x).abs() < 1.0 {
+                                first_boxes.push(b);
+                            } else {
+                                break;
+                            }
                         }
-                    }
 
-                    let mut last_boxes: Vec<&LayoutBox> = Vec::new();
-                    let last_x = matching.last().unwrap().dimensions.content.x();
-                    for b in matching.iter().rev() {
-                        if (b.dimensions.content.x() - last_x).abs() < 1.0 {
-                            last_boxes.push(b);
-                        } else {
-                            break;
+                        let mut last_boxes: Vec<&LayoutBox> = Vec::new();
+                        let last_x = last_match.dimensions.content.x();
+                        for b in matching.iter().rev() {
+                            if (b.dimensions.content.x() - last_x).abs() < 1.0 {
+                                last_boxes.push(b);
+                            } else {
+                                break;
+                            }
                         }
+
+                        let f_top = first_boxes
+                            .iter()
+                            .map(|b| b.dimensions.content.y())
+                            .fold(f32::INFINITY, f32::min);
+                        let f_bottom = first_boxes
+                            .iter()
+                            .map(|b| b.dimensions.content.bottom())
+                            .fold(f32::NEG_INFINITY, f32::max);
+                        let f_left = first_boxes
+                            .iter()
+                            .map(|b| b.dimensions.content.x())
+                            .fold(f32::INFINITY, f32::min);
+                        let f_right = first_boxes
+                            .iter()
+                            .map(|b| b.dimensions.content.right())
+                            .fold(f32::NEG_INFINITY, f32::max);
+                        let first_box = Rect::new(
+                            f_left,
+                            f_top,
+                            (f_right - f_left).max(0.0),
+                            (f_bottom - f_top).max(0.0),
+                        );
+
+                        let l_top = last_boxes
+                            .iter()
+                            .map(|b| b.dimensions.content.y())
+                            .fold(f32::INFINITY, f32::min);
+                        let l_bottom = last_boxes
+                            .iter()
+                            .map(|b| b.dimensions.content.bottom())
+                            .fold(f32::NEG_INFINITY, f32::max);
+                        let l_left = last_boxes
+                            .iter()
+                            .map(|b| b.dimensions.content.x())
+                            .fold(f32::INFINITY, f32::min);
+                        let l_right = last_boxes
+                            .iter()
+                            .map(|b| b.dimensions.content.right())
+                            .fold(f32::NEG_INFINITY, f32::max);
+                        let last_box = Rect::new(
+                            l_left,
+                            l_top,
+                            (l_right - l_left).max(0.0),
+                            (l_bottom - l_top).max(0.0),
+                        );
+
+                        compute_inline_containing_block_rect(first_box, last_box, eff_dir, wm)
                     }
+                    WritingMode::HorizontalTb => {
+                        let mut first_boxes: Vec<&LayoutBox> = Vec::new();
+                        let first_y = first_match.dimensions.content.y();
+                        for b in &matching {
+                            if (b.dimensions.content.y() - first_y).abs() < 1.0 {
+                                first_boxes.push(b);
+                            } else {
+                                break;
+                            }
+                        }
 
-                    let f_top = first_boxes
-                        .iter()
-                        .map(|b| b.dimensions.content.y())
-                        .fold(f32::INFINITY, f32::min);
-                    let f_bottom = first_boxes
-                        .iter()
-                        .map(|b| b.dimensions.content.bottom())
-                        .fold(f32::NEG_INFINITY, f32::max);
-                    let f_left = first_boxes
-                        .iter()
-                        .map(|b| b.dimensions.content.x())
-                        .fold(f32::INFINITY, f32::min);
-                    let f_right = first_boxes
-                        .iter()
-                        .map(|b| b.dimensions.content.right())
-                        .fold(f32::NEG_INFINITY, f32::max);
-                    let first_box = Rect::new(
-                        f_left,
-                        f_top,
-                        (f_right - f_left).max(0.0),
-                        (f_bottom - f_top).max(0.0),
-                    );
+                        let mut last_boxes: Vec<&LayoutBox> = Vec::new();
+                        let last_y = last_match.dimensions.content.y();
+                        for b in matching.iter().rev() {
+                            if (b.dimensions.content.y() - last_y).abs() < 1.0 {
+                                last_boxes.push(b);
+                            } else {
+                                break;
+                            }
+                        }
 
-                    let l_top = last_boxes
-                        .iter()
-                        .map(|b| b.dimensions.content.y())
-                        .fold(f32::INFINITY, f32::min);
-                    let l_bottom = last_boxes
-                        .iter()
-                        .map(|b| b.dimensions.content.bottom())
-                        .fold(f32::NEG_INFINITY, f32::max);
-                    let l_left = last_boxes
-                        .iter()
-                        .map(|b| b.dimensions.content.x())
-                        .fold(f32::INFINITY, f32::min);
-                    let l_right = last_boxes
-                        .iter()
-                        .map(|b| b.dimensions.content.right())
-                        .fold(f32::NEG_INFINITY, f32::max);
-                    let last_box = Rect::new(
-                        l_left,
-                        l_top,
-                        (l_right - l_left).max(0.0),
-                        (l_bottom - l_top).max(0.0),
-                    );
+                        let f_top = first_boxes
+                            .iter()
+                            .map(|b| b.dimensions.content.y())
+                            .fold(f32::INFINITY, f32::min);
+                        let f_bottom = first_boxes
+                            .iter()
+                            .map(|b| b.dimensions.content.bottom())
+                            .fold(f32::NEG_INFINITY, f32::max);
+                        let f_left = first_boxes
+                            .iter()
+                            .map(|b| b.dimensions.content.x())
+                            .fold(f32::INFINITY, f32::min);
+                        let f_right = first_boxes
+                            .iter()
+                            .map(|b| b.dimensions.content.right())
+                            .fold(f32::NEG_INFINITY, f32::max);
+                        let first_box = Rect::new(
+                            f_left,
+                            f_top,
+                            (f_right - f_left).max(0.0),
+                            (f_bottom - f_top).max(0.0),
+                        );
 
-                    compute_inline_containing_block_rect(first_box, last_box, eff_dir, wm)
+                        let l_top = last_boxes
+                            .iter()
+                            .map(|b| b.dimensions.content.y())
+                            .fold(f32::INFINITY, f32::min);
+                        let l_bottom = last_boxes
+                            .iter()
+                            .map(|b| b.dimensions.content.bottom())
+                            .fold(f32::NEG_INFINITY, f32::max);
+                        let l_left = last_boxes
+                            .iter()
+                            .map(|b| b.dimensions.content.x())
+                            .fold(f32::INFINITY, f32::min);
+                        let l_right = last_boxes
+                            .iter()
+                            .map(|b| b.dimensions.content.right())
+                            .fold(f32::NEG_INFINITY, f32::max);
+                        let last_box = Rect::new(
+                            l_left,
+                            l_top,
+                            (l_right - l_left).max(0.0),
+                            (l_bottom - l_top).max(0.0),
+                        );
+
+                        compute_inline_containing_block_rect(first_box, last_box, eff_dir, wm)
+                    }
                 }
-                WritingMode::HorizontalTb => {
-                    let mut first_boxes: Vec<&LayoutBox> = Vec::new();
-                    let first_y = matching[0].dimensions.content.y();
-                    for b in &matching {
-                        if (b.dimensions.content.y() - first_y).abs() < 1.0 {
-                            first_boxes.push(b);
-                        } else {
-                            break;
-                        }
-                    }
-
-                    let mut last_boxes: Vec<&LayoutBox> = Vec::new();
-                    let last_y = matching.last().unwrap().dimensions.content.y();
-                    for b in matching.iter().rev() {
-                        if (b.dimensions.content.y() - last_y).abs() < 1.0 {
-                            last_boxes.push(b);
-                        } else {
-                            break;
-                        }
-                    }
-
-                    let f_top = first_boxes
-                        .iter()
-                        .map(|b| b.dimensions.content.y())
-                        .fold(f32::INFINITY, f32::min);
-                    let f_bottom = first_boxes
-                        .iter()
-                        .map(|b| b.dimensions.content.bottom())
-                        .fold(f32::NEG_INFINITY, f32::max);
-                    let f_left = first_boxes
-                        .iter()
-                        .map(|b| b.dimensions.content.x())
-                        .fold(f32::INFINITY, f32::min);
-                    let f_right = first_boxes
-                        .iter()
-                        .map(|b| b.dimensions.content.right())
-                        .fold(f32::NEG_INFINITY, f32::max);
-                    let first_box = Rect::new(
-                        f_left,
-                        f_top,
-                        (f_right - f_left).max(0.0),
-                        (f_bottom - f_top).max(0.0),
-                    );
-
-                    let l_top = last_boxes
-                        .iter()
-                        .map(|b| b.dimensions.content.y())
-                        .fold(f32::INFINITY, f32::min);
-                    let l_bottom = last_boxes
-                        .iter()
-                        .map(|b| b.dimensions.content.bottom())
-                        .fold(f32::NEG_INFINITY, f32::max);
-                    let l_left = last_boxes
-                        .iter()
-                        .map(|b| b.dimensions.content.x())
-                        .fold(f32::INFINITY, f32::min);
-                    let l_right = last_boxes
-                        .iter()
-                        .map(|b| b.dimensions.content.right())
-                        .fold(f32::NEG_INFINITY, f32::max);
-                    let last_box = Rect::new(
-                        l_left,
-                        l_top,
-                        (l_right - l_left).max(0.0),
-                        (l_bottom - l_top).max(0.0),
-                    );
-
-                    compute_inline_containing_block_rect(first_box, last_box, eff_dir, wm)
-                }
-            }
-        } else {
-            Rect::new(
-                container.dimensions.content.x(),
-                container.dimensions.content.y(),
-                0.0,
-                0.0,
-            )
-        };
+            } else {
+                Rect::new(
+                    container.dimensions.content.x(),
+                    container.dimensions.content.y(),
+                    0.0,
+                    0.0,
+                )
+            };
 
         let mut custom_cb = crate::dimensions::Dimensions::new(cb_rect);
         custom_cb.direction = eff_dir;

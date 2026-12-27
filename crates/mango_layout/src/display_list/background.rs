@@ -1,12 +1,18 @@
 use mango_core::{Color, Rect};
 use mango_css::computed::ComputedStyle;
+use mango_css::values::{
+    BackgroundClip, BackgroundOrigin, BackgroundRepeat, BackgroundSize, CornerShape, Length,
+};
 
-use mango_paint::{DisplayCommand, DisplayList};
+use mango_paint::{DisplayCommand, DisplayList, ShapeMaskMode};
 
 use crate::box_tree::LayoutBox;
 
+use super::borders::build_border_clip_geometry;
+use super::text::collect_clip_text_runs;
 use super::types::{apply_opacity, lookup_image_cached};
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_background(
     box_node: &LayoutBox,
     style: Option<&ComputedStyle>,
@@ -16,6 +22,7 @@ pub(crate) fn paint_background(
     opacity: f32,
     scroll_x: f32,
     scroll_y: f32,
+    ignore_clip_text: bool,
     list: &mut DisplayList,
 ) {
     // 0. Paint Box Shadow (before background)
@@ -80,20 +87,87 @@ pub(crate) fn paint_background(
         }
     }
 
-    let resolve_clip_rect = |clip: mango_css::values::BackgroundClip| -> Rect {
-        match clip {
-            mango_css::values::BackgroundClip::BorderBox => border_box,
-            mango_css::values::BackgroundClip::PaddingBox => pad_box,
-            mango_css::values::BackgroundClip::ContentBox => content_box,
-            mango_css::values::BackgroundClip::Text => Rect::new(0.0, 0.0, 0.0, 0.0),
+    let resolve_origin_rect = |origin: BackgroundOrigin| -> Rect {
+        match origin {
+            BackgroundOrigin::BorderBox => border_box,
+            BackgroundOrigin::PaddingBox => pad_box,
+            BackgroundOrigin::ContentBox => content_box,
         }
     };
 
-    // 1. Paint Background (respecting background-clip)
     if let Some(s) = style
         && s.is_visible()
-        && s.background_clip != mango_css::values::BackgroundClip::Text
+        && (ignore_clip_text || s.background_clip != BackgroundClip::Text)
     {
+        let geom = build_border_clip_geometry(box_node, s, border_box, pad_box, content_box);
+        let geom_bounds = geom.mask_bounds();
+        let has_custom_corners = geom
+            .corner_shapes
+            .iter()
+            .any(|c| !matches!(c, CornerShape::Round));
+        let has_border_shape = s.border_shape().is_some();
+
+        let resolve_clip_rect = |clip: BackgroundClip| -> Rect {
+            match clip {
+                BackgroundClip::BorderBox => {
+                    if has_border_shape {
+                        geom_bounds
+                    } else {
+                        border_box
+                    }
+                }
+                BackgroundClip::PaddingBox => {
+                    if has_border_shape {
+                        geom_bounds
+                    } else {
+                        pad_box
+                    }
+                }
+                BackgroundClip::ContentBox => {
+                    if has_border_shape {
+                        geom_bounds
+                    } else {
+                        content_box
+                    }
+                }
+                BackgroundClip::Text => {
+                    if ignore_clip_text {
+                        border_box
+                    } else {
+                        Rect::new(0.0, 0.0, 0.0, 0.0)
+                    }
+                }
+                BackgroundClip::BorderArea | BackgroundClip::BorderAreaText => geom_bounds,
+            }
+        };
+
+        let mask_mode_for_clip = |clip: BackgroundClip| -> Option<ShapeMaskMode> {
+            match clip {
+                BackgroundClip::BorderArea => Some(ShapeMaskMode::BorderArea),
+                BackgroundClip::BorderAreaText => {
+                    if ignore_clip_text {
+                        Some(ShapeMaskMode::BorderArea)
+                    } else {
+                        let dx = border_box.x() - box_node.dimensions.border_box().x();
+                        let dy = border_box.y() - box_node.dimensions.border_box().y();
+                        let mut runs = Vec::new();
+                        collect_clip_text_runs(box_node, dx, dy, &mut runs);
+                        Some(ShapeMaskMode::BorderAreaUnionText { runs })
+                    }
+                }
+                BackgroundClip::BorderBox if has_custom_corners || has_border_shape => {
+                    Some(ShapeMaskMode::BorderBox)
+                }
+                BackgroundClip::PaddingBox if has_custom_corners || has_border_shape => {
+                    Some(ShapeMaskMode::PaddingBox)
+                }
+                BackgroundClip::ContentBox if has_custom_corners || has_border_shape => {
+                    Some(ShapeMaskMode::ContentBox)
+                }
+                _ => None,
+            }
+        };
+
         let bg_color = apply_opacity(s.background_color, opacity);
         let base_rect = resolve_clip_rect(s.background_clip);
         if s.mask_image().is_none()
@@ -102,9 +176,19 @@ pub(crate) fn paint_background(
             && base_rect.width() > 0.0
             && base_rect.height() > 0.0
         {
-            if s.has_border_radius()
-                && (s.background_clip == mango_css::values::BackgroundClip::BorderBox
-                    || s.background_clip == mango_css::values::BackgroundClip::PaddingBox)
+            if let Some(mode) = mask_mode_for_clip(s.background_clip) {
+                list.push(DisplayCommand::PushShapeMask {
+                    geometry: Box::new(geom.clone()),
+                    mode,
+                });
+                list.push(DisplayCommand::FillRect {
+                    rect: base_rect,
+                    color: bg_color,
+                });
+                list.push(DisplayCommand::PopShapeMask);
+            } else if s.has_border_radius()
+                && (s.background_clip == BackgroundClip::BorderBox
+                    || s.background_clip == BackgroundClip::PaddingBox)
             {
                 list.push(DisplayCommand::FillRoundedRect {
                     rect: base_rect,
@@ -122,35 +206,57 @@ pub(crate) fn paint_background(
         // Multi-layered or single background (bottom-to-top)
         if s.is_visible() && !s.background_layers.is_empty() {
             for layer in s.background_layers.iter().rev() {
-                if layer.clip == mango_css::values::BackgroundClip::Text {
+                if !ignore_clip_text && layer.clip == BackgroundClip::Text {
                     continue;
                 }
                 let target_rect = resolve_clip_rect(layer.clip);
                 if target_rect.width() <= 0.0 || target_rect.height() <= 0.0 {
                     continue;
                 }
+                let origin_rect = resolve_origin_rect(layer.origin);
+                let mask_mode = mask_mode_for_clip(layer.clip);
+                let has_mask = mask_mode.is_some();
+                if let Some(mode) = mask_mode {
+                    list.push(DisplayCommand::PushShapeMask {
+                        geometry: Box::new(geom.clone()),
+                        mode,
+                    });
+                }
 
+                let layer_blend = if layer.blend_mode != mango_css::values::BlendMode::Normal
+                    || !s.background_blend_modes().is_empty()
+                {
+                    layer.blend_mode
+                } else {
+                    s.background_blend_mode()
+                };
                 if let Some(gradient) = &layer.gradient {
-                    let blend = s.background_blend_mode() != mango_css::values::BlendMode::Normal;
+                    let blend = !has_mask && layer_blend != mango_css::values::BlendMode::Normal;
                     if blend {
-                        list.push(DisplayCommand::PushBlendMode {
-                            mode: s.background_blend_mode(),
-                        });
+                        list.push(DisplayCommand::PushBlendMode { mode: layer_blend });
                     }
                     let mut resolved_grad = (**gradient).clone();
                     resolved_grad.resolve_current_color(s.color);
-                    list.push(DisplayCommand::FillGradient {
-                        rect: target_rect,
-                        gradient: Box::new(resolved_grad),
-                        radii: if s.has_border_radius()
-                            && layer.clip == mango_css::values::BackgroundClip::BorderBox
-                        {
-                            s.border_radius_with_size(target_rect.width(), target_rect.height())
-                        } else {
-                            [0.0; 4]
-                        },
+                    let radii = if !has_mask
+                        && s.has_border_radius()
+                        && layer.clip == BackgroundClip::BorderBox
+                    {
+                        s.border_radius_with_size(target_rect.width(), target_rect.height())
+                    } else {
+                        [0.0; 4]
+                    };
+                    emit_gradient_in_box(
+                        origin_rect,
+                        target_rect,
+                        layer.size,
+                        layer.position,
+                        layer.repeat,
+                        resolved_grad,
+                        radii,
                         opacity,
-                    });
+                        has_mask,
+                        list,
+                    );
                     if blend {
                         list.push(DisplayCommand::PopBlendMode);
                     }
@@ -159,16 +265,24 @@ pub(crate) fn paint_background(
                 if let Some(bg_url) = &layer.image {
                     paint_background_image_layer(
                         bg_url,
+                        origin_rect,
                         target_rect,
                         layer.size,
                         layer.position,
                         layer.repeat,
                         layer.attachment,
-                        s.background_blend_mode(),
+                        if has_mask {
+                            mango_css::values::BlendMode::Normal
+                        } else {
+                            layer_blend
+                        },
                         scroll_x,
                         scroll_y,
                         list,
                     );
+                }
+                if has_mask {
+                    list.push(DisplayCommand::PopShapeMask);
                 }
             }
         } else {
@@ -176,7 +290,17 @@ pub(crate) fn paint_background(
             if let Some(gradient) = s.background_gradient() {
                 let target_rect = resolve_clip_rect(s.background_clip);
                 if target_rect.width() > 0.0 && target_rect.height() > 0.0 {
-                    let blend = s.background_blend_mode() != mango_css::values::BlendMode::Normal;
+                    let origin_rect = resolve_origin_rect(s.background_origin);
+                    let mask_mode = mask_mode_for_clip(s.background_clip);
+                    let has_mask = mask_mode.is_some();
+                    if let Some(mode) = mask_mode {
+                        list.push(DisplayCommand::PushShapeMask {
+                            geometry: Box::new(geom.clone()),
+                            mode,
+                        });
+                    }
+                    let blend = !has_mask
+                        && s.background_blend_mode() != mango_css::values::BlendMode::Normal;
                     if blend {
                         list.push(DisplayCommand::PushBlendMode {
                             mode: s.background_blend_mode(),
@@ -184,18 +308,28 @@ pub(crate) fn paint_background(
                     }
                     let mut resolved_grad = gradient.clone();
                     resolved_grad.resolve_current_color(s.color);
-                    list.push(DisplayCommand::FillGradient {
-                        rect: target_rect,
-                        gradient: Box::new(resolved_grad),
-                        radii: if s.has_border_radius() {
-                            s.border_radius_with_size(target_rect.width(), target_rect.height())
-                        } else {
-                            [0.0; 4]
-                        },
+                    let radii = if !has_mask && s.has_border_radius() {
+                        s.border_radius_with_size(target_rect.width(), target_rect.height())
+                    } else {
+                        [0.0; 4]
+                    };
+                    emit_gradient_in_box(
+                        origin_rect,
+                        target_rect,
+                        s.background_size,
+                        s.background_position,
+                        s.background_repeat,
+                        resolved_grad,
+                        radii,
                         opacity,
-                    });
+                        has_mask,
+                        list,
+                    );
                     if blend {
                         list.push(DisplayCommand::PopBlendMode);
+                    }
+                    if has_mask {
+                        list.push(DisplayCommand::PopShapeMask);
                     }
                 }
             }
@@ -204,18 +338,35 @@ pub(crate) fn paint_background(
             if let Some(bg_url) = &s.background_image {
                 let target_rect = resolve_clip_rect(s.background_clip);
                 if target_rect.width() > 0.0 && target_rect.height() > 0.0 {
+                    let origin_rect = resolve_origin_rect(s.background_origin);
+                    let mask_mode = mask_mode_for_clip(s.background_clip);
+                    let has_mask = mask_mode.is_some();
+                    if let Some(mode) = mask_mode {
+                        list.push(DisplayCommand::PushShapeMask {
+                            geometry: Box::new(geom.clone()),
+                            mode,
+                        });
+                    }
                     paint_background_image_layer(
                         bg_url,
+                        origin_rect,
                         target_rect,
                         s.background_size,
                         s.background_position,
                         s.background_repeat,
                         s.background_attachment,
-                        s.background_blend_mode(),
+                        if has_mask {
+                            mango_css::values::BlendMode::Normal
+                        } else {
+                            s.background_blend_mode()
+                        },
                         scroll_x,
                         scroll_y,
                         list,
                     );
+                    if has_mask {
+                        list.push(DisplayCommand::PopShapeMask);
+                    }
                 }
             }
         }
@@ -348,8 +499,127 @@ pub(crate) fn paint_background(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn emit_gradient_in_box(
+    origin_rect: Rect,
+    target_rect: Rect,
+    bg_size: BackgroundSize,
+    bg_position: (Length, Length),
+    bg_repeat: BackgroundRepeat,
+    gradient: mango_css::values::Gradient,
+    radii: [f32; 4],
+    opacity: f32,
+    has_mask: bool,
+    list: &mut DisplayList,
+) {
+    let ow = origin_rect.width().max(1.0);
+    let oh = origin_rect.height().max(1.0);
+    let (tile_w, tile_h) = match bg_size {
+        BackgroundSize::Auto | BackgroundSize::Cover | BackgroundSize::Contain => (ow, oh),
+        BackgroundSize::Explicit(w, h) => {
+            let tw = match w {
+                Length::Auto => ow,
+                Length::Percent(p) => (ow * p / 100.0).max(1.0),
+                _ => w.to_px_with_viewport(16.0, 16.0, ow, oh).max(1.0),
+            };
+            let th = match h {
+                Length::Auto => oh,
+                Length::Percent(p) => (oh * p / 100.0).max(1.0),
+                _ => h.to_px_with_viewport(16.0, 16.0, ow, oh).max(1.0),
+            };
+            (tw, th)
+        }
+    };
+    let gx = match bg_position.0 {
+        Length::Auto => origin_rect.x(),
+        len => origin_rect.x() + len.to_px_with_viewport(16.0, 16.0, ow - tile_w, oh - tile_h),
+    };
+    let gy = match bg_position.1 {
+        Length::Auto => origin_rect.y(),
+        len => origin_rect.y() + len.to_px_with_viewport(16.0, 16.0, oh - tile_h, oh - tile_h),
+    };
+
+    let same_rect = (gx - target_rect.x()).abs() < 0.01
+        && (gy - target_rect.y()).abs() < 0.01
+        && (tile_w - target_rect.width()).abs() < 0.01
+        && (tile_h - target_rect.height()).abs() < 0.01;
+    if bg_repeat == BackgroundRepeat::NoRepeat || same_rect {
+        if !has_mask && !same_rect {
+            list.push(DisplayCommand::PushClip { rect: target_rect });
+        }
+        list.push(DisplayCommand::FillGradient {
+            rect: Rect::new(gx, gy, tile_w, tile_h),
+            gradient: Box::new(gradient),
+            radii,
+            opacity,
+        });
+        if !has_mask && !same_rect {
+            list.push(DisplayCommand::PopClip);
+        }
+        return;
+    }
+
+    if !has_mask {
+        list.push(DisplayCommand::PushClip { rect: target_rect });
+    }
+    let mut start_x = gx;
+    if matches!(
+        bg_repeat,
+        BackgroundRepeat::Repeat | BackgroundRepeat::RepeatX
+    ) {
+        while start_x > target_rect.x() {
+            start_x -= tile_w;
+        }
+    }
+    let mut start_y = gy;
+    if matches!(
+        bg_repeat,
+        BackgroundRepeat::Repeat | BackgroundRepeat::RepeatY
+    ) {
+        while start_y > target_rect.y() {
+            start_y -= tile_h;
+        }
+    }
+    let max_x = if matches!(
+        bg_repeat,
+        BackgroundRepeat::Repeat | BackgroundRepeat::RepeatX
+    ) {
+        target_rect.right()
+    } else {
+        start_x + tile_w
+    };
+    let max_y = if matches!(
+        bg_repeat,
+        BackgroundRepeat::Repeat | BackgroundRepeat::RepeatY
+    ) {
+        target_rect.bottom()
+    } else {
+        start_y + tile_h
+    };
+    let mut cur_y = start_y;
+    let mut tiles = 0usize;
+    while cur_y < max_y && tiles < 512 {
+        let mut cur_x = start_x;
+        while cur_x < max_x && tiles < 512 {
+            list.push(DisplayCommand::FillGradient {
+                rect: Rect::new(cur_x, cur_y, tile_w, tile_h),
+                gradient: Box::new(gradient.clone()),
+                radii: [0.0; 4],
+                opacity,
+            });
+            cur_x += tile_w;
+            tiles += 1;
+        }
+        cur_y += tile_h;
+    }
+    if !has_mask {
+        list.push(DisplayCommand::PopClip);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_background_image_layer(
     bg_url: &str,
+    origin_rect: Rect,
     target_rect: Rect,
     bg_size: mango_css::values::BackgroundSize,
     bg_position: (mango_css::values::Length, mango_css::values::Length),
@@ -364,8 +634,8 @@ pub(crate) fn paint_background_image_layer(
     if blend {
         list.push(DisplayCommand::PushBlendMode { mode: blend_mode });
     }
-    let pad_w = target_rect.width();
-    let pad_h = target_rect.height();
+    let pad_w = origin_rect.width();
+    let pad_h = origin_rect.height();
 
     if let Some(img) = lookup_image_cached(bg_url) {
         let (draw_w, draw_h) = match bg_size {
@@ -433,23 +703,21 @@ pub(crate) fn paint_background_image_layer(
         let base_x = if bg_attachment == mango_css::values::BackgroundAttachment::Fixed {
             scroll_x
         } else {
-            target_rect.x()
+            origin_rect.x()
         };
         let base_y = if bg_attachment == mango_css::values::BackgroundAttachment::Fixed {
             scroll_y
         } else {
-            target_rect.y()
+            origin_rect.y()
         };
 
         let origin_x = match bg_position.0 {
-            mango_css::values::Length::Px(px) => base_x + px,
-            mango_css::values::Length::Percent(p) => base_x + (pad_w - draw_w) * p / 100.0,
-            _ => base_x,
+            mango_css::values::Length::Auto => base_x,
+            len => base_x + len.to_px_with_viewport(16.0, 16.0, pad_w - draw_w, pad_h - draw_h),
         };
         let origin_y = match bg_position.1 {
-            mango_css::values::Length::Px(px) => base_y + px,
-            mango_css::values::Length::Percent(p) => base_y + (pad_h - draw_h) * p / 100.0,
-            _ => base_y,
+            mango_css::values::Length::Auto => base_y,
+            len => base_y + len.to_px_with_viewport(16.0, 16.0, pad_h - draw_h, pad_h - draw_h),
         };
 
         match bg_repeat {
@@ -507,6 +775,24 @@ pub(crate) fn paint_background_image_layer(
                 list.push(DisplayCommand::PopClip);
             }
             mango_css::values::BackgroundRepeat::Repeat => {
+                // Widen narrow horizontal strips (e.g. 1x50px tiles) in memory so tiling a
+                // 400px+ box needs only a handful of DrawImage commands instead of hitting caps.
+                let (tile_pixels, tile_w) = if (1.0..32.0).contains(&target_w) {
+                    let rw = resized.width as usize;
+                    let rh = resized.height as usize;
+                    let reps = (64usize / rw.max(1)).max(2);
+                    let wide_w = rw * reps;
+                    let mut tiled = Vec::with_capacity(wide_w * rh);
+                    for row in 0..rh {
+                        let row_slice = &resized.pixels[row * rw..(row + 1) * rw];
+                        for _ in 0..reps {
+                            tiled.extend_from_slice(row_slice);
+                        }
+                    }
+                    (std::sync::Arc::from(tiled), wide_w as f32)
+                } else {
+                    (std::sync::Arc::clone(&resized.pixels), target_w)
+                };
                 list.push(DisplayCommand::PushClip { rect: target_rect });
                 let mut start_y = origin_y;
                 while start_y > target_rect.y() {
@@ -514,23 +800,23 @@ pub(crate) fn paint_background_image_layer(
                 }
                 let mut start_x = origin_x;
                 while start_x > target_rect.x() {
-                    start_x -= target_w;
+                    start_x -= tile_w;
                 }
                 let mut cur_y = start_y;
                 let max_y = target_rect.bottom();
                 let max_x = target_rect.right();
                 let mut total_tiles = 0;
-                while cur_y < max_y && total_tiles < 128 {
+                while cur_y < max_y && total_tiles < 4096 {
                     let mut cur_x = start_x;
-                    while cur_x < max_x && total_tiles < 128 {
+                    while cur_x < max_x && total_tiles < 4096 {
                         list.push(DisplayCommand::DrawImage {
                             x: cur_x,
                             y: cur_y,
-                            width: target_w,
+                            width: tile_w,
                             height: target_h,
-                            pixels: std::sync::Arc::clone(&resized.pixels),
+                            pixels: std::sync::Arc::clone(&tile_pixels),
                         });
-                        cur_x += target_w;
+                        cur_x += tile_w;
                         total_tiles += 1;
                     }
                     cur_y += target_h;
@@ -542,4 +828,106 @@ pub(crate) fn paint_background_image_layer(
     if blend {
         list.push(DisplayCommand::PopBlendMode);
     }
+}
+
+/// Paints background color and `background-clip: text` layers into a standalone command list
+/// for compositing and masking through glyph bitmaps.
+pub(crate) fn paint_background_for_clip_text(
+    s: &ComputedStyle,
+    rect: Rect,
+    opacity: f32,
+) -> Vec<DisplayCommand> {
+    let mut cmds = Vec::new();
+    let mut dl = DisplayList::new();
+    let bg_color = apply_opacity(s.background_color, opacity);
+    if bg_color.a > 0 && rect.width() > 0.0 && rect.height() > 0.0 {
+        dl.push(DisplayCommand::FillRect {
+            rect,
+            color: bg_color,
+        });
+    }
+    if !s.background_layers.is_empty() {
+        for layer in s.background_layers.iter().rev() {
+            if layer.clip != mango_css::values::BackgroundClip::Text
+                && s.background_clip != mango_css::values::BackgroundClip::Text
+            {
+                continue;
+            }
+            let layer_blend = if layer.blend_mode != mango_css::values::BlendMode::Normal
+                || !s.background_blend_modes().is_empty()
+            {
+                layer.blend_mode
+            } else {
+                s.background_blend_mode()
+            };
+            if let Some(gradient) = &layer.gradient {
+                let blend = layer_blend != mango_css::values::BlendMode::Normal;
+                if blend {
+                    dl.push(DisplayCommand::PushBlendMode { mode: layer_blend });
+                }
+                let mut resolved_grad = (**gradient).clone();
+                resolved_grad.resolve_current_color(s.color);
+                dl.push(DisplayCommand::FillGradient {
+                    rect,
+                    gradient: Box::new(resolved_grad),
+                    radii: [0.0; 4],
+                    opacity,
+                });
+                if blend {
+                    dl.push(DisplayCommand::PopBlendMode);
+                }
+            }
+            if let Some(bg_url) = &layer.image {
+                paint_background_image_layer(
+                    bg_url,
+                    rect,
+                    rect,
+                    layer.size,
+                    layer.position,
+                    layer.repeat,
+                    layer.attachment,
+                    layer_blend,
+                    0.0,
+                    0.0,
+                    &mut dl,
+                );
+            }
+        }
+    } else {
+        let blend_mode = s.background_blend_mode();
+        let blend = blend_mode != mango_css::values::BlendMode::Normal;
+        if let Some(gradient) = s.background_gradient() {
+            if blend {
+                dl.push(DisplayCommand::PushBlendMode { mode: blend_mode });
+            }
+            let mut resolved_grad = gradient.clone();
+            resolved_grad.resolve_current_color(s.color);
+            dl.push(DisplayCommand::FillGradient {
+                rect,
+                gradient: Box::new(resolved_grad),
+                radii: [0.0; 4],
+                opacity,
+            });
+            if blend {
+                dl.push(DisplayCommand::PopBlendMode);
+            }
+        }
+        if let Some(bg_url) = &s.background_image {
+            paint_background_image_layer(
+                bg_url,
+                rect,
+                rect,
+                s.background_size,
+                s.background_position,
+                s.background_repeat,
+                s.background_attachment,
+                blend_mode,
+                0.0,
+                0.0,
+                &mut dl,
+            );
+        }
+    }
+    cmds.extend(dl);
+    cmds
 }

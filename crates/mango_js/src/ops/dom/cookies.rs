@@ -1,10 +1,8 @@
-use deno_core::{OpState, op2};
+use crate::op_compat::OpState;
 
 use crate::dom_bindings::{CookieStore, jar_lock};
 use crate::ops::dom::types::PageUrl;
 
-#[op2]
-#[string]
 pub fn op_mango_cookie_get(state: &mut OpState) -> String {
     let page_url = state
         .try_borrow::<PageUrl>()
@@ -19,8 +17,7 @@ pub fn op_mango_cookie_get(state: &mut OpState) -> String {
     String::new()
 }
 
-#[op2(fast)]
-pub fn op_mango_cookie_set(state: &mut OpState, #[string] cookie_str: String) {
+pub fn op_mango_cookie_set(state: &mut OpState, cookie_str: String) {
     let page_url = state
         .try_borrow::<PageUrl>()
         .map(|p| p.0.clone())

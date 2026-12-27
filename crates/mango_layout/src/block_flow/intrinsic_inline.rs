@@ -77,39 +77,33 @@ pub fn calculate_inline_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32
                         )
                     })
                     .unwrap_or(false);
-                let (
-                    font_size,
-                    is_bold,
-                    family,
-                    transformed_text,
-                    letter_spacing,
-                    word_spacing,
-                ) = if let Some(s) = style {
-                    let bold = crate::inline_flow::is_bold_weight(s.font_weight, s.font_size);
-                    let ls = s
-                        .letter_spacing()
-                        .to_px(s.font_size, s.root_font_size, max_width);
-                    let ws = s
-                        .word_spacing()
-                        .to_px(s.font_size, s.root_font_size, max_width);
-                    (
-                        s.font_size,
-                        bold,
-                        mango_text::resolve_family(&s.font_family),
-                        s.text_transform.apply(raw_text),
-                        ls,
-                        ws,
-                    )
-                } else {
-                    (
-                        16.0,
-                        false,
-                        FontFamily::SansSerif,
-                        raw_text.to_string(),
-                        0.0,
-                        0.0,
-                    )
-                };
+                let (font_size, is_bold, family, transformed_text, letter_spacing, word_spacing) =
+                    if let Some(s) = style {
+                        let bold = crate::inline_flow::is_bold_weight(s.font_weight, s.font_size);
+                        let ls = s
+                            .letter_spacing()
+                            .to_px(s.font_size, s.root_font_size, max_width);
+                        let ws = s
+                            .word_spacing()
+                            .to_px(s.font_size, s.root_font_size, max_width);
+                        (
+                            s.font_size,
+                            bold,
+                            mango_text::resolve_family(&s.font_family),
+                            s.text_transform.apply(raw_text),
+                            ls,
+                            ws,
+                        )
+                    } else {
+                        (
+                            16.0,
+                            false,
+                            FontFamily::SansSerif,
+                            raw_text.to_string(),
+                            0.0,
+                            0.0,
+                        )
+                    };
                 let weight = if is_bold {
                     FontWeight::Bold
                 } else {

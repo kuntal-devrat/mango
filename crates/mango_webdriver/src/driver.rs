@@ -110,8 +110,11 @@ impl<B: WebDriverBrowser> Driver<B> {
             let el = (window.__mango_elements || {})[arguments[0]];
             if (!el) throw new Error("no such element");
             if (typeof el.scrollIntoView === 'function') el.scrollIntoView();
-            if (typeof el.click === 'function') el.click();
-            el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+            if (typeof el.click === 'function') {
+                el.click();
+            } else {
+                el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+            }
         "#;
         self.evaluate(script, &json!([id]))?;
         self.browser.tick(10);

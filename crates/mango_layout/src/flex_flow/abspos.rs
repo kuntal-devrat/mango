@@ -3,6 +3,32 @@ use mango_css::values::{AlignItems, AlignSelf, BoxSizing, JustifyContent, Length
 
 use crate::box_tree::LayoutBox;
 
+/// Returns whether a flex/alignment container or subject's start edge along the
+/// given physical axis (`horizontal = true` -> X, `false` -> Y) lies at the far
+/// (right or bottom) physical edge.
+fn axis_start_is_far(
+    wm: mango_css::values::WritingMode,
+    dir: mango_css::values::Direction,
+    horizontal_axis: bool,
+) -> bool {
+    use mango_css::values::{Direction, WritingMode};
+    if horizontal_axis {
+        match wm {
+            WritingMode::HorizontalTb => dir == Direction::Rtl,
+            WritingMode::VerticalRl | WritingMode::SidewaysRl => true,
+            WritingMode::VerticalLr | WritingMode::SidewaysLr => false,
+        }
+    } else {
+        match wm {
+            WritingMode::HorizontalTb => false,
+            WritingMode::VerticalRl | WritingMode::VerticalLr | WritingMode::SidewaysRl => {
+                dir == Direction::Rtl
+            }
+            WritingMode::SidewaysLr => dir != Direction::Rtl,
+        }
+    }
+}
+
 /// Computes the spec-compliant static position for absolutely-positioned children
 /// of a flex container (CSS Flexible Box Layout Module Level 1 § 4.1).
 ///
@@ -13,13 +39,22 @@ pub fn calculate_abspos_static_positions(
     container: &mut LayoutBox,
     style: &ComputedStyle,
     is_row: bool,
-    is_reverse: bool,
+    _is_reverse: bool,
     container_x: f32,
     container_y: f32,
     content_width: f32,
     content_height: f32,
 ) {
-    let (main_size, cross_size) = if is_row {
+    // `is_row` is the physical orientation of the main axis (`true` = horizontal).
+    let main_is_horizontal = is_row;
+    let main_start_far = axis_start_is_far(style.writing_mode, style.direction, main_is_horizontal);
+    let is_flex_reverse = matches!(
+        style.flex_direction(),
+        mango_css::values::FlexDirection::RowReverse
+            | mango_css::values::FlexDirection::ColumnReverse
+    );
+    let is_reverse = main_start_far ^ is_flex_reverse;
+    let (main_size, cross_size) = if main_is_horizontal {
         (content_width, content_height)
     } else {
         (content_height, content_width)
@@ -143,59 +178,47 @@ pub fn calculate_abspos_static_positions(
         let margin_box_w = border_box_w + margin_l + margin_r;
         let margin_box_h = border_box_h + margin_t + margin_b;
 
-        let (item_main_size, item_cross_size) = if is_row {
+        let (item_main_size, item_cross_size) = if main_is_horizontal {
             (margin_box_w, margin_box_h)
         } else {
             (margin_box_h, margin_box_w)
         };
 
-        // 1. Main axis alignment from justify-content
+        // 1. Main axis alignment from justify-content. `start`/`end` follow the
+        // writing mode, while `flex-start`/`flex-end` follow the flex direction.
         let free_main = main_size - item_main_size;
+        let start_offset = if main_start_far ^ is_reverse {
+            free_main
+        } else {
+            0.0
+        };
+        let end_offset = free_main - start_offset;
         let main_offset = match style.justify_content() {
-            JustifyContent::Normal | JustifyContent::FlexStart => 0.0,
+            JustifyContent::Normal | JustifyContent::FlexStart | JustifyContent::SpaceBetween => {
+                0.0
+            }
             JustifyContent::FlexEnd => free_main,
             JustifyContent::Center | JustifyContent::SpaceAround | JustifyContent::SpaceEvenly => {
                 free_main / 2.0
             }
-            JustifyContent::SpaceBetween => 0.0,
-            JustifyContent::Start => {
-                let is_dir_reverse = matches!(
-                    style.flex_direction(),
-                    mango_css::values::FlexDirection::RowReverse
-                        | mango_css::values::FlexDirection::ColumnReverse
-                );
-                if is_dir_reverse { free_main } else { 0.0 }
-            }
-            JustifyContent::End => {
-                let is_dir_reverse = matches!(
-                    style.flex_direction(),
-                    mango_css::values::FlexDirection::RowReverse
-                        | mango_css::values::FlexDirection::ColumnReverse
-                );
-                if is_dir_reverse { 0.0 } else { free_main }
-            }
+            JustifyContent::Start => start_offset,
+            JustifyContent::End => end_offset,
             JustifyContent::Left => {
                 if is_row {
                     if is_reverse { free_main } else { 0.0 }
                 } else {
-                    let is_dir_reverse = matches!(
-                        style.flex_direction(),
-                        mango_css::values::FlexDirection::RowReverse
-                            | mango_css::values::FlexDirection::ColumnReverse
-                    );
-                    if is_dir_reverse { free_main } else { 0.0 }
+                    start_offset
                 }
             }
             JustifyContent::Right => {
                 if is_row {
                     if is_reverse { 0.0 } else { free_main }
+                } else if style.writing_mode.is_vertical()
+                    && style.writing_mode != mango_css::values::WritingMode::SidewaysLr
+                {
+                    end_offset
                 } else {
-                    let is_dir_reverse = matches!(
-                        style.flex_direction(),
-                        mango_css::values::FlexDirection::RowReverse
-                            | mango_css::values::FlexDirection::ColumnReverse
-                    );
-                    if is_dir_reverse { free_main } else { 0.0 }
+                    start_offset
                 }
             }
         };
@@ -210,11 +233,13 @@ pub fn calculate_abspos_static_positions(
         let align = match child_style.align_self() {
             AlignSelf::Auto => style.align_items(),
             AlignSelf::Normal | AlignSelf::Stretch => AlignItems::Stretch,
-            AlignSelf::FlexStart | AlignSelf::Start => AlignItems::FlexStart,
-            AlignSelf::FlexEnd | AlignSelf::End => AlignItems::FlexEnd,
+            AlignSelf::FlexStart => AlignItems::FlexStart,
+            AlignSelf::FlexEnd => AlignItems::FlexEnd,
             AlignSelf::Center => AlignItems::Center,
             AlignSelf::Baseline => AlignItems::Baseline,
             AlignSelf::LastBaseline => AlignItems::LastBaseline,
+            AlignSelf::Start => AlignItems::Start,
+            AlignSelf::End => AlignItems::End,
             AlignSelf::SelfStart => AlignItems::SelfStart,
             AlignSelf::SelfEnd => AlignItems::SelfEnd,
             AlignSelf::SafeCenter => AlignItems::SafeCenter,
@@ -233,86 +258,54 @@ pub fn calculate_abspos_static_positions(
             AlignSelf::UnsafeSelfEnd => AlignItems::UnsafeSelfEnd,
         };
 
-        let is_cross_reversed = (style.flex_wrap() == mango_css::values::FlexWrap::WrapReverse)
-            ^ (!is_row && style.direction == mango_css::values::Direction::Rtl);
+        let cross_start_far =
+            axis_start_is_far(style.writing_mode, style.direction, !main_is_horizontal);
+        let is_cross_reversed =
+            (style.flex_wrap() == mango_css::values::FlexWrap::WrapReverse) ^ cross_start_far;
         let free_cross = cross_size - item_cross_size;
+        let cross_start = if cross_start_far { free_cross } else { 0.0 };
+        let cross_end = free_cross - cross_start;
+        let self_start_far = axis_start_is_far(
+            child_style.writing_mode,
+            child_style.direction,
+            !main_is_horizontal,
+        );
+        let self_start = if self_start_far { free_cross } else { 0.0 };
+        let self_end = free_cross - self_start;
+        let flex_start = if is_cross_reversed { free_cross } else { 0.0 };
+        let flex_end = free_cross - flex_start;
         let cross_pos = match align {
+            // `normal` and `stretch` behave as `flex-start` for out-of-flow boxes.
             AlignItems::Normal
-            | AlignItems::FlexStart
-            | AlignItems::Start
-            | AlignItems::SelfStart
             | AlignItems::Stretch
-            | AlignItems::Baseline
-            | AlignItems::LastBaseline
-            | AlignItems::SafeFlexStart
-            | AlignItems::SafeStart
-            | AlignItems::SafeSelfStart
+            | AlignItems::FlexStart
             | AlignItems::UnsafeFlexStart
+            | AlignItems::SafeFlexStart => flex_start,
+            AlignItems::FlexEnd | AlignItems::UnsafeFlexEnd | AlignItems::SafeFlexEnd => flex_end,
+            AlignItems::Start
             | AlignItems::UnsafeStart
-            | AlignItems::UnsafeSelfStart => {
-                if is_cross_reversed {
-                    free_cross
-                } else {
-                    0.0
-                }
+            | AlignItems::SafeStart
+            | AlignItems::Baseline => cross_start,
+            AlignItems::SelfStart | AlignItems::UnsafeSelfStart | AlignItems::SafeSelfStart => {
+                self_start
             }
-            AlignItems::FlexEnd
-            | AlignItems::End
-            | AlignItems::SelfEnd
-            | AlignItems::UnsafeFlexEnd
+            AlignItems::End
             | AlignItems::UnsafeEnd
-            | AlignItems::UnsafeSelfEnd => {
-                if is_cross_reversed {
-                    0.0
-                } else {
-                    free_cross
-                }
-            }
-            AlignItems::SafeFlexEnd | AlignItems::SafeEnd | AlignItems::SafeSelfEnd => {
-                if is_cross_reversed {
-                    0.0
-                } else {
-                    free_cross.max(0.0)
-                }
-            }
+            | AlignItems::SafeEnd
+            | AlignItems::LastBaseline => cross_end,
+            AlignItems::SelfEnd | AlignItems::UnsafeSelfEnd | AlignItems::SafeSelfEnd => self_end,
             AlignItems::Center | AlignItems::UnsafeCenter => free_cross / 2.0,
             AlignItems::SafeCenter => (free_cross / 2.0).max(0.0),
         };
 
-        let is_vert_wm = style.writing_mode.is_vertical();
-        let (static_x, static_y) = if is_vert_wm {
-            if is_row {
-                let x = if style.writing_mode == mango_css::values::WritingMode::VerticalRl
-                    || style.writing_mode == mango_css::values::WritingMode::SidewaysRl
-                {
-                    container_x + (cross_size - item_cross_size) - cross_pos + margin_l
-                } else {
-                    container_x + cross_pos + margin_l
-                };
-                let y = container_y + main_pos + margin_t;
-                (x, y)
-            } else {
-                let x = if style.writing_mode == mango_css::values::WritingMode::VerticalRl
-                    || style.writing_mode == mango_css::values::WritingMode::SidewaysRl
-                {
-                    container_x + (main_size - item_main_size) - main_pos + margin_l
-                } else {
-                    container_x + main_pos + margin_l
-                };
-                let y = container_y + cross_pos + margin_t;
-                (x, y)
-            }
-        } else if is_row {
-            (
-                container_x + main_pos + margin_l,
-                container_y + cross_pos + margin_t,
-            )
+        let (h_offset, v_offset) = if main_is_horizontal {
+            (main_pos, cross_pos)
         } else {
-            (
-                container_x + cross_pos + margin_l,
-                container_y + main_pos + margin_t,
-            )
+            (cross_pos, main_pos)
         };
+        let x = container_x + h_offset + margin_l;
+        let y = container_y + v_offset + margin_t;
+        let (static_x, static_y) = (x, y);
 
         // Note: positioned.rs will add margin_l / margin_t to base_x / base_y when positioning
         child.dimensions.content.origin.x = static_x - margin_l;

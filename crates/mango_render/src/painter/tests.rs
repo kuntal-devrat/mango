@@ -2,7 +2,8 @@
 
 use mango_core::{Color, Rect};
 
-use crate::display_list::{DisplayCommand, DisplayList};
+use crate::display_list::{DisplayCommand, DisplayList, TextDecoration};
+use crate::font::{FontFamily, FontStyle, FontWeight};
 use crate::painter::blend::blend_pixel;
 use crate::painter::core::paint;
 use crate::painter::shapes::fill_rounded_rect;
@@ -135,6 +136,38 @@ fn test_push_transform_scales_fill() {
         buffer[25 * 40 + 25],
         0,
         "scaled fill stops at 2x the source rect"
+    );
+}
+
+#[test]
+fn test_text_decoration_renders_under_translation_transform() {
+    let mut buffer = vec![0u32; 80 * 40];
+    let mut dl = DisplayList::new();
+    dl.push(DisplayCommand::PushTransform {
+        matrix: [1.0, 0.0, 0.0, 1.0, 10.0, 8.0],
+    });
+    dl.push(DisplayCommand::DrawText {
+        text: "Hello".into(),
+        x: 4.0,
+        y: 4.0,
+        color: Color::RED,
+        font_size: 16.0,
+        weight: FontWeight::Regular,
+        family: FontFamily::SansSerif,
+        style: FontStyle::Normal,
+        decoration: TextDecoration::Underline,
+        letter_spacing: 0.0,
+    });
+    dl.push(DisplayCommand::PopTransform);
+
+    paint(&dl, &mut buffer, 80, 40);
+
+    // Underline sits below baseline around y + 8 + ascent + 2 (~25-29).
+    let has_translated_underline =
+        (23..33).any(|py| (14..45).any(|px| buffer[py * 80 + px] == 0x00FF0000));
+    assert!(
+        has_translated_underline,
+        "underline must still render when a translation transform is active"
     );
 }
 

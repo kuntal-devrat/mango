@@ -75,28 +75,52 @@ pub(crate) fn value_to_placement(v: &Value) -> GridPlacement {
 }
 
 fn list_to_str(list: &[Value]) -> String {
-    let parts: Vec<String> = list
+    let parts: Vec<&str> = list
         .iter()
         .filter_map(|v| match v {
-            Value::Keyword(k) => Some(k.to_ascii_lowercase()),
-            Value::AlignItems(AlignItems::Baseline) => Some("baseline".to_string()),
-            Value::AlignItems(AlignItems::LastBaseline) => Some("last baseline".to_string()),
-            Value::AlignSelf(AlignSelf::Baseline) => Some("baseline".to_string()),
-            Value::AlignSelf(AlignSelf::LastBaseline) => Some("last baseline".to_string()),
-            Value::JustifySelf(JustifySelf::Baseline) => Some("baseline".to_string()),
-            Value::JustifySelf(JustifySelf::LastBaseline) => Some("last baseline".to_string()),
+            Value::Keyword(k) => Some(k.as_str()),
+            Value::AlignItems(ai) => Some(ai.as_str()),
+            Value::AlignSelf(as_val) => Some(as_val.as_str()),
+            Value::JustifyItems(ji) => Some(ji.as_str()),
+            Value::JustifySelf(js) => Some(js.as_str()),
+            Value::JustifyContent(jc) => Some(match jc {
+                JustifyContent::Normal => "normal",
+                JustifyContent::FlexStart => "flex-start",
+                JustifyContent::FlexEnd => "flex-end",
+                JustifyContent::Center => "center",
+                JustifyContent::SpaceBetween => "space-between",
+                JustifyContent::SpaceAround => "space-around",
+                JustifyContent::SpaceEvenly => "space-evenly",
+                JustifyContent::Start => "start",
+                JustifyContent::End => "end",
+                JustifyContent::Left => "left",
+                JustifyContent::Right => "right",
+            }),
+            Value::TextAlign(ta) => Some(match ta {
+                TextAlign::Start => "start",
+                TextAlign::End => "end",
+                TextAlign::Left => "left",
+                TextAlign::Right => "right",
+                TextAlign::Center => "center",
+                TextAlign::Justify => "justify",
+            }),
+            Value::Float(f) => match f {
+                crate::values::Float::Left => Some("left"),
+                crate::values::Float::Right => Some("right"),
+                _ => None,
+            },
             _ => None,
         })
         .collect();
-    parts.join(" ")
+    parts.join(" ").to_ascii_lowercase()
 }
 
 fn parse_align_items_str(s: &str) -> Option<AlignItems> {
     match s.trim().to_ascii_lowercase().as_str() {
         "normal" => Some(AlignItems::Normal),
         "stretch" => Some(AlignItems::Stretch),
-        "flex-start" => Some(AlignItems::FlexStart),
-        "flex-end" => Some(AlignItems::FlexEnd),
+        "flex-start" | "flow-start" => Some(AlignItems::FlexStart),
+        "flex-end" | "flow-end" => Some(AlignItems::FlexEnd),
         "start" => Some(AlignItems::Start),
         "end" => Some(AlignItems::End),
         "center" => Some(AlignItems::Center),
@@ -105,15 +129,15 @@ fn parse_align_items_str(s: &str) -> Option<AlignItems> {
         "self-start" => Some(AlignItems::SelfStart),
         "self-end" => Some(AlignItems::SelfEnd),
         "safe center" => Some(AlignItems::SafeCenter),
-        "safe flex-start" => Some(AlignItems::SafeFlexStart),
-        "safe flex-end" => Some(AlignItems::SafeFlexEnd),
+        "safe flex-start" | "safe flow-start" => Some(AlignItems::SafeFlexStart),
+        "safe flex-end" | "safe flow-end" => Some(AlignItems::SafeFlexEnd),
         "safe start" => Some(AlignItems::SafeStart),
         "safe end" => Some(AlignItems::SafeEnd),
         "safe self-start" => Some(AlignItems::SafeSelfStart),
         "safe self-end" => Some(AlignItems::SafeSelfEnd),
         "unsafe center" => Some(AlignItems::UnsafeCenter),
-        "unsafe flex-start" => Some(AlignItems::UnsafeFlexStart),
-        "unsafe flex-end" => Some(AlignItems::UnsafeFlexEnd),
+        "unsafe flex-start" | "unsafe flow-start" => Some(AlignItems::UnsafeFlexStart),
+        "unsafe flex-end" | "unsafe flow-end" => Some(AlignItems::UnsafeFlexEnd),
         "unsafe start" => Some(AlignItems::UnsafeStart),
         "unsafe end" => Some(AlignItems::UnsafeEnd),
         "unsafe self-start" => Some(AlignItems::UnsafeSelfStart),
@@ -127,8 +151,8 @@ fn parse_align_self_str(s: &str) -> Option<AlignSelf> {
         "auto" => Some(AlignSelf::Auto),
         "normal" => Some(AlignSelf::Normal),
         "stretch" => Some(AlignSelf::Stretch),
-        "flex-start" => Some(AlignSelf::FlexStart),
-        "flex-end" => Some(AlignSelf::FlexEnd),
+        "flex-start" | "flow-start" => Some(AlignSelf::FlexStart),
+        "flex-end" | "flow-end" => Some(AlignSelf::FlexEnd),
         "start" => Some(AlignSelf::Start),
         "end" => Some(AlignSelf::End),
         "center" => Some(AlignSelf::Center),
@@ -137,15 +161,15 @@ fn parse_align_self_str(s: &str) -> Option<AlignSelf> {
         "self-start" => Some(AlignSelf::SelfStart),
         "self-end" => Some(AlignSelf::SelfEnd),
         "safe center" => Some(AlignSelf::SafeCenter),
-        "safe flex-start" => Some(AlignSelf::SafeFlexStart),
-        "safe flex-end" => Some(AlignSelf::SafeFlexEnd),
+        "safe flex-start" | "safe flow-start" => Some(AlignSelf::SafeFlexStart),
+        "safe flex-end" | "safe flow-end" => Some(AlignSelf::SafeFlexEnd),
         "safe start" => Some(AlignSelf::SafeStart),
         "safe end" => Some(AlignSelf::SafeEnd),
         "safe self-start" => Some(AlignSelf::SafeSelfStart),
         "safe self-end" => Some(AlignSelf::SafeSelfEnd),
         "unsafe center" => Some(AlignSelf::UnsafeCenter),
-        "unsafe flex-start" => Some(AlignSelf::UnsafeFlexStart),
-        "unsafe flex-end" => Some(AlignSelf::UnsafeFlexEnd),
+        "unsafe flex-start" | "unsafe flow-start" => Some(AlignSelf::UnsafeFlexStart),
+        "unsafe flex-end" | "unsafe flow-end" => Some(AlignSelf::UnsafeFlexEnd),
         "unsafe start" => Some(AlignSelf::UnsafeStart),
         "unsafe end" => Some(AlignSelf::UnsafeEnd),
         "unsafe self-start" => Some(AlignSelf::UnsafeSelfStart),
@@ -158,8 +182,8 @@ fn parse_justify_items_str(s: &str) -> Option<JustifyItems> {
     match s.trim().to_ascii_lowercase().as_str() {
         "normal" => Some(JustifyItems::Normal),
         "stretch" => Some(JustifyItems::Stretch),
-        "flex-start" => Some(JustifyItems::FlexStart),
-        "flex-end" => Some(JustifyItems::FlexEnd),
+        "flex-start" | "flow-start" => Some(JustifyItems::FlexStart),
+        "flex-end" | "flow-end" => Some(JustifyItems::FlexEnd),
         "start" => Some(JustifyItems::Start),
         "end" => Some(JustifyItems::End),
         "center" => Some(JustifyItems::Center),
@@ -170,19 +194,23 @@ fn parse_justify_items_str(s: &str) -> Option<JustifyItems> {
         "left" => Some(JustifyItems::Left),
         "right" => Some(JustifyItems::Right),
         "safe center" => Some(JustifyItems::SafeCenter),
-        "safe flex-start" => Some(JustifyItems::SafeFlexStart),
-        "safe flex-end" => Some(JustifyItems::SafeFlexEnd),
+        "safe flex-start" | "safe flow-start" => Some(JustifyItems::SafeFlexStart),
+        "safe flex-end" | "safe flow-end" => Some(JustifyItems::SafeFlexEnd),
         "safe start" => Some(JustifyItems::SafeStart),
         "safe end" => Some(JustifyItems::SafeEnd),
         "safe self-start" => Some(JustifyItems::SafeSelfStart),
         "safe self-end" => Some(JustifyItems::SafeSelfEnd),
+        "safe left" => Some(JustifyItems::SafeLeft),
+        "safe right" => Some(JustifyItems::SafeRight),
         "unsafe center" => Some(JustifyItems::UnsafeCenter),
-        "unsafe flex-start" => Some(JustifyItems::UnsafeFlexStart),
-        "unsafe flex-end" => Some(JustifyItems::UnsafeFlexEnd),
+        "unsafe flex-start" | "unsafe flow-start" => Some(JustifyItems::UnsafeFlexStart),
+        "unsafe flex-end" | "unsafe flow-end" => Some(JustifyItems::UnsafeFlexEnd),
         "unsafe start" => Some(JustifyItems::UnsafeStart),
         "unsafe end" => Some(JustifyItems::UnsafeEnd),
         "unsafe self-start" => Some(JustifyItems::UnsafeSelfStart),
         "unsafe self-end" => Some(JustifyItems::UnsafeSelfEnd),
+        "unsafe left" => Some(JustifyItems::UnsafeLeft),
+        "unsafe right" => Some(JustifyItems::UnsafeRight),
         _ => None,
     }
 }
@@ -192,8 +220,8 @@ fn parse_justify_self_str(s: &str) -> Option<JustifySelf> {
         "auto" => Some(JustifySelf::Auto),
         "normal" => Some(JustifySelf::Normal),
         "stretch" => Some(JustifySelf::Stretch),
-        "flex-start" => Some(JustifySelf::FlexStart),
-        "flex-end" => Some(JustifySelf::FlexEnd),
+        "flex-start" | "flow-start" => Some(JustifySelf::FlexStart),
+        "flex-end" | "flow-end" => Some(JustifySelf::FlexEnd),
         "start" => Some(JustifySelf::Start),
         "end" => Some(JustifySelf::End),
         "center" => Some(JustifySelf::Center),
@@ -204,19 +232,23 @@ fn parse_justify_self_str(s: &str) -> Option<JustifySelf> {
         "left" => Some(JustifySelf::Left),
         "right" => Some(JustifySelf::Right),
         "safe center" => Some(JustifySelf::SafeCenter),
-        "safe flex-start" => Some(JustifySelf::SafeFlexStart),
-        "safe flex-end" => Some(JustifySelf::SafeFlexEnd),
+        "safe flex-start" | "safe flow-start" => Some(JustifySelf::SafeFlexStart),
+        "safe flex-end" | "safe flow-end" => Some(JustifySelf::SafeFlexEnd),
         "safe start" => Some(JustifySelf::SafeStart),
         "safe end" => Some(JustifySelf::SafeEnd),
         "safe self-start" => Some(JustifySelf::SafeSelfStart),
         "safe self-end" => Some(JustifySelf::SafeSelfEnd),
+        "safe left" => Some(JustifySelf::SafeLeft),
+        "safe right" => Some(JustifySelf::SafeRight),
         "unsafe center" => Some(JustifySelf::UnsafeCenter),
-        "unsafe flex-start" => Some(JustifySelf::UnsafeFlexStart),
-        "unsafe flex-end" => Some(JustifySelf::UnsafeFlexEnd),
+        "unsafe flex-start" | "unsafe flow-start" => Some(JustifySelf::UnsafeFlexStart),
+        "unsafe flex-end" | "unsafe flow-end" => Some(JustifySelf::UnsafeFlexEnd),
         "unsafe start" => Some(JustifySelf::UnsafeStart),
         "unsafe end" => Some(JustifySelf::UnsafeEnd),
         "unsafe self-start" => Some(JustifySelf::UnsafeSelfStart),
         "unsafe self-end" => Some(JustifySelf::UnsafeSelfEnd),
+        "unsafe left" => Some(JustifySelf::UnsafeLeft),
+        "unsafe right" => Some(JustifySelf::UnsafeRight),
         _ => None,
     }
 }
@@ -279,8 +311,12 @@ pub(crate) fn apply_grid_flex_property(style: &mut ComputedStyle, prop: &str, va
             Value::Keyword(kw) => match kw.to_ascii_lowercase().as_str() {
                 "normal" => style.rare_flex_mut().justify_content = JustifyContent::Normal,
                 "center" => style.rare_flex_mut().justify_content = JustifyContent::Center,
-                "flex-start" => style.rare_flex_mut().justify_content = JustifyContent::FlexStart,
-                "flex-end" => style.rare_flex_mut().justify_content = JustifyContent::FlexEnd,
+                "flex-start" | "flow-start" => {
+                    style.rare_flex_mut().justify_content = JustifyContent::FlexStart
+                }
+                "flex-end" | "flow-end" => {
+                    style.rare_flex_mut().justify_content = JustifyContent::FlexEnd
+                }
                 "start" => style.rare_flex_mut().justify_content = JustifyContent::Start,
                 "end" => style.rare_flex_mut().justify_content = JustifyContent::End,
                 "left" => style.rare_flex_mut().justify_content = JustifyContent::Left,
@@ -313,21 +349,29 @@ pub(crate) fn apply_grid_flex_property(style: &mut ComputedStyle, prop: &str, va
             Value::TextAlign(TextAlign::Center) => {
                 style.rare_flex_mut().justify_items = JustifyItems::Center
             }
-            Value::JustifyContent(
-                JustifyContent::Normal
-                | JustifyContent::FlexStart
-                | JustifyContent::Start
-                | JustifyContent::Left,
-            ) => style.rare_flex_mut().justify_items = JustifyItems::FlexStart,
-            Value::JustifyContent(
-                JustifyContent::FlexEnd | JustifyContent::End | JustifyContent::Right,
-            ) => style.rare_flex_mut().justify_items = JustifyItems::FlexEnd,
-            Value::JustifyContent(JustifyContent::Center) => {
-                style.rare_flex_mut().justify_items = JustifyItems::Center
+            Value::JustifyContent(jc) => {
+                style.rare_flex_mut().justify_items = match jc {
+                    JustifyContent::Normal => JustifyItems::Normal,
+                    JustifyContent::FlexStart => JustifyItems::FlexStart,
+                    JustifyContent::FlexEnd => JustifyItems::FlexEnd,
+                    JustifyContent::Start => JustifyItems::Start,
+                    JustifyContent::End => JustifyItems::End,
+                    JustifyContent::Left => JustifyItems::Left,
+                    JustifyContent::Right => JustifyItems::Right,
+                    JustifyContent::Center => JustifyItems::Center,
+                    _ => JustifyItems::Normal,
+                };
             }
             Value::Keyword(kw) => {
                 if let Some(ji) = parse_justify_items_str(kw) {
                     style.rare_flex_mut().justify_items = ji;
+                }
+            }
+            Value::Float(f) => {
+                if *f == crate::values::Float::Left {
+                    style.rare_flex_mut().justify_items = JustifyItems::Left;
+                } else if *f == crate::values::Float::Right {
+                    style.rare_flex_mut().justify_items = JustifyItems::Right;
                 }
             }
             Value::List(list) => {
@@ -340,6 +384,13 @@ pub(crate) fn apply_grid_flex_property(style: &mut ComputedStyle, prop: &str, va
         },
         "justify-self" => match val {
             Value::JustifySelf(js) => style.rare_flex_mut().justify_self = *js,
+            Value::Float(f) => {
+                if *f == crate::values::Float::Left {
+                    style.rare_flex_mut().justify_self = JustifySelf::Left;
+                } else if *f == crate::values::Float::Right {
+                    style.rare_flex_mut().justify_self = JustifySelf::Right;
+                }
+            }
             Value::AlignItems(ai) => {
                 style.rare_flex_mut().justify_self = match ai {
                     AlignItems::Stretch => JustifySelf::Stretch,
@@ -391,17 +442,18 @@ pub(crate) fn apply_grid_flex_property(style: &mut ComputedStyle, prop: &str, va
             Value::TextAlign(TextAlign::Center) => {
                 style.rare_flex_mut().justify_self = JustifySelf::Center
             }
-            Value::JustifyContent(
-                JustifyContent::Normal
-                | JustifyContent::FlexStart
-                | JustifyContent::Start
-                | JustifyContent::Left,
-            ) => style.rare_flex_mut().justify_self = JustifySelf::FlexStart,
-            Value::JustifyContent(
-                JustifyContent::FlexEnd | JustifyContent::End | JustifyContent::Right,
-            ) => style.rare_flex_mut().justify_self = JustifySelf::FlexEnd,
-            Value::JustifyContent(JustifyContent::Center) => {
-                style.rare_flex_mut().justify_self = JustifySelf::Center
+            Value::JustifyContent(jc) => {
+                style.rare_flex_mut().justify_self = match jc {
+                    JustifyContent::Normal => JustifySelf::Normal,
+                    JustifyContent::FlexStart => JustifySelf::FlexStart,
+                    JustifyContent::FlexEnd => JustifySelf::FlexEnd,
+                    JustifyContent::Start => JustifySelf::Start,
+                    JustifyContent::End => JustifySelf::End,
+                    JustifyContent::Left => JustifySelf::Left,
+                    JustifyContent::Right => JustifySelf::Right,
+                    JustifyContent::Center => JustifySelf::Center,
+                    _ => JustifySelf::Auto,
+                };
             }
             Value::Keyword(kw) => {
                 if let Some(js) = parse_justify_self_str(kw) {
@@ -421,15 +473,17 @@ pub(crate) fn apply_grid_flex_property(style: &mut ComputedStyle, prop: &str, va
             Value::TextAlign(TextAlign::Center) => {
                 style.rare_flex_mut().align_items = AlignItems::Center
             }
-            Value::JustifyContent(
-                JustifyContent::Normal
-                | JustifyContent::FlexStart
-                | JustifyContent::Start
-                | JustifyContent::Left,
-            ) => style.rare_flex_mut().align_items = AlignItems::FlexStart,
-            Value::JustifyContent(
-                JustifyContent::FlexEnd | JustifyContent::End | JustifyContent::Right,
-            ) => style.rare_flex_mut().align_items = AlignItems::FlexEnd,
+            Value::JustifyContent(jc) => {
+                style.rare_flex_mut().align_items = match jc {
+                    JustifyContent::Normal => AlignItems::Normal,
+                    JustifyContent::FlexStart => AlignItems::FlexStart,
+                    JustifyContent::FlexEnd => AlignItems::FlexEnd,
+                    JustifyContent::Start | JustifyContent::Left => AlignItems::Start,
+                    JustifyContent::End | JustifyContent::Right => AlignItems::End,
+                    JustifyContent::Center => AlignItems::Center,
+                    _ => AlignItems::Normal,
+                };
+            }
             Value::Keyword(kw) => {
                 if let Some(ai) = parse_align_items_str(kw) {
                     style.rare_flex_mut().align_items = ai;
@@ -447,7 +501,8 @@ pub(crate) fn apply_grid_flex_property(style: &mut ComputedStyle, prop: &str, va
             Value::AlignSelf(as_val) => style.rare_flex_mut().align_self = *as_val,
             Value::AlignItems(ai) => {
                 style.rare_flex_mut().align_self = match ai {
-                    AlignItems::Normal | AlignItems::Stretch => AlignSelf::Stretch,
+                    AlignItems::Normal => AlignSelf::Normal,
+                    AlignItems::Stretch => AlignSelf::Stretch,
                     AlignItems::FlexStart => AlignSelf::FlexStart,
                     AlignItems::FlexEnd => AlignSelf::FlexEnd,
                     AlignItems::Start => AlignSelf::Start,
@@ -476,15 +531,17 @@ pub(crate) fn apply_grid_flex_property(style: &mut ComputedStyle, prop: &str, va
             Value::TextAlign(TextAlign::Center) => {
                 style.rare_flex_mut().align_self = AlignSelf::Center
             }
-            Value::JustifyContent(
-                JustifyContent::Normal
-                | JustifyContent::FlexStart
-                | JustifyContent::Start
-                | JustifyContent::Left,
-            ) => style.rare_flex_mut().align_self = AlignSelf::FlexStart,
-            Value::JustifyContent(
-                JustifyContent::FlexEnd | JustifyContent::End | JustifyContent::Right,
-            ) => style.rare_flex_mut().align_self = AlignSelf::FlexEnd,
+            Value::JustifyContent(jc) => {
+                style.rare_flex_mut().align_self = match jc {
+                    JustifyContent::Normal => AlignSelf::Normal,
+                    JustifyContent::FlexStart => AlignSelf::FlexStart,
+                    JustifyContent::FlexEnd => AlignSelf::FlexEnd,
+                    JustifyContent::Start | JustifyContent::Left => AlignSelf::Start,
+                    JustifyContent::End | JustifyContent::Right => AlignSelf::End,
+                    JustifyContent::Center => AlignSelf::Center,
+                    _ => AlignSelf::Auto,
+                };
+            }
             Value::Keyword(kw) => {
                 if let Some(as_val) = parse_align_self_str(kw) {
                     style.rare_flex_mut().align_self = as_val;
@@ -529,10 +586,12 @@ pub(crate) fn apply_grid_flex_property(style: &mut ComputedStyle, prop: &str, va
             Value::Keyword(kw) => match kw.to_ascii_lowercase().as_str() {
                 "normal" => style.rare_flex_mut().align_content = AlignContent::Normal,
                 "stretch" => style.rare_flex_mut().align_content = AlignContent::Stretch,
-                "flex-start" | "start" => {
+                "flex-start" | "start" | "flow-start" => {
                     style.rare_flex_mut().align_content = AlignContent::FlexStart
                 }
-                "flex-end" | "end" => style.rare_flex_mut().align_content = AlignContent::FlexEnd,
+                "flex-end" | "end" | "flow-end" => {
+                    style.rare_flex_mut().align_content = AlignContent::FlexEnd
+                }
                 "center" => style.rare_flex_mut().align_content = AlignContent::Center,
                 "space-between" => style.rare_flex_mut().align_content = AlignContent::SpaceBetween,
                 "space-around" => style.rare_flex_mut().align_content = AlignContent::SpaceAround,
@@ -569,26 +628,55 @@ pub(crate) fn apply_grid_flex_property(style: &mut ComputedStyle, prop: &str, va
             },
             _ => {}
         },
-        "row-gap" => {
+        "row-gap" | "grid-row-gap" => {
             if let Value::Length(l) = val {
-                style.rare_flex_mut().row_gap = *l;
+                let r = style.rare_flex_mut();
+                r.row_gap = *l;
+                r.has_explicit_row_gap = true;
             } else if let Value::Number(n) = val {
-                style.rare_flex_mut().row_gap = Length::Px(*n);
+                let r = style.rare_flex_mut();
+                r.row_gap = Length::Px(*n);
+                r.has_explicit_row_gap = true;
             } else if let Value::Keyword(k) = val
                 && k.eq_ignore_ascii_case("normal")
             {
-                style.rare_flex_mut().row_gap = Length::Px(0.0);
+                let r = style.rare_flex_mut();
+                r.row_gap = Length::Px(0.0);
+                r.has_explicit_row_gap = false;
             }
         }
-        "column-gap" => {
+        "column-gap" | "grid-column-gap" => {
             if let Value::Length(l) = val {
-                style.rare_flex_mut().column_gap = *l;
+                let r = style.rare_flex_mut();
+                r.column_gap = *l;
+                r.has_explicit_column_gap = true;
             } else if let Value::Number(n) = val {
-                style.rare_flex_mut().column_gap = Length::Px(*n);
+                let r = style.rare_flex_mut();
+                r.column_gap = Length::Px(*n);
+                r.has_explicit_column_gap = true;
             } else if let Value::Keyword(k) = val
                 && k.eq_ignore_ascii_case("normal")
             {
-                style.rare_flex_mut().column_gap = Length::Px(0.0);
+                let r = style.rare_flex_mut();
+                r.column_gap = Length::Px(0.0);
+                r.has_explicit_column_gap = false;
+            }
+        }
+        "fit-tolerance" => {
+            if let Value::Length(l) = val {
+                style.rare_grid_mut().fit_tolerance = *l;
+            } else if let Value::Percentage(p) = val {
+                style.rare_grid_mut().fit_tolerance = Length::Percent(*p);
+            } else if let Value::Number(n) = val
+                && *n == 0.0
+            {
+                style.rare_grid_mut().fit_tolerance = Length::Px(0.0);
+            } else if let Value::Keyword(k) = val {
+                if k.eq_ignore_ascii_case("infinite") {
+                    style.rare_grid_mut().fit_tolerance = Length::Px(f32::INFINITY);
+                } else if k.eq_ignore_ascii_case("normal") {
+                    style.rare_grid_mut().fit_tolerance = Length::Em(1.0);
+                }
             }
         }
         "order" => {
@@ -626,6 +714,28 @@ pub(crate) fn apply_grid_flex_property(style: &mut ComputedStyle, prop: &str, va
                 rare.grid_row_lines = lines.clone();
             } else {
                 style.rare_grid_mut().grid_template_rows = value_to_track_list(val);
+            }
+        }
+        "grid-auto-columns" => {
+            if let Value::Keyword(k) = val
+                && k.eq_ignore_ascii_case("auto")
+            {
+                style.rare_grid_mut().grid_auto_columns.clear();
+            } else if let Value::GridTrackListWithLines { tracks, .. } = val {
+                style.rare_grid_mut().grid_auto_columns = tracks.clone();
+            } else {
+                style.rare_grid_mut().grid_auto_columns = value_to_track_list(val);
+            }
+        }
+        "grid-auto-rows" => {
+            if let Value::Keyword(k) = val
+                && k.eq_ignore_ascii_case("auto")
+            {
+                style.rare_grid_mut().grid_auto_rows.clear();
+            } else if let Value::GridTrackListWithLines { tracks, .. } = val {
+                style.rare_grid_mut().grid_auto_rows = tracks.clone();
+            } else {
+                style.rare_grid_mut().grid_auto_rows = value_to_track_list(val);
             }
         }
         "grid-auto-flow" => match val {

@@ -50,7 +50,7 @@ pub(crate) fn selector_targets_host(sel: &crate::selectors::ComplexSelector) -> 
                 || lower.starts_with("host-context(")
                 || lower == "scope"
                 || ((lower.starts_with("is(") || lower.starts_with("where("))
-                    && (lower.contains("host") || lower.contains("scope") || lower.contains('&')))
+                    && (lower.contains(":host") || lower.contains(":scope") || lower.contains('&')))
         }
         _ => false,
     })
@@ -94,9 +94,14 @@ fn match_scope_level(
     let can_target_self = if is_innermost {
         subject_targets_scope(style_rule)
     } else {
-        chain[level + 1]
-            .root
-            .map_or_else(|| subject_targets_scope(style_rule), |r| selector_targets_scope(Some(r)))
+        let inner = &chain[level + 1];
+        inner.root.map_or_else(
+            || {
+                (inner.scoping_element.is_some() && inner.scoping_element == scoping_element)
+                    || subject_targets_scope(style_rule)
+            },
+            |r| selector_targets_scope(Some(r)),
+        )
     };
 
     let mut candidates = Vec::new();

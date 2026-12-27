@@ -17,8 +17,9 @@ use crate::parser::declarations::typography::{
 use crate::parser::declarations::value::{parse_value_from_tokens, try_parse_cursor};
 use crate::parser::declarations::visual::{
     split_commas, try_parse_background_attachment, try_parse_background_blend_mode,
-    try_parse_background_clip, try_parse_blend_mode, try_parse_border_image, try_parse_clip,
-    try_parse_clip_path, try_parse_filter_list, try_parse_isolation,
+    try_parse_background_clip, try_parse_background_origin, try_parse_blend_mode,
+    try_parse_border_image, try_parse_border_shape, try_parse_clip, try_parse_clip_path,
+    try_parse_corner_shape, try_parse_filter_list, try_parse_isolation,
     try_parse_layered_background_images, try_parse_mask_composite, try_parse_mask_mode,
     try_parse_text_shadow,
 };
@@ -37,7 +38,12 @@ impl CssParser {
         important: bool,
         declarations: &mut Vec<Declaration>,
     ) {
-        let prop_lower = prop_name.to_ascii_lowercase();
+        let prop_lower: std::borrow::Cow<'_, str> =
+            if prop_name.bytes().any(|b| b.is_ascii_uppercase()) {
+                std::borrow::Cow::Owned(prop_name.to_ascii_lowercase())
+            } else {
+                std::borrow::Cow::Borrowed(prop_name.as_str())
+            };
         if prop_lower == "font" {
             let expanded_font = super::font::parse_font_shorthand(&value_tokens, important);
             if !expanded_font.is_empty() {
@@ -78,19 +84,22 @@ impl CssParser {
             }
         }
 
-        let non_ws_val: Vec<&Token> = value_tokens
+        let non_ws_val: smallvec::SmallVec<[&Token; 8]> = value_tokens
             .iter()
             .filter(|t| !matches!(t, Token::Whitespace | Token::Comment(_)))
             .collect();
         let parsed_val = if non_ws_val.len() == 1
             && let Token::Ident(ident) = non_ws_val[0]
-            && matches!(
-                ident.to_ascii_lowercase().as_str(),
-                "initial" | "inherit" | "unset" | "revert" | "revert-layer" | "revert-rule"
-            ) {
+            && (ident.eq_ignore_ascii_case("initial")
+                || ident.eq_ignore_ascii_case("inherit")
+                || ident.eq_ignore_ascii_case("unset")
+                || ident.eq_ignore_ascii_case("revert")
+                || ident.eq_ignore_ascii_case("revert-layer")
+                || ident.eq_ignore_ascii_case("revert-rule"))
+        {
             Some(Value::Keyword(ident.to_ascii_lowercase()))
         } else {
-            match prop_lower.as_str() {
+            match prop_lower.as_ref() {
                 "text-wrap" => match value_tokens.iter().find_map(|t| match t {
                     Token::Ident(s) => Some(s.to_ascii_lowercase()),
                     _ => None,
@@ -100,6 +109,21 @@ impl CssParser {
                     }
                     _ => parse_value_from_tokens(&value_tokens),
                 },
+                "frame-sizing" => {
+                    if non_ws_val.len() == 1
+                        && let Token::Ident(s) = non_ws_val[0]
+                    {
+                        crate::values::FrameSizing::parse(s).map(Value::FrameSizing)
+                    } else if non_ws_val.len() > 2
+                        && let Token::Ident(name) = non_ws_val[0]
+                        && name.eq_ignore_ascii_case("var")
+                        && matches!(non_ws_val[1], Token::OpenParen)
+                    {
+                        parse_value_from_tokens(&value_tokens)
+                    } else {
+                        None
+                    }
+                }
                 "aspect-ratio" => try_parse_aspect_ratio(&value_tokens)
                     .or_else(|| parse_value_from_tokens(&value_tokens)),
                 "flex-wrap" => try_parse_flex_wrap(&value_tokens),
@@ -138,6 +162,14 @@ impl CssParser {
                 }
                 "clip-path" | "-webkit-clip-path" => try_parse_clip_path(&value_tokens)
                     .or_else(|| parse_value_from_tokens(&value_tokens)),
+                "corner-shape"
+                | "corner-top-left-shape"
+                | "corner-top-right-shape"
+                | "corner-bottom-right-shape"
+                | "corner-bottom-left-shape" => try_parse_corner_shape(&value_tokens)
+                    .or_else(|| parse_value_from_tokens(&value_tokens)),
+                "border-shape" => try_parse_border_shape(&value_tokens)
+                    .or_else(|| parse_value_from_tokens(&value_tokens)),
                 "mix-blend-mode" => try_parse_blend_mode(&value_tokens)
                     .or_else(|| parse_value_from_tokens(&value_tokens)),
                 "background-blend-mode" => try_parse_background_blend_mode(&value_tokens)
@@ -146,6 +178,10 @@ impl CssParser {
                     .or_else(|| parse_value_from_tokens(&value_tokens)),
                 "background-clip" | "-webkit-background-clip" => {
                     try_parse_background_clip(&value_tokens)
+                        .or_else(|| parse_value_from_tokens(&value_tokens))
+                }
+                "background-origin" | "-webkit-background-origin" => {
+                    try_parse_background_origin(&value_tokens)
                         .or_else(|| parse_value_from_tokens(&value_tokens))
                 }
                 "border-image" | "border-image-source" => try_parse_border_image(&value_tokens)
@@ -167,10 +203,13 @@ impl CssParser {
                 "box-shadow" => self
                     .parse_box_shadow(&value_tokens)
                     .or_else(|| parse_value_from_tokens(&value_tokens)),
-                "grid-template-columns" | "grid-template-rows" => self
+                "grid-template-columns"
+                | "grid-template-rows"
+                | "grid-auto-columns"
+                | "grid-auto-rows" => self
                     .parse_grid_track_list(&value_tokens)
                     .or_else(|| parse_value_from_tokens(&value_tokens)),
-                "grid-template" => self
+                "grid-template" | "grid" => self
                     .parse_grid_template_shorthand(&value_tokens)
                     .or_else(|| parse_value_from_tokens(&value_tokens)),
                 "grid-template-areas" => self
@@ -240,9 +279,11 @@ impl CssParser {
                                 "inline-flex" => Some(Display::InlineFlex),
                                 "grid" => Some(Display::Grid),
                                 "inline-grid" => Some(Display::InlineGrid),
+                                "grid-lanes" => Some(Display::GridLanes),
                                 "flow-root" => Some(Display::FlowRoot),
                                 "contents" => Some(Display::Contents),
                                 "table" => Some(Display::Table),
+                                "inline-table" => Some(Display::InlineTable),
                                 "table-row" => Some(Display::TableRow),
                                 "table-cell" => Some(Display::TableCell),
                                 "table-caption" => Some(Display::TableCaption),
@@ -261,6 +302,36 @@ impl CssParser {
                         } else {
                             None
                         }
+                    } else if non_ws.len() == 2
+                        && let (Token::Ident(a), Token::Ident(b)) = (non_ws[0], non_ws[1])
+                    {
+                        let a = a.to_ascii_lowercase();
+                        let b = b.to_ascii_lowercase();
+                        let pair = (a.as_str(), b.as_str());
+                        let disp = match pair {
+                            ("inline", "grid") | ("grid", "inline") => Some(Display::InlineGrid),
+                            ("block", "grid") | ("grid", "block") => Some(Display::Grid),
+                            ("inline", "grid-lanes") | ("grid-lanes", "inline") => {
+                                Some(Display::InlineGridLanes)
+                            }
+                            ("block", "grid-lanes") | ("grid-lanes", "block") => {
+                                Some(Display::GridLanes)
+                            }
+                            ("inline", "flex") | ("flex", "inline") => Some(Display::InlineFlex),
+                            ("block", "flex") | ("flex", "block") => Some(Display::Flex),
+                            ("inline", "table") | ("table", "inline") => Some(Display::InlineTable),
+                            ("block", "table") | ("table", "block") => Some(Display::Table),
+                            ("inline", "flow-root") | ("flow-root", "inline") => {
+                                Some(Display::InlineBlock)
+                            }
+                            ("block", "flow-root") | ("flow-root", "block") => {
+                                Some(Display::FlowRoot)
+                            }
+                            ("inline", "flow") | ("flow", "inline") => Some(Display::Inline),
+                            ("block", "flow") | ("flow", "block") => Some(Display::Block),
+                            _ => None,
+                        };
+                        disp.map(Value::Display)
                     } else {
                         None
                     }
@@ -310,6 +381,25 @@ impl CssParser {
                         None
                     }
                 }
+                "resize" => {
+                    let non_ws: Vec<&Token> = value_tokens
+                        .iter()
+                        .filter(|t| !matches!(t, Token::Whitespace | Token::Comment(_)))
+                        .collect();
+                    if non_ws.len() == 1 {
+                        if let Token::Ident(s) = non_ws[0] {
+                            match s.to_ascii_lowercase().as_str() {
+                                "none" | "both" | "horizontal" | "vertical" | "block"
+                                | "inline" => Some(Value::Keyword(s.to_ascii_lowercase())),
+                                _ => parse_value_from_tokens(&value_tokens),
+                            }
+                        } else {
+                            parse_value_from_tokens(&value_tokens)
+                        }
+                    } else {
+                        None
+                    }
+                }
                 "visibility" => {
                     let non_ws: Vec<&Token> = value_tokens
                         .iter()
@@ -330,6 +420,29 @@ impl CssParser {
                         None
                     }
                 }
+                "content-visibility" => {
+                    let non_ws: Vec<&Token> = value_tokens
+                        .iter()
+                        .filter(|t| !matches!(t, Token::Whitespace | Token::Comment(_)))
+                        .collect();
+                    if non_ws.len() == 1 {
+                        if let Token::Ident(s) = non_ws[0] {
+                            match s.to_ascii_lowercase().as_str() {
+                                "visible" => Some(Value::Keyword("visible".to_string())),
+                                "auto" => Some(Value::Keyword("auto".to_string())),
+                                "hidden" => Some(Value::Keyword("hidden".to_string())),
+                                "inherit" | "initial" | "unset" | "revert" | "revert-layer" => {
+                                    parse_value_from_tokens(&value_tokens)
+                                }
+                                _ => None,
+                            }
+                        } else {
+                            parse_value_from_tokens(&value_tokens)
+                        }
+                    } else {
+                        None
+                    }
+                }
                 "overflow" | "overflow-x" | "overflow-y" => {
                     let non_ws: Vec<&Token> = value_tokens
                         .iter()
@@ -341,6 +454,7 @@ impl CssParser {
                             "hidden" => Some(Overflow::Hidden),
                             "scroll" => Some(Overflow::Scroll),
                             "auto" => Some(Overflow::Auto),
+                            "clip" => Some(Overflow::Clip),
                             _ => None,
                         },
                         _ => None,
@@ -364,7 +478,7 @@ impl CssParser {
                 "margin-trim" => {
                     let mut idents: Vec<String> = Vec::new();
                     let mut only_idents = true;
-                    for token in value_tokens {
+                    for token in &value_tokens {
                         match token {
                             Token::Whitespace | Token::Comment(_) => {}
                             Token::Ident(s) => idents.push(s.to_ascii_lowercase()),
@@ -448,26 +562,12 @@ impl CssParser {
                         }
                     }
                 }
+                "align-self" => super::grid_shadow::try_parse_align_self(&value_tokens),
+                "justify-self" => super::grid_shadow::try_parse_justify_self(&value_tokens),
+                "place-self" => super::grid_shadow::try_parse_place_self(&value_tokens),
                 _ => {
                     if prop_name.starts_with("--") || prop_lower == "initial-value" {
-                        let non_ws: Vec<&Token> = value_tokens
-                            .iter()
-                            .filter(|t| !matches!(t, Token::Whitespace | Token::Comment(_)))
-                            .collect();
-                        if non_ws.len() == 1
-                            && let Token::Ident(s) = non_ws[0]
-                            && matches!(
-                                s.to_ascii_lowercase().as_str(),
-                                "initial"
-                                    | "inherit"
-                                    | "unset"
-                                    | "revert"
-                                    | "revert-layer"
-                                    | "revert-rule"
-                            )
-                        {
-                            Some(Value::Keyword(s.to_ascii_lowercase()))
-                        } else if let Some((var_val, consumed)) =
+                        if let Some((var_val, consumed)) =
                             crate::parser::declarations::functions::parse_var_call(&value_tokens)
                             && value_tokens[consumed..]
                                 .iter()

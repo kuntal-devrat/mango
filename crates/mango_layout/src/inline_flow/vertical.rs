@@ -156,10 +156,7 @@ pub(crate) fn layout_vertical_inline_children(
     let (family, weight) = if let Some(s) = container.style.as_ref() {
         (font_family_for(s), font_weight_for(s))
     } else {
-        (
-            FontFamily::Serif,
-            FontWeight::Regular,
-        )
+        (FontFamily::Serif, FontWeight::Regular)
     };
     let base_col_w = container
         .style

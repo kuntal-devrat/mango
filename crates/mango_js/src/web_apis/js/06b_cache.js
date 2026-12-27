@@ -1,10 +1,14 @@
     // ── Cache API (caches.open, caches.match, cache.put, cache.delete, cache.keys) ──
+    function _normalizeCacheUrl(request) {
+        if (request instanceof Request) return request.url;
+        return new Request(String(request)).url;
+    }
     function Cache() {
         this._items = [];
     }
     Cache.prototype = {
         match: function(request, options) {
-            var url = (request instanceof Request) ? request.url : String(request);
+            var url = _normalizeCacheUrl(request);
             var ignoreSearch = !!(options && options.ignoreSearch);
             var target = ignoreSearch ? url.split('?')[0] : url;
             for (var i = 0; i < this._items.length; i++) {
@@ -18,7 +22,7 @@
         },
         matchAll: function(request, options) {
             var results = [];
-            var url = request ? ((request instanceof Request) ? request.url : String(request)) : null;
+            var url = request ? _normalizeCacheUrl(request) : null;
             var ignoreSearch = !!(options && options.ignoreSearch);
             var target = (url && ignoreSearch) ? url.split('?')[0] : url;
             for (var i = 0; i < this._items.length; i++) {
@@ -56,7 +60,7 @@
             return Promise.resolve();
         },
         delete: function(request, options) {
-            var url = (request instanceof Request) ? request.url : String(request);
+            var url = _normalizeCacheUrl(request);
             var ignoreSearch = !!(options && options.ignoreSearch);
             var target = ignoreSearch ? url.split('?')[0] : url;
             for (var i = 0; i < this._items.length; i++) {
@@ -71,7 +75,7 @@
         },
         keys: function(request, options) {
             var keys = [];
-            var url = request ? ((request instanceof Request) ? request.url : String(request)) : null;
+            var url = request ? _normalizeCacheUrl(request) : null;
             var ignoreSearch = !!(options && options.ignoreSearch);
             var target = (url && ignoreSearch) ? url.split('?')[0] : url;
             for (var i = 0; i < this._items.length; i++) {

@@ -116,8 +116,9 @@ impl CompactAttributes {
     pub fn from_vec(mut vec: Vec<(Atom, String)>) -> Self {
         if vec.is_empty() {
             Self(None)
-        } else if vec.len() == 1 {
-            let (k, v) = vec.pop().unwrap();
+        } else if vec.len() == 1
+            && let Some((k, v)) = vec.pop()
+        {
             Self(Some(get_or_intern_single_attr(&k, &v)))
         } else {
             Self(Some(vec.into()))

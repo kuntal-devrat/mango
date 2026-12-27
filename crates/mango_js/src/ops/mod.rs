@@ -1,183 +1,8 @@
 pub mod console;
 pub mod dom;
+pub mod quickjs_bridge;
+pub mod realm;
 pub mod web;
-
-use deno_core::extension;
-
-extension!(
-    mango_js_runtime,
-    ops = [
-        // Console
-        console::op_mango_console,
-        // Timers & Web APIs
-        web::op_mango_schedule_timer,
-        web::op_mango_cancel_timer,
-        web::op_mango_notify_raf_queued,
-        web::op_mango_set_observers_active,
-        web::op_mango_alert,
-        web::op_mango_navigate,
-        web::op_mango_open_window,
-        web::op_mango_random_bytes,
-        web::op_mango_ls_get,
-        web::op_mango_ls_set,
-        web::op_mango_ls_remove,
-        web::op_mango_ls_clear,
-        web::op_mango_ls_keys,
-        web::op_mango_ss_get,
-        web::op_mango_ss_set,
-        web::op_mango_ss_remove,
-        web::op_mango_ss_clear,
-        web::op_mango_ss_keys,
-        web::op_mango_idb_load,
-        web::op_mango_idb_save,
-        web::op_mango_idb_delete,
-        web::op_mango_idb_list,
-        web::op_mango_worker_create,
-        web::op_mango_worker_post_message,
-        web::op_mango_worker_terminate,
-        web::op_mango_blob_register,
-        web::op_mango_ws_connect,
-        web::op_mango_ws_send,
-        web::op_mango_ws_close,
-        web::op_mango_fetch,
-        web::op_mango_start_fetch,
-        // BroadcastChannel, SharedWorker & Web Locks
-        web::op_mango_broadcast_create,
-        web::op_mango_broadcast_post,
-        web::op_mango_broadcast_close,
-        web::op_mango_shared_worker_connect,
-        web::op_mango_shared_worker_post,
-        web::op_mango_shared_worker_close_port,
-        web::op_mango_locks_request,
-        web::op_mango_locks_release,
-        web::op_mango_locks_abort,
-        web::op_mango_locks_query,
-        // DOM Creation & Mutation
-        dom::op_mango_create_element,
-        dom::op_mango_create_element_ns,
-        dom::op_mango_create_text_node,
-        dom::op_mango_create_comment,
-        dom::op_mango_create_fragment,
-        dom::op_mango_attach_shadow,
-        dom::op_mango_get_shadow_root,
-        dom::op_mango_get_shadow_root_mode,
-        dom::op_mango_get_shadow_host,
-        dom::op_mango_clone_node,
-        dom::op_mango_append_child,
-        dom::op_mango_remove_child,
-        dom::op_mango_insert_before,
-        dom::op_mango_replace_child,
-        dom::op_mango_retain_js_wrapper,
-        dom::op_mango_release_js_wrapper,
-        // DOM Query
-        dom::op_mango_get_element_by_id,
-        dom::op_mango_get_element_namespace,
-        dom::op_mango_query_selector,
-        dom::op_mango_query_selector_all,
-        dom::op_mango_get_document_elements,
-        // DOM Text & HTML
-        dom::op_mango_get_text_content,
-        dom::op_mango_set_text_content,
-        dom::op_mango_get_inner_html,
-        dom::op_mango_set_inner_html,
-        dom::op_mango_get_outer_html,
-        dom::op_mango_set_outer_html,
-        dom::op_mango_get_template_content,
-        dom::op_mango_set_adopted_stylesheets,
-        // DOM Attributes
-        dom::op_mango_get_attribute,
-        dom::op_mango_set_attribute,
-        dom::op_mango_remove_attribute,
-        dom::op_mango_has_attribute,
-        dom::op_mango_get_attribute_names,
-        // DOM Metadata & Traversal
-        dom::op_mango_get_tag_name,
-        dom::op_mango_get_local_name,
-        dom::op_mango_get_node_type,
-        dom::op_mango_get_node_name,
-        dom::op_mango_get_doctype_public_id,
-        dom::op_mango_get_doctype_system_id,
-        dom::op_mango_get_node_value,
-        dom::op_mango_set_node_value,
-        dom::op_mango_get_parent,
-        dom::op_mango_get_parent_node,
-        dom::op_mango_get_children,
-        dom::op_mango_get_child_node_ids,
-        dom::op_mango_get_first_element_child,
-        dom::op_mango_get_last_element_child,
-        dom::op_mango_get_next_element_sibling,
-        dom::op_mango_get_previous_element_sibling,
-        dom::op_mango_get_first_child,
-        dom::op_mango_get_last_child,
-        dom::op_mango_get_next_sibling,
-        dom::op_mango_get_previous_sibling,
-        dom::op_mango_get_compat_mode,
-        dom::op_mango_get_character_set,
-        dom::op_mango_canonical_charset,
-        dom::op_mango_get_content_type,
-        // Dataset
-        dom::op_mango_get_dataset_value,
-        dom::op_mango_set_dataset_value,
-        dom::op_mango_remove_dataset_value,
-        dom::op_mango_get_dataset_keys,
-        // Element Matches & Layout
-        dom::op_mango_element_contains,
-        dom::op_mango_compare_document_position,
-        dom::op_mango_element_matches,
-        dom::op_mango_element_closest,
-        dom::op_mango_get_element_rect,
-        dom::op_mango_element_from_point,
-        dom::op_mango_elements_from_point,
-        dom::op_mango_set_focus_state,
-        dom::op_mango_scroll_into_view,
-        dom::op_mango_scroll_to,
-        dom::op_mango_get_computed_style,
-        dom::op_mango_css_parse_declaration,
-        dom::op_mango_css_supports,
-        // Cookies
-        dom::op_mango_cookie_get,
-        dom::op_mango_cookie_set,
-        // Canvas 2D
-        dom::op_mango_canvas_remove,
-        dom::op_mango_canvas_resize,
-        dom::op_mango_canvas_set_fill_style,
-        dom::op_mango_canvas_set_stroke_style,
-        dom::op_mango_canvas_set_line_width,
-        dom::op_mango_canvas_set_line_cap,
-        dom::op_mango_canvas_set_line_join,
-        dom::op_mango_canvas_set_miter_limit,
-        dom::op_mango_canvas_set_global_alpha,
-        dom::op_mango_canvas_set_font,
-        dom::op_mango_canvas_set_text_align,
-        dom::op_mango_canvas_set_text_baseline,
-        dom::op_mango_canvas_fill_rect,
-        dom::op_mango_canvas_stroke_rect,
-        dom::op_mango_canvas_clear_rect,
-        dom::op_mango_canvas_begin_path,
-        dom::op_mango_canvas_close_path,
-        dom::op_mango_canvas_move_to,
-        dom::op_mango_canvas_line_to,
-        dom::op_mango_canvas_arc,
-        dom::op_mango_canvas_fill,
-        dom::op_mango_canvas_stroke,
-        dom::op_mango_canvas_fill_text,
-        dom::op_mango_canvas_stroke_text,
-        dom::op_mango_canvas_measure_text,
-        dom::op_mango_canvas_save,
-        dom::op_mango_canvas_restore,
-        dom::op_mango_canvas_translate,
-        dom::op_mango_canvas_rotate,
-        dom::op_mango_canvas_scale,
-        dom::op_mango_canvas_get_image_data,
-        dom::op_mango_canvas_put_image_data,
-        dom::op_mango_canvas_to_data_url,
-        dom::op_mango_canvas_draw_canvas,
-    ],
-);
-
-pub fn init_extension() -> deno_core::Extension {
-    mango_js_runtime::init()
-}
 
 pub const PRELUDE_JS: &str = r##"
 (function() {
@@ -206,9 +31,12 @@ pub const PRELUDE_JS: &str = r##"
             DataCloneError: 25
         };
         function DOMException(message, name) {
-            var err = new Error(message || '');
-            this.message = message ? String(message) : '';
-            this.name = name ? String(name) : 'Error';
+            if (!(this instanceof DOMException)) {
+                return new DOMException(message, name);
+            }
+            var err = new Error(message !== undefined ? String(message) : '');
+            this.message = message !== undefined ? String(message) : '';
+            this.name = name !== undefined ? String(name) : 'Error';
             this.code = _DOM_EXCEPTION_CODES[this.name] || 0;
             this.stack = err.stack;
         }
@@ -244,11 +72,16 @@ pub const PRELUDE_JS: &str = r##"
     globalThis._getShadowRootMode = (id) => ops.op_mango_get_shadow_root_mode(Number(id));
     globalThis._getShadowHost = (id) => { const r = ops.op_mango_get_shadow_host(Number(id)); return r > 0 ? r : null; };
     globalThis._insertBefore = (p, n, r) => ops.op_mango_insert_before(Number(p), Number(n), r != null ? Number(r) : 0);
+    globalThis._moveBeforeOp = (p, n, r) => {
+        globalThis._domMutationVersion = (globalThis._domMutationVersion || 0) + 1;
+        return ops.op_mango_move_before(Number(p), Number(n), r != null ? Number(r) : 0);
+    };
     globalThis._replaceChild = (p, n, o) => ops.op_mango_replace_child(Number(p), Number(n), Number(o));
     globalThis._cloneNode = (id, deep) => { const r = ops.op_mango_clone_node(Number(id), !!deep); return r > 0 ? r : null; };
     globalThis._getTextContent = (id) => ops.op_mango_get_text_content(Number(id));
     globalThis._setTextContent = (id, text) => { globalThis._domMutationVersion = (globalThis._domMutationVersion || 0) + 1; return ops.op_mango_set_text_content(Number(id), String(text)); };
     globalThis._mangoSetAdoptedStylesheets = (id, sheets) => { globalThis._domMutationVersion = (globalThis._domMutationVersion || 0) + 1; return ops.op_mango_set_adopted_stylesheets(Number(id), sheets); };
+    globalThis._registerExternalStylesheet = (id, url, css) => { globalThis._styleSheetVersion = (globalThis._styleSheetVersion || 0) + 1; globalThis._domMutationVersion = (globalThis._domMutationVersion || 0) + 1; return ops.op_mango_register_external_stylesheet(Number(id || 0), String(url || ""), String(css || "")); };
     globalThis._appendChild = (p, c) => { globalThis._domMutationVersion = (globalThis._domMutationVersion || 0) + 1; return ops.op_mango_append_child(Number(p), Number(c)); };
     globalThis._removeChild = (p, c) => { globalThis._domMutationVersion = (globalThis._domMutationVersion || 0) + 1; return ops.op_mango_remove_child(Number(p), Number(c)); };
     globalThis._retainWrapper = (id) => ops.op_mango_retain_js_wrapper(Number(id));
@@ -292,13 +125,16 @@ pub const PRELUDE_JS: &str = r##"
     globalThis._removeDatasetValue = (id, k) => ops.op_mango_remove_dataset_value(Number(id), String(k));
     globalThis._getDatasetKeys = (id) => ops.op_mango_get_dataset_keys(Number(id));
     globalThis._getDocumentElements = (tag) => ops.op_mango_get_document_elements(String(tag));
-    globalThis._setFocusState = (id, f) => ops.op_mango_set_focus_state(Number(id), !!f);
+    globalThis._setFocusState = (id, f) => { globalThis._domMutationVersion = (globalThis._domMutationVersion || 0) + 1; return ops.op_mango_set_focus_state(Number(id), !!f); };
+    globalThis._setHoverState = (id, h) => { globalThis._domMutationVersion = (globalThis._domMutationVersion || 0) + 1; return ops.op_mango_set_hover_state(Number(id), !!h); };
     globalThis._getElementRect = (id) => ops.op_mango_get_element_rect(Number(id));
+    globalThis._getElementScrollSize = (id) => ops.op_mango_get_element_scroll_size(Number(id));
     globalThis._scrollIntoView = (id, smooth) => ops.op_mango_scroll_into_view(Number(id), !!smooth);
     globalThis._scrollTo = (x, y, smooth) => ops.op_mango_scroll_to(Number(x), Number(y), !!smooth);
     globalThis._getComputedStyle = (id, vw, vh) => ops.op_mango_get_computed_style(Number(id), vw !== undefined && vw !== null ? Number(vw) : null, vh !== undefined && vh !== null ? Number(vh) : null);
     globalThis._parseCssDeclaration = (p, v) => ops.op_mango_css_parse_declaration(String(p), String(v));
     globalThis._cssSupports = (p, v) => ops.op_mango_css_supports(String(p), v != null ? String(v) : null);
+    globalThis._getCssAnimations = (id) => ops.op_mango_get_css_animations(Number(id));
     globalThis._elementFromPoint = (x, y) => { const r = ops.op_mango_element_from_point(Number(x), Number(y)); return r > 0 ? r : null; };
     globalThis._elementsFromPoint = (x, y) => ops.op_mango_elements_from_point(Number(x), Number(y));
     globalThis._elementContains = (p, c) => ops.op_mango_element_contains(Number(p), Number(c));
@@ -443,15 +279,27 @@ pub const PRELUDE_JS: &str = r##"
     globalThis._mangoWorkerPostMessage = (id, msg) => ops.op_mango_worker_post_message(Number(id), String(msg));
     globalThis._mangoWorkerTerminate = (id) => ops.op_mango_worker_terminate(Number(id));
     globalThis._mangoBlobRegister = (id, data) => ops.op_mango_blob_register(String(id), String(data));
+    globalThis._mangoBlobRegisterBytes = (id, data, ct) => ops.op_mango_blob_register_bytes(String(id), data, String(ct || 'application/octet-stream'));
+    globalThis._mangoBlobRevoke = (id) => ops.op_mango_blob_revoke(String(id));
     globalThis._mangoWsConnect = (id, url, protocols) => ops.op_mango_ws_connect(Number(id), String(url), String(protocols || ''));
     globalThis._mangoWsSend = (id, data) => ops.op_mango_ws_send(Number(id), String(data));
     globalThis._mangoWsClose = (id, code, reason) => ops.op_mango_ws_close(Number(id), Number(code), String(reason));
     globalThis._mangoNavigate = (url) => ops.op_mango_navigate(String(url));
     globalThis._mangoOpenWindow = (url, target, features) => ops.op_mango_open_window(String(url || ''), String(target || ''), String(features || ''));
+    globalThis._mangoRegisterSubframeHtml = (url, html) => ops.op_mango_register_subframe_html(String(url), String(html));
+    globalThis._mangoRegisterSubframePolicy = (url, policy) => ops.op_mango_register_subframe_policy(String(url), policy === null || policy === undefined ? null : String(policy));
+    globalThis._mangoMarkDomDirty = () => ops.op_mango_mark_dom_dirty();
     globalThis.alert = (msg) => ops.op_mango_alert(String(msg));
 
     // BroadcastChannel, SharedWorker & Web Locks
     globalThis._mangoBroadcastCreate = (id, name) => ops.op_mango_broadcast_create(Number(id), String(name));
+    globalThis._mangoGetCrossOriginIsolated = () => ops.op_mango_get_cross_origin_isolated();
+    globalThis._mangoCreateRealm = () => ops.op_mango_create_realm();
+    globalThis._mangoGetValueRealmId = (val) => ops.op_mango_get_value_realm_id(val);
+    globalThis._mangoEvalInRealm = (id, code, winProxy, selfVal, parentVal, topVal, docVal, locVal) =>
+        ops.op_mango_eval_in_realm(Number(id), String(code), winProxy, selfVal, parentVal, topVal, docVal, locVal);
+    globalThis._mangoCallInRealm = (id, fnVal, thisVal, argsArr) =>
+        ops.op_mango_call_in_realm(Number(id), fnVal, thisVal, Array.isArray(argsArr) ? argsArr : []);
     globalThis._mangoBroadcastPost = (id, name, msg) => ops.op_mango_broadcast_post(Number(id), String(name), String(msg));
     globalThis._mangoBroadcastClose = (id, name) => ops.op_mango_broadcast_close(Number(id), String(name));
     globalThis._mangoSharedWorkerConnect = (portId, url, name) => ops.op_mango_shared_worker_connect(Number(portId), String(url), String(name));

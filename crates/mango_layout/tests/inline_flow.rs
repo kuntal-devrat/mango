@@ -73,10 +73,7 @@ fn test_bidi_uax9_algorithm_mixed_scripts_and_mirroring() {
     bdo_style.direction = Direction::Rtl;
     bdo_style.unicode_bidi = UnicodeBidi::BidiOverride;
 
-    let bdo_child = LayoutBox::new(
-        BoxType::TextNode("MANGO".into()),
-        Some(bdo_style.into()),
-    );
+    let bdo_child = LayoutBox::new(BoxType::TextNode("MANGO".into()), Some(bdo_style.into()));
     container.children.push(bdo_child);
 
     let mut float_ctx = FloatContext::new();
@@ -497,11 +494,15 @@ fn test_ddg_snippet_spacing() {
     println!("BOX TREE: {:#?}", box_tree);
 
     let dl = mango_layout::display_list::build_display_list(&box_tree);
-    for cmd in dl {
-        if let mango_paint::DisplayCommand::DrawText { text, x, y, .. } = cmd {
-            println!("CMD DRAW TEXT at x={:.1}, y={:.1}: {:?}", x, y, text);
-        }
-    }
+    let text_cmds: Vec<_> = dl
+        .iter()
+        .filter(|cmd| matches!(cmd, mango_paint::DisplayCommand::DrawText { .. }))
+        .collect();
+    assert!(
+        text_cmds.len() >= 2,
+        "expected wrapped multi-line DrawText commands for snippet, got {}",
+        text_cmds.len()
+    );
 }
 
 #[test]
@@ -547,4 +548,3 @@ fn test_visibility_hidden_preserves_flow_space_without_painting() {
         visible_x
     );
 }
-

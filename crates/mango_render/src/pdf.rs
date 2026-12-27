@@ -87,7 +87,13 @@ pub fn render_to_pdf(display_list: &DisplayList, options: &PdfOptions) -> Vec<u8
         }
     }
 
-    let num_pages = ((max_y / printable_h).ceil() as usize).max(1);
+    const MAX_PDF_PAGES: usize = 500;
+    let raw_pages = (max_y / printable_h).ceil();
+    let num_pages = if raw_pages.is_finite() && raw_pages >= 1.0 {
+        (raw_pages as usize).clamp(1, MAX_PDF_PAGES)
+    } else {
+        1
+    };
 
     // 2. Partition display commands into pages
     let mut page_streams = Vec::new();

@@ -177,14 +177,15 @@ pub fn qpack_decode_integer(buf: &[u8], prefix_bits: u8) -> Option<(usize, usize
     while idx < buf.len() {
         let b = buf[idx];
         idx += 1;
-        value += ((b & 0x7F) as usize) << shift;
+        if shift >= usize::BITS as usize {
+            return None;
+        }
+        let add = ((b & 0x7F) as usize).checked_shl(shift as u32)?;
+        value = value.checked_add(add)?;
         if b & 0x80 == 0 {
             return Some((value, idx));
         }
         shift += 7;
-        if shift > 64 {
-            return None;
-        }
     }
     None
 }
@@ -203,12 +204,13 @@ pub fn qpack_decode_string(buf: &[u8]) -> Option<(String, usize)> {
         return None;
     }
     let (length, consumed) = qpack_decode_integer(buf, 7)?;
-    if buf.len() < consumed + length {
+    let total = consumed.checked_add(length)?;
+    if buf.len() < total {
         return None;
     }
-    let raw = &buf[consumed..consumed + length];
+    let raw = &buf[consumed..total];
     let s = String::from_utf8(raw.to_vec()).ok()?;
-    Some((s, consumed + length))
+    Some((s, total))
 }
 
 /// QPACK Dynamic Table with FIFO insertion and capacity limit.

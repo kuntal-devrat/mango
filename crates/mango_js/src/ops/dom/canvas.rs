@@ -1,4 +1,4 @@
-use deno_core::{OpState, op2};
+use crate::op_compat::OpState;
 use mango_html::dom::node_id_from_js;
 
 use crate::dom_bindings::{DomDirtyFlag, SharedDocument};
@@ -20,12 +20,10 @@ fn canvas_key(state: &mut OpState, node_id: u32) -> u64 {
     doc.canvas_key(node_id_from_js(node_id)).unwrap_or(0)
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_remove(state: &mut OpState, node_id: u32) {
     mango_canvas::remove_canvas(canvas_key(state, node_id));
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_resize(state: &mut OpState, node_id: u32, width: u32, height: u32) {
     mango_canvas::resize_canvas(canvas_key(state, node_id), width, height);
     if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
@@ -33,11 +31,10 @@ pub fn op_mango_canvas_resize(state: &mut OpState, node_id: u32, width: u32, hei
     }
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_set_fill_style(
     state: &mut OpState,
     node_id: u32,
-    #[string] color_str: String,
+    color_str: String,
 ) {
     let color = mango_css::Value::parse_color(&color_str).unwrap_or(mango_core::Color::BLACK);
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
@@ -45,11 +42,10 @@ pub fn op_mango_canvas_set_fill_style(
     });
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_set_stroke_style(
     state: &mut OpState,
     node_id: u32,
-    #[string] color_str: String,
+    color_str: String,
 ) {
     let color = mango_css::Value::parse_color(&color_str).unwrap_or(mango_core::Color::BLACK);
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
@@ -57,67 +53,58 @@ pub fn op_mango_canvas_set_stroke_style(
     });
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_set_line_width(state: &mut OpState, node_id: u32, width: f32) {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.set_line_width(width);
     });
 }
 
-#[op2(fast)]
-pub fn op_mango_canvas_set_line_cap(state: &mut OpState, node_id: u32, #[string] cap: String) {
+pub fn op_mango_canvas_set_line_cap(state: &mut OpState, node_id: u32, cap: String) {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.set_line_cap(&cap);
     });
 }
 
-#[op2(fast)]
-pub fn op_mango_canvas_set_line_join(state: &mut OpState, node_id: u32, #[string] join: String) {
+pub fn op_mango_canvas_set_line_join(state: &mut OpState, node_id: u32, join: String) {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.set_line_join(&join);
     });
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_set_miter_limit(state: &mut OpState, node_id: u32, limit: f32) {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.set_miter_limit(limit);
     });
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_set_global_alpha(state: &mut OpState, node_id: u32, alpha: f32) {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.set_global_alpha(alpha);
     });
 }
 
-#[op2(fast)]
-pub fn op_mango_canvas_set_font(state: &mut OpState, node_id: u32, #[string] font: String) {
+pub fn op_mango_canvas_set_font(state: &mut OpState, node_id: u32, font: String) {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.set_font(&font);
     });
 }
 
-#[op2(fast)]
-pub fn op_mango_canvas_set_text_align(state: &mut OpState, node_id: u32, #[string] align: String) {
+pub fn op_mango_canvas_set_text_align(state: &mut OpState, node_id: u32, align: String) {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.set_text_align(&align);
     });
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_set_text_baseline(
     state: &mut OpState,
     node_id: u32,
-    #[string] baseline: String,
+    baseline: String,
 ) {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.set_text_baseline(&baseline);
     });
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_fill_rect(
     state: &mut OpState,
     node_id: u32,
@@ -134,7 +121,6 @@ pub fn op_mango_canvas_fill_rect(
     }
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_stroke_rect(
     state: &mut OpState,
     node_id: u32,
@@ -151,7 +137,6 @@ pub fn op_mango_canvas_stroke_rect(
     }
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_clear_rect(
     state: &mut OpState,
     node_id: u32,
@@ -168,35 +153,30 @@ pub fn op_mango_canvas_clear_rect(
     }
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_begin_path(state: &mut OpState, node_id: u32) {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.begin_path();
     });
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_close_path(state: &mut OpState, node_id: u32) {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.close_path();
     });
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_move_to(state: &mut OpState, node_id: u32, x: f32, y: f32) {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.move_to(x, y);
     });
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_line_to(state: &mut OpState, node_id: u32, x: f32, y: f32) {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.line_to(x, y);
     });
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_arc(
     state: &mut OpState,
     node_id: u32,
@@ -212,7 +192,6 @@ pub fn op_mango_canvas_arc(
     });
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_fill(state: &mut OpState, node_id: u32) {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.fill();
@@ -222,7 +201,6 @@ pub fn op_mango_canvas_fill(state: &mut OpState, node_id: u32) {
     }
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_stroke(state: &mut OpState, node_id: u32) {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.stroke();
@@ -232,11 +210,10 @@ pub fn op_mango_canvas_stroke(state: &mut OpState, node_id: u32) {
     }
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_fill_text(
     state: &mut OpState,
     node_id: u32,
-    #[string] text: String,
+    text: String,
     x: f32,
     y: f32,
 ) {
@@ -248,11 +225,10 @@ pub fn op_mango_canvas_fill_text(
     }
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_stroke_text(
     state: &mut OpState,
     node_id: u32,
-    #[string] text: String,
+    text: String,
     x: f32,
     y: f32,
 ) {
@@ -264,11 +240,10 @@ pub fn op_mango_canvas_stroke_text(
     }
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_measure_text(
     state: &mut OpState,
     node_id: u32,
-    #[string] text: String,
+    text: String,
 ) -> f32 {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.measure_text(&text)
@@ -276,43 +251,36 @@ pub fn op_mango_canvas_measure_text(
     .unwrap_or(0.0)
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_save(state: &mut OpState, node_id: u32) {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.save();
     });
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_restore(state: &mut OpState, node_id: u32) {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.restore();
     });
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_translate(state: &mut OpState, node_id: u32, x: f32, y: f32) {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.translate(x, y);
     });
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_rotate(state: &mut OpState, node_id: u32, angle: f32) {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.rotate(angle);
     });
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_scale(state: &mut OpState, node_id: u32, sx: f32, sy: f32) {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.scale(sx, sy);
     });
 }
 
-#[op2]
-#[serde]
 pub fn op_mango_canvas_get_image_data(
     state: &mut OpState,
     node_id: u32,
@@ -324,14 +292,20 @@ pub fn op_mango_canvas_get_image_data(
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.get_image_data(x as i32, y as i32, w, h)
     })
-    .unwrap_or_else(|| vec![0u8; (w * h * 4) as usize])
+    .unwrap_or_else(|| {
+        let len = (w as usize)
+            .checked_mul(h as usize)
+            .and_then(|n| n.checked_mul(4))
+            .filter(|&bytes| bytes <= 256 * 1024 * 1024)
+            .unwrap_or(0);
+        vec![0u8; len]
+    })
 }
 
-#[op2]
 pub fn op_mango_canvas_put_image_data(
     state: &mut OpState,
     node_id: u32,
-    #[serde] data: Vec<u8>,
+    data: Vec<u8>,
     dx: i32,
     dy: i32,
     dirty_x: i32,
@@ -341,15 +315,24 @@ pub fn op_mango_canvas_put_image_data(
     src_width: u32,
 ) {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
-        c.put_image_data_with_stride(&data, src_width, dx, dy, dirty_x, dirty_y, dirty_w, dirty_h);
+        c.put_image_data_with_stride(
+            &data,
+            src_width,
+            dx,
+            dy,
+            mango_canvas::ImageDataRect {
+                x: dirty_x,
+                y: dirty_y,
+                width: dirty_w,
+                height: dirty_h,
+            },
+        );
     });
     if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
         *dirty.borrow_mut() = true;
     }
 }
 
-#[op2]
-#[string]
 pub fn op_mango_canvas_to_data_url(state: &mut OpState, node_id: u32) -> String {
     mango_canvas::with_canvas_mut(canvas_key(state, node_id), 300, 150, |c| {
         c.to_data_url("image/png")
@@ -357,7 +340,6 @@ pub fn op_mango_canvas_to_data_url(state: &mut OpState, node_id: u32) -> String 
     .unwrap_or_default()
 }
 
-#[op2(fast)]
 pub fn op_mango_canvas_draw_canvas(
     state: &mut OpState,
     target_id: u32,
@@ -373,7 +355,22 @@ pub fn op_mango_canvas_draw_canvas(
 ) {
     let target_key = canvas_key(state, target_id);
     let source_key = canvas_key(state, source_id);
-    mango_canvas::copy_canvas_to_canvas(source_key, target_key, sx, sy, sw, sh, dx, dy, dw, dh);
+    mango_canvas::copy_canvas_to_canvas(
+        source_key,
+        target_key,
+        mango_canvas::CanvasBlitRect {
+            x: sx,
+            y: sy,
+            width: sw,
+            height: sh,
+        },
+        mango_canvas::CanvasBlitRect {
+            x: dx,
+            y: dy,
+            width: dw,
+            height: dh,
+        },
+    );
     if let Some(dirty) = state.try_borrow::<DomDirtyFlag>() {
         *dirty.borrow_mut() = true;
     }

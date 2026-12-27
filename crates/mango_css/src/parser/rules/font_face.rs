@@ -16,6 +16,7 @@ impl CssParser {
         let mut font_weight_range = None;
         let mut font_style = FontStyle::Normal;
         let mut font_display = FontDisplay::Auto;
+        let mut unicode_range = None;
 
         loop {
             self.skip_whitespace_and_comments();
@@ -251,6 +252,16 @@ impl CssParser {
                         }
                     }
                 }
+                "unicode-range" => {
+                    let mut raw = String::new();
+                    for tok in &val_tokens {
+                        raw.push_str(&self.token_to_string(tok));
+                    }
+                    let trimmed = raw.trim().to_string();
+                    if !trimmed.is_empty() {
+                        unicode_range = Some(trimmed);
+                    }
+                }
                 _ => {}
             }
         }
@@ -263,6 +274,7 @@ impl CssParser {
                 font_weight_range,
                 font_style,
                 font_display,
+                unicode_range,
             })
         } else {
             None

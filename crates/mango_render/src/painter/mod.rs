@@ -15,6 +15,7 @@ pub(crate) mod core;
 pub(crate) mod effects;
 pub(crate) mod image;
 pub(crate) mod shadows;
+pub(crate) mod shape_mask;
 pub(crate) mod shapes;
 pub(crate) mod simd;
 pub(crate) mod text;

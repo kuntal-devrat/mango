@@ -75,7 +75,8 @@ pub(crate) fn fill_rounded_rect_clipped(
                 continue;
             }
             let cov = if has_clip_out {
-                let cov_in = (0.5 - sdf_rounded_rect(fx, fy, clip_rect, clip_radii)).clamp(0.0, 1.0);
+                let cov_in =
+                    (0.5 - sdf_rounded_rect(fx, fy, clip_rect, clip_radii)).clamp(0.0, 1.0);
                 cov_out * (1.0 - cov_in)
             } else {
                 cov_out
@@ -120,8 +121,7 @@ pub(crate) fn fill_rounded_rect_clipped(
         let row_offset = (py * buf_width) as usize;
 
         let flat_outer = fy >= outer_flat_top + 0.5 && fy <= outer_flat_bottom - 0.5;
-        let flat_inner =
-            fy >= inner_flat_top + 0.5 && fy <= inner_flat_bottom - 0.5;
+        let flat_inner = fy >= inner_flat_top + 0.5 && fy <= inner_flat_bottom - 0.5;
         if !flat_outer || (has_clip_out && !flat_inner) {
             paint_pixels(buffer, row_offset, x_start, x_end, fy);
             continue;
@@ -668,7 +668,8 @@ mod rounded_span_tests {
             let h = 6 + (rnd() * 80.0) as u32;
             let x = rnd() * 4.0;
             let y = rnd() * 4.0;
-            let rect = mango_core::Rect::new(x, y, (w as f32 - x).max(1.0), (h as f32 - y).max(1.0));
+            let rect =
+                mango_core::Rect::new(x, y, (w as f32 - x).max(1.0), (h as f32 - y).max(1.0));
             let radii = [rnd() * 20.0, rnd() * 20.0, rnd() * 20.0, rnd() * 20.0];
             let inner = (case % 2 == 0).then(|| {
                 let inset = 0.5 + rnd() * 8.0;

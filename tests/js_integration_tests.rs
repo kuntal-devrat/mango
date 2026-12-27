@@ -201,7 +201,7 @@ fn test_js_window_self_top_parent_and_location() {
         console.log("pathname:", location.pathname);
         console.log("search:", location.search);
         console.log("origin:", location.origin);
-        console.log("navigator userAgent:", navigator.userAgent.indexOf("Mango") !== -1);
+        console.log("navigator userAgent:", navigator.userAgent.indexOf("Chrome") !== -1);
         console.log("screen width:", screen.width);
         console.log("storage test:", typeof localStorage.setItem === 'function');
         localStorage.setItem("mango_key", "mango_val");

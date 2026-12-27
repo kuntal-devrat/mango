@@ -165,17 +165,31 @@ pub fn format_flex_alignment_and_overflow(
     };
     map.insert("justify-content".to_string(), jc_str.to_string());
 
-    let ji_str = style.justify_items().as_str();
+    let ji_str = style.justify_items().as_computed_str();
     map.insert("justify-items".to_string(), ji_str.to_string());
 
-    let js_str = style.justify_self().as_str();
+    let js_str = style.justify_self().as_computed_str();
     map.insert("justify-self".to_string(), js_str.to_string());
 
-    let ai_str = style.align_items().as_str();
+    let ai_str = style.align_items().as_computed_str();
     map.insert("align-items".to_string(), ai_str.to_string());
 
-    let as_str = style.align_self().as_str();
+    let as_str = style.align_self().as_computed_str();
     map.insert("align-self".to_string(), as_str.to_string());
+
+    let place_self = if as_str == js_str {
+        as_str.to_string()
+    } else {
+        format!("{as_str} {js_str}")
+    };
+    map.insert("place-self".to_string(), place_self);
+
+    let place_items = if ai_str == ji_str {
+        ai_str.to_string()
+    } else {
+        format!("{ai_str} {ji_str}")
+    };
+    map.insert("place-items".to_string(), place_items);
 
     let ac_str = match style.align_content() {
         mango_css::values::AlignContent::Normal => "normal",
@@ -222,12 +236,14 @@ pub fn format_flex_alignment_and_overflow(
         mango_css::values::Overflow::Hidden => "hidden",
         mango_css::values::Overflow::Scroll => "scroll",
         mango_css::values::Overflow::Auto => "auto",
+        mango_css::values::Overflow::Clip => "clip",
     };
     let oy_str = match style.overflow_y {
         mango_css::values::Overflow::Visible => "visible",
         mango_css::values::Overflow::Hidden => "hidden",
         mango_css::values::Overflow::Scroll => "scroll",
         mango_css::values::Overflow::Auto => "auto",
+        mango_css::values::Overflow::Clip => "clip",
     };
     map.insert("overflow-x".to_string(), ox_str.to_string());
     map.insert("overflow-y".to_string(), oy_str.to_string());

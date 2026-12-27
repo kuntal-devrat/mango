@@ -8,17 +8,19 @@ pub mod collector;
 pub mod container;
 pub mod containing_block;
 pub mod line;
+mod line_bidi;
 pub mod metrics;
 pub mod multicol;
 pub mod ruby;
 pub mod shaping;
 pub mod split;
+mod text_atoms;
 pub mod vertical;
 
 #[cfg(test)]
 mod tests;
 
-pub use container::layout_inline_children;
+pub use container::{layout_inline_children, measure_inline_children_height_readonly};
 pub use metrics::{
     measure_text_width, measure_text_width_with_style, measure_text_width_with_style_and_spacing,
 };

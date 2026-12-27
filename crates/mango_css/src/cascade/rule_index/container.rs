@@ -142,11 +142,12 @@ pub(crate) fn find_container_size_for_node(
                 container_type = Some(Value::Keyword("inline-size".into()));
             }
 
-            // Check if this element establishes a container
+            // Check if this element establishes a container (CSS Containment Level 3 § 2.1:
+            // container-name alone leaves container-type as `normal`, which never matches size queries).
             let is_container = match &container_type {
                 Some(Value::ContainerType(ct)) => *ct != crate::values::ContainerType::Normal,
                 Some(Value::Keyword(k)) => k != "normal",
-                _ => container_name.is_some(),
+                _ => false,
             };
 
             if is_container {

@@ -636,7 +636,7 @@ pub fn interpolate_style(from: &ComputedStyle, to: &ComputedStyle, t: f32) -> Co
             blur_radius: lerp(fb.blur_radius, tb.blur_radius, t),
             spread_radius: lerp(fb.spread_radius, tb.spread_radius, t),
             color: interpolate_color(fb.color, tb.color, t),
-            inset: fb.inset,
+            inset: if t < 0.5 { fb.inset } else { tb.inset },
         });
     } else if t >= 0.5 {
         style.rare_box_mut().box_shadow = to.box_shadow().cloned();
@@ -646,6 +646,37 @@ pub fn interpolate_style(from: &ComputedStyle, to: &ComputedStyle, t: f32) -> Co
         style.rare_box_mut().aspect_ratio = Some(lerp(a, b, t));
     } else if t >= 0.5 {
         style.rare_box_mut().aspect_ratio = to.aspect_ratio();
+    }
+
+    let clamp_non_neg_len = |len: Length| -> Length {
+        match len {
+            Length::Px(px) => Length::Px(px.max(0.0)),
+            other => other,
+        }
+    };
+    if from.contain_intrinsic_width_auto() == to.contain_intrinsic_width_auto()
+        && let (Some(fw), Some(tw)) = (from.contain_intrinsic_width(), to.contain_intrinsic_width())
+    {
+        style.rare_layout_mut().contain_intrinsic_width =
+            Some(clamp_non_neg_len(interpolate_length(fw, tw, t)));
+        style.rare_layout_mut().contain_intrinsic_width_auto = from.contain_intrinsic_width_auto();
+    } else if t >= 0.5 {
+        style.rare_layout_mut().contain_intrinsic_width = to.contain_intrinsic_width();
+        style.rare_layout_mut().contain_intrinsic_width_auto = to.contain_intrinsic_width_auto();
+    }
+    if from.contain_intrinsic_height_auto() == to.contain_intrinsic_height_auto()
+        && let (Some(fh), Some(th)) = (
+            from.contain_intrinsic_height(),
+            to.contain_intrinsic_height(),
+        )
+    {
+        style.rare_layout_mut().contain_intrinsic_height =
+            Some(clamp_non_neg_len(interpolate_length(fh, th, t)));
+        style.rare_layout_mut().contain_intrinsic_height_auto =
+            from.contain_intrinsic_height_auto();
+    } else if t >= 0.5 {
+        style.rare_layout_mut().contain_intrinsic_height = to.contain_intrinsic_height();
+        style.rare_layout_mut().contain_intrinsic_height_auto = to.contain_intrinsic_height_auto();
     }
 
     // Discrete properties flip at the midpoint.

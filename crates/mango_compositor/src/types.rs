@@ -11,10 +11,10 @@ use mango_css::computed::ComputedStyle;
 use mango_html::dom::{Document, NodeId};
 use mango_ipc::{IpcEndpoint, IpcMessage};
 use mango_layout::box_tree::LayoutBox;
-use mango_net::{CookieJar, ResourceCache, Url};
-use mango_platform::input::{KeyEvent, KeyState, MouseButton};
-use mango_paint::DisplayList;
 use mango_navigation::ScriptToRun;
+use mango_net::{CookieJar, ResourceCache, Url};
+use mango_paint::DisplayList;
+use mango_platform::input::{KeyEvent, KeyState, MouseButton};
 
 /// Payload for initializing and loading a document into the isolated renderer.
 pub struct LoadDocumentPayload {

@@ -2,7 +2,7 @@
 name = "mango_js"
 version.workspace = true
 edition.workspace = true
-description = "JavaScript runtime powered by Google V8 (via deno_core) with DOM bindings for Mango"
+description = "JavaScript runtime powered by QuickJS (via rquickjs) with DOM bindings for Mango"
 
 [dependencies]
 mango_core.workspace = true
@@ -14,6 +14,7 @@ selectors.workspace = true
 log.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
-deno_core.workspace = true
+rquickjs.workspace = true
 pollster.workspace = true
 tokio.workspace = true
+url.workspace = true

@@ -1,4 +1,5 @@
 pub mod animations;
+pub mod bg_pos;
 pub mod box_model;
 pub mod colors_bg;
 pub mod css_wide;
@@ -64,10 +65,58 @@ pub fn apply_cascaded_properties(
         if apply_layout_property(style, prop, val) {
             return;
         }
-        if apply_animation_property(style, prop, val) {
-            return;
-        }
+        let _ = apply_animation_property(style, prop, val);
     });
+
+    // CSS Transforms Level 2 § 2: standalone `translate` applies before `transform`.
+    // Guard against double-application when `apply_cascaded_properties` is re-invoked
+    // for `@keyframes` or animated custom properties.
+    if let Some(val) = resolved_cascaded.get_property("translate") {
+        let parse_len = |v: &crate::values::Value| -> Option<crate::values::Length> {
+            match v {
+                crate::values::Value::Length(l) => Some(*l),
+                crate::values::Value::Number(n) if *n == 0.0 => Some(crate::values::Length::Px(0.0)),
+                _ => None,
+            }
+        };
+        let triple = match val {
+            crate::values::Value::Keyword(k)
+                if k.eq_ignore_ascii_case("none")
+                    || k.eq_ignore_ascii_case("initial")
+                    || k.eq_ignore_ascii_case("unset") =>
+            {
+                None
+            }
+            crate::values::Value::List(items) => {
+                let mut iter = items.iter().filter_map(parse_len);
+                let tx = iter.next();
+                let ty = iter.next().unwrap_or(crate::values::Length::Px(0.0));
+                let tz = iter.next().unwrap_or(crate::values::Length::Px(0.0));
+                tx.map(|x| (x, ty, tz))
+            }
+            other => parse_len(other).map(|x| (x, crate::values::Length::Px(0.0), crate::values::Length::Px(0.0))),
+        };
+        if let Some((tx, ty, tz)) = triple {
+            let is_zero = matches!(tx, crate::values::Length::Px(x) if x == 0.0)
+                && matches!(ty, crate::values::Length::Px(y) if y == 0.0)
+                && matches!(tz, crate::values::Length::Px(z) if z == 0.0);
+            if !is_zero {
+                let list = &mut style.rare_box_mut().transform.0;
+                let entry = crate::values::TransformFunction::TranslateLen(tx, ty);
+                if list.first() != Some(&entry) {
+                    list.insert(0, entry);
+                }
+                if let crate::values::Length::Px(z) = tz
+                    && z != 0.0
+                {
+                    let z_entry = crate::values::TransformFunction::TranslateZ(z);
+                    if !list.contains(&z_entry) {
+                        list.insert(1, z_entry);
+                    }
+                }
+            }
+        }
+    }
 
     // CSS 2.1 § 9.7: If position is absolute/fixed, or float is not none, display is blockified.
     style.original_display = style.display;
@@ -80,7 +129,12 @@ pub fn apply_cascaded_properties(
         .map(|p| {
             matches!(
                 p.display,
-                Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
+                Display::Flex
+                    | Display::InlineFlex
+                    | Display::Grid
+                    | Display::InlineGrid
+                    | Display::GridLanes
+                    | Display::InlineGridLanes
             )
         })
         .unwrap_or(false);
@@ -95,6 +149,8 @@ pub fn apply_cascaded_properties(
             Display::Inline | Display::InlineBlock | Display::Contents => Display::Block,
             Display::InlineFlex => Display::Flex,
             Display::InlineGrid => Display::Grid,
+            Display::InlineGridLanes => Display::GridLanes,
+            Display::InlineTable => Display::Table,
             other => other,
         };
         if is_flex_or_grid_child && !is_out_of_flow {
@@ -108,6 +164,8 @@ pub fn apply_cascaded_properties(
                 Display::Inline | Display::InlineBlock => Display::Block,
                 Display::InlineFlex => Display::Flex,
                 Display::InlineGrid => Display::Grid,
+                Display::InlineGridLanes => Display::GridLanes,
+                Display::InlineTable => Display::Table,
                 other => other,
             };
         }

@@ -109,6 +109,15 @@ pub fn decode_image_bytes(bytes: &[u8]) -> Option<DecodedImage> {
         }
     }
 
+    // Check decoded dimensions from header BEFORE allocating the full pixel buffer
+    // to defend against decompression bombs.
+    if let Ok(reader) = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()
+        && let Ok((header_w, header_h)) = reader.into_dimensions()
+        && (header_w as u64).saturating_mul(header_h as u64) > MAX_DECODED_PIXELS
+    {
+        return None;
+    }
+
     let img = image::load_from_memory(bytes).ok()?;
     let (width, height) = img.dimensions();
     if (width as u64).saturating_mul(height as u64) > MAX_DECODED_PIXELS {
@@ -117,8 +126,12 @@ pub fn decode_image_bytes(bytes: &[u8]) -> Option<DecodedImage> {
     let rgba = img.to_rgba8();
     let raw = rgba.into_raw();
     let pixels: Vec<u32> = raw
-        .as_chunks::<4>().0.iter()
-        .map(|c| ((c[3] as u32) << 24) | ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | (c[2] as u32))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| {
+            ((c[3] as u32) << 24) | ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | (c[2] as u32)
+        })
         .collect();
 
     Some(DecodedImage {
@@ -226,30 +239,54 @@ pub fn decode_animated_gif(bytes: &[u8]) -> Option<AnimatedImage> {
     if !bytes.starts_with(b"GIF87a") && !bytes.starts_with(b"GIF89a") {
         return None;
     }
-    let decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
-    let frames = decoder.into_frames().collect_frames().ok()?;
-    if frames.is_empty() {
+    const MAX_GIF_FRAMES: usize = 512;
+    const MAX_ANIMATED_PIXELS: u64 = 16 * 1024 * 1024;
+    if bytes.len() > 16 * 1024 * 1024 {
         return None;
     }
+    let decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
 
-    let mut anim_frames = Vec::with_capacity(frames.len());
+    let mut anim_frames = Vec::new();
     let mut total_duration_ms = 0u32;
+    let mut cumulative_pixels = 0u64;
 
-    for frame in frames {
+    for frame_res in decoder.into_frames() {
+        let Ok(frame) = frame_res else {
+            if anim_frames.is_empty() {
+                return None;
+            }
+            break;
+        };
+        if anim_frames.len() >= MAX_GIF_FRAMES {
+            break;
+        }
+
         let (numer, denom) = frame.delay().numer_denom_ms();
         let delay_ms = if denom > 0 {
             ((numer as f32 / denom as f32).round() as u32).max(10)
         } else {
             100
         };
-        total_duration_ms += delay_ms;
 
         let buffer = frame.into_buffer();
         let (width, height) = buffer.dimensions();
+        let Some(frame_pixels) = (width as u64).checked_mul(height as u64) else {
+            break;
+        };
+        cumulative_pixels = cumulative_pixels.saturating_add(frame_pixels);
+        if cumulative_pixels > MAX_ANIMATED_PIXELS {
+            break;
+        }
+
+        total_duration_ms = total_duration_ms.saturating_add(delay_ms);
         let raw = buffer.into_raw();
         let pixels: Vec<u32> = raw
-            .as_chunks::<4>().0.iter()
-            .map(|c| ((c[3] as u32) << 24) | ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | (c[2] as u32))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| {
+                ((c[3] as u32) << 24) | ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | (c[2] as u32)
+            })
             .collect();
 
         anim_frames.push(AnimationFrame {
@@ -260,6 +297,10 @@ pub fn decode_animated_gif(bytes: &[u8]) -> Option<AnimatedImage> {
             },
             delay_ms,
         });
+    }
+
+    if anim_frames.is_empty() {
+        return None;
     }
 
     let width = anim_frames[0].image.width;
@@ -305,10 +346,10 @@ pub fn percent_decode(input: &str) -> String {
 ///
 /// Creates a light grey rectangle with a darker border and a small "×" icon.
 pub fn create_placeholder(width: u32, height: u32) -> DecodedImage {
-    let w = width.max(16);
-    let h = height.max(16);
+    let w = width.clamp(16, 4096);
+    let h = height.clamp(16, 4096);
     let bg_color = 0xFFF0F0F0u32;
-    let mut pixels = vec![bg_color; (w * h) as usize];
+    let mut pixels = vec![bg_color; (w as usize).saturating_mul(h as usize)];
 
     // Draw border (1px dark grey)
     let border_color = 0xFFCCCCCCu32;
@@ -355,63 +396,10 @@ pub fn create_placeholder(width: u32, height: u32) -> DecodedImage {
 
 /// Simple base64 decoder (no padding required).
 pub fn base64_decode(input: &str) -> Option<Vec<u8>> {
-    // Strip whitespace
-    let clean: String = input.chars().filter(|c| !c.is_whitespace()).collect();
-
-    let mut output = Vec::with_capacity(clean.len() * 3 / 4);
-    let mut buf = 0u32;
-    let mut bits = 0u32;
-
-    for ch in clean.chars() {
-        let val = match ch {
-            'A'..='Z' => ch as u32 - b'A' as u32,
-            'a'..='z' => ch as u32 - b'a' as u32 + 26,
-            '0'..='9' => ch as u32 - b'0' as u32 + 52,
-            '+' => 62,
-            '/' => 63,
-            '=' => continue, // padding — skip
-            _ => return None,
-        };
-
-        buf = (buf << 6) | val;
-        bits += 6;
-
-        if bits >= 8 {
-            bits -= 8;
-            output.push(((buf >> bits) & 0xFF) as u8);
-        }
-    }
-
-    Some(output)
+    mango_core::base64_decode(input)
 }
 
 /// Simple base64 encoder.
 pub fn base64_encode(input: &[u8]) -> String {
-    const CHARSET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    let (chunks, rem) = input.as_chunks::<3>();
-    for chunk in chunks {
-        let b0 = chunk[0] as usize;
-        let b1 = chunk[1] as usize;
-        let b2 = chunk[2] as usize;
-        out.push(CHARSET[b0 >> 2] as char);
-        out.push(CHARSET[((b0 & 3) << 4) | (b1 >> 4)] as char);
-        out.push(CHARSET[((b1 & 15) << 2) | (b2 >> 6)] as char);
-        out.push(CHARSET[b2 & 63] as char);
-    }
-    if rem.len() == 1 {
-        let b0 = rem[0] as usize;
-        out.push(CHARSET[b0 >> 2] as char);
-        out.push(CHARSET[(b0 & 3) << 4] as char);
-        out.push('=');
-        out.push('=');
-    } else if rem.len() == 2 {
-        let b0 = rem[0] as usize;
-        let b1 = rem[1] as usize;
-        out.push(CHARSET[b0 >> 2] as char);
-        out.push(CHARSET[((b0 & 3) << 4) | (b1 >> 4)] as char);
-        out.push(CHARSET[(b1 & 15) << 2] as char);
-        out.push('=');
-    }
-    out
+    mango_core::base64_encode(input)
 }

@@ -63,10 +63,7 @@ where
 }
 
 /// Runs a blocking fetch closure bounded by `timeout` using a bounded thread pool.
-pub fn fetch_with_timeout<T, E, F>(
-    fetch: F,
-    timeout: Duration,
-) -> Result<Result<T, E>, String>
+pub fn fetch_with_timeout<T, E, F>(fetch: F, timeout: Duration) -> Result<Result<T, E>, String>
 where
     T: Send + 'static,
     E: Send + 'static,
@@ -175,8 +172,9 @@ impl ScriptToRun {
 
     pub fn nonce(&self) -> Option<&str> {
         match self {
-            ScriptToRun::External { nonce, .. }
-            | ScriptToRun::Preloaded { nonce, .. } => nonce.as_deref(),
+            ScriptToRun::External { nonce, .. } | ScriptToRun::Preloaded { nonce, .. } => {
+                nonce.as_deref()
+            }
             ScriptToRun::Inline { .. } => None,
         }
     }

@@ -13,6 +13,12 @@ use super::builder::TextRasterCache;
 use super::builder::build_webrender_display_list;
 use crate::display_list::DisplayList;
 
+// Compile-time guarantee that sharing `&DisplayList` across threads is sound.
+const _: fn() = || {
+    fn assert_sync<T: Sync>() {}
+    assert_sync::<DisplayList>();
+};
+
 struct RenderJob {
     display_list: *const DisplayList,
     width: u32,
@@ -20,8 +26,8 @@ struct RenderJob {
     response: std::sync::mpsc::SyncSender<Option<Vec<u32>>>,
 }
 
-// SAFETY: The calling thread blocks on the response channel receiver,
-// guaranteeing that `display_list` is alive and valid for the entire render duration.
+// SAFETY: `DisplayList: Sync` is asserted above, and `render_with_webrender` blocks
+// (including on unwind via `WaitGuard`) until the worker finishes reading `display_list`.
 unsafe impl Send for RenderJob {}
 
 static RENDER_CHANNEL: std::sync::OnceLock<std::sync::mpsc::SyncSender<RenderJob>> =
@@ -63,6 +69,17 @@ pub fn render_with_webrender(
     if width == 0 || height == 0 {
         return Some(Vec::new());
     }
+    struct WaitGuard {
+        rx: Option<std::sync::mpsc::Receiver<Option<Vec<u32>>>>,
+    }
+    impl Drop for WaitGuard {
+        fn drop(&mut self) {
+            if let Some(rx) = self.rx.take() {
+                let _ = rx.recv();
+            }
+        }
+    }
+
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let job = RenderJob {
         display_list: display_list as *const _,
@@ -71,7 +88,8 @@ pub fn render_with_webrender(
         response: tx,
     };
     get_render_channel().send(job).ok()?;
-    rx.recv().ok().flatten()
+    let mut guard = WaitGuard { rx: Some(rx) };
+    guard.rx.take().and_then(|r| r.recv().ok().flatten())
 }
 
 #[derive(Clone)]
@@ -124,6 +142,7 @@ pub struct WebRenderEngine {
     width: u32,
     height: u32,
     image_cache: std::collections::HashMap<(usize, u32, u32), (Arc<[u32]>, ImageKey)>,
+    image_last_used: std::collections::HashMap<(usize, u32, u32), u64>,
     text_cache: TextRasterCache,
     frame_id: u64,
 }
@@ -179,12 +198,11 @@ impl WebRenderEngine {
             width,
             height,
             image_cache: std::collections::HashMap::new(),
+            image_last_used: std::collections::HashMap::new(),
             text_cache: TextRasterCache::new(),
             frame_id: 0,
         })
     }
-
-
 
     /// Renders a [`DisplayList`] to a raw `0xAARRGGBB` pixel buffer.
     pub fn render(
@@ -198,7 +216,17 @@ impl WebRenderEngine {
         }
 
         if self.width != width || self.height != height {
-            self.image_cache.clear();
+            if !self.image_cache.is_empty() || !self.text_cache.is_empty() {
+                let mut cleanup = Transaction::new();
+                for (_, (_, image_key)) in self.image_cache.drain() {
+                    cleanup.delete_image(image_key);
+                }
+                self.image_last_used.clear();
+                for (_, entry) in self.text_cache.drain() {
+                    cleanup.delete_image(entry.image_key);
+                }
+                self.api.send_transaction(self.document_id, cleanup);
+            }
             self.api.delete_document(self.document_id);
             self.document_id = self
                 .api
@@ -276,52 +304,97 @@ impl WebRenderEngine {
         );
         let raw_bytes = renderer.read_pixels_rgba8(read_rect);
 
-        // Convert raw RGBA bytes into canonical 0xAARRGGBB format.
-        let mut pixels = vec![0u32; (width * height) as usize];
-        let row_stride = (width * 4) as usize;
-        for y in 0..height {
-            let src_y = (height - 1 - y) as usize;
+        // Convert raw RGBA bytes into canonical 0xAARRGGBB format (flipping Y from GL origin).
+        let pixel_count = (width as usize).checked_mul(height as usize)?;
+        let row_stride = (width as usize).checked_mul(4)?;
+        let expected_bytes = pixel_count.checked_mul(4)?;
+        if raw_bytes.len() < expected_bytes {
+            return None;
+        }
+        let mut pixels = vec![0u32; pixel_count];
+        for (y, dst_row) in pixels.chunks_exact_mut(width as usize).enumerate() {
+            let src_y = (height as usize) - 1 - y;
             let src_row = &raw_bytes[src_y * row_stride..(src_y + 1) * row_stride];
-            let dst_row = &mut pixels[(y * width) as usize..((y + 1) * width) as usize];
-            for x in 0..width as usize {
-                let r = src_row[x * 4] as u32;
-                let g = src_row[x * 4 + 1] as u32;
-                let b = src_row[x * 4 + 2] as u32;
-                let a = src_row[x * 4 + 3] as u32;
-                dst_row[x] = (a << 24) | (r << 16) | (g << 8) | b;
+            for (dst, &[r, g, b, a]) in dst_row.iter_mut().zip(src_row.as_chunks::<4>().0) {
+                *dst = ((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32);
             }
         }
 
-        // The frame has been rendered and read back, so no scene item can still
-        // reference these per-frame uploads. Delete them to keep the persistent
-        // renderer's resource cache bounded during scrolling and animation.
-        let unused_keys: Vec<_> = self
+        // Always delete one-shot transient images, while retaining cached image/text
+        // uploads across frames with a bounded TTL so scrolling and animations do not
+        // re-rasterize and re-upload every glyph and image on every frame.
+        const CACHE_TTL_FRAMES: u64 = 60;
+        const MAX_IMAGE_CACHE_ENTRIES: usize = 256;
+        const MAX_TEXT_CACHE_ENTRIES: usize = 512;
+
+        for cache_key in &built_frame.used_image_cache_keys {
+            self.image_last_used.insert(*cache_key, frame_id);
+        }
+
+        let mut stale_image_keys: Vec<_> = self
             .image_cache
             .iter()
             .filter_map(|(cache_key, (_, image_key))| {
-                (!built_frame.used_image_cache_keys.contains(cache_key))
+                let last_used = self.image_last_used.get(cache_key).copied().unwrap_or(0);
+                (frame_id.saturating_sub(last_used) > CACHE_TTL_FRAMES)
                     .then_some((*cache_key, *image_key))
             })
             .collect();
-        let unused_text_keys: Vec<_> = self
+        if self.image_cache.len().saturating_sub(stale_image_keys.len()) > MAX_IMAGE_CACHE_ENTRIES {
+            let mut candidates: Vec<_> = self
+                .image_cache
+                .iter()
+                .filter(|(k, _)| !built_frame.used_image_cache_keys.contains(k))
+                .map(|(k, (_, ik))| (*k, *ik, self.image_last_used.get(k).copied().unwrap_or(0)))
+                .collect();
+            candidates.sort_by_key(|(_, _, last)| *last);
+            let excess = self
+                .image_cache
+                .len()
+                .saturating_sub(MAX_IMAGE_CACHE_ENTRIES);
+            for (k, ik, _) in candidates.into_iter().take(excess) {
+                if !stale_image_keys.iter().any(|(sk, _)| *sk == k) {
+                    stale_image_keys.push((k, ik));
+                }
+            }
+        }
+
+        let mut stale_text_keys: Vec<_> = self
             .text_cache
             .iter()
-            .filter(|(_, entry)| entry.last_used_frame != frame_id)
+            .filter(|(_, entry)| frame_id.saturating_sub(entry.last_used_frame) > CACHE_TTL_FRAMES)
             .map(|(key, entry)| (key.clone(), entry.image_key))
             .collect();
+        if self.text_cache.len().saturating_sub(stale_text_keys.len()) > MAX_TEXT_CACHE_ENTRIES {
+            let mut candidates: Vec<_> = self
+                .text_cache
+                .iter()
+                .filter(|(_, entry)| entry.last_used_frame != frame_id)
+                .map(|(k, entry)| (k.clone(), entry.image_key, entry.last_used_frame))
+                .collect();
+            candidates.sort_by_key(|(_, _, last)| *last);
+            let excess = self.text_cache.len().saturating_sub(MAX_TEXT_CACHE_ENTRIES);
+            for (k, ik, _) in candidates.into_iter().take(excess) {
+                if !stale_text_keys.iter().any(|(sk, _)| sk == &k) {
+                    stale_text_keys.push((k, ik));
+                }
+            }
+        }
+
         if !built_frame.transient_images.is_empty()
-            || !unused_keys.is_empty()
-            || !unused_text_keys.is_empty()
+            || !stale_image_keys.is_empty()
+            || !stale_text_keys.is_empty()
         {
             let mut cleanup = Transaction::new();
             for key in built_frame.transient_images {
                 cleanup.delete_image(key);
             }
-            for (cache_key, image_key) in unused_keys {
+            for (cache_key, image_key) in stale_image_keys {
                 self.image_cache.remove(&cache_key);
+                self.image_last_used.remove(&cache_key);
                 cleanup.delete_image(image_key);
             }
-            for (key, image_key) in unused_text_keys {
+            for (key, image_key) in stale_text_keys {
                 self.text_cache.remove(&key);
                 cleanup.delete_image(image_key);
             }

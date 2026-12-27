@@ -48,10 +48,11 @@ pub fn calculate_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
     let effective_max_width = max_w_bound.map_or(max_width, |mw| max_width.min(mw));
     let measured = calculate_raw_shrink_to_fit_width(box_node, effective_max_width);
     let mut final_w = measured;
-    if box_node
-        .style
-        .as_ref()
-        .is_some_and(|s| s.overflow_y == mango_css::values::Overflow::Scroll)
+    if !crate::containment::is_width_contained(box_node)
+        && box_node
+            .style
+            .as_ref()
+            .is_some_and(|s| s.overflow_y == mango_css::values::Overflow::Scroll)
     {
         final_w += 6.0;
     }
@@ -83,6 +84,16 @@ fn get_form_control_pad_border_h(box_node: &LayoutBox, max_width: f32) -> f32 {
 }
 
 fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f32 {
+    if let Some(contained_iw) =
+        crate::containment::resolve_contained_intrinsic_width(box_node, max_width, max_width)
+    {
+        if let Some(iw) = contained_iw {
+            return iw;
+        }
+        if !crate::containment::is_single_select(box_node) {
+            return 0.0;
+        }
+    }
     if let crate::box_model::BoxType::TextNode(text) = &box_node.box_type {
         let style = box_node.style.as_ref();
         let (font_size, is_bold, family) = if let Some(s) = style {
@@ -466,6 +477,8 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
                                             | mango_css::values::Display::InlineBlock
                                             | mango_css::values::Display::InlineFlex
                                             | mango_css::values::Display::InlineGrid
+                                            | mango_css::values::Display::InlineGridLanes
+                                            | mango_css::values::Display::InlineTable
                                     )
                             })
                             .unwrap_or(false);
@@ -485,7 +498,10 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
 
         if matches!(
             s.display,
-            mango_css::values::Display::Grid | mango_css::values::Display::InlineGrid
+            mango_css::values::Display::Grid
+                | mango_css::values::Display::InlineGrid
+                | mango_css::values::Display::GridLanes
+                | mango_css::values::Display::InlineGridLanes
         ) {
             let font_size = s.font_size;
             let (_min_w, max_w) =
@@ -527,7 +543,11 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
                         let (font_size, is_bold, family) = if let Some(s) = style {
                             let bold =
                                 crate::inline_flow::is_bold_weight(s.font_weight, s.font_size);
-                            (s.font_size, bold, mango_text::resolve_family(&s.font_family))
+                            (
+                                s.font_size,
+                                bold,
+                                mango_text::resolve_family(&s.font_family),
+                            )
                         } else {
                             (14.0, false, FontFamily::SansSerif)
                         };
@@ -576,7 +596,11 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
                 let style = box_node.style.as_ref();
                 let (font_size, is_bold, family) = if let Some(s) = style {
                     let bold = crate::inline_flow::is_bold_weight(s.font_weight, s.font_size);
-                    (s.font_size, bold, mango_text::resolve_family(&s.font_family))
+                    (
+                        s.font_size,
+                        bold,
+                        mango_text::resolve_family(&s.font_family),
+                    )
                 } else {
                     (14.0, false, FontFamily::SansSerif)
                 };
@@ -687,7 +711,12 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
                     let ls = s
                         .letter_spacing()
                         .to_px(s.font_size, s.root_font_size, max_width);
-                    (s.font_size, bold, mango_text::resolve_family(&s.font_family), ls)
+                    (
+                        s.font_size,
+                        bold,
+                        mango_text::resolve_family(&s.font_family),
+                        ls,
+                    )
                 } else {
                     (16.0, false, FontFamily::SansSerif, 0.0)
                 };
@@ -793,6 +822,24 @@ fn calculate_raw_shrink_to_fit_width(box_node: &LayoutBox, max_width: f32) -> f3
             current_float_line_w = 0.0;
             measured = measured.max(child_outer_w);
         }
+    }
+    if let Some(style) = box_node.style.as_ref()
+        && !style.writing_mode.is_vertical()
+        && (style.column_count().is_some() || style.column_width().is_some())
+    {
+        let count = style.column_count().unwrap_or(1).max(1) as f32;
+        let col_w = style
+            .column_width()
+            .map(|l| {
+                l.to_px_with_viewport(style.font_size, style.root_font_size, max_width, max_width)
+                    .max(0.0)
+            })
+            .unwrap_or(measured);
+        let gap = style
+            .column_gap()
+            .to_px_with_viewport(style.font_size, style.root_font_size, max_width, max_width)
+            .max(0.0);
+        measured = measured.max(count * col_w + (count - 1.0) * gap);
     }
     measured
 }

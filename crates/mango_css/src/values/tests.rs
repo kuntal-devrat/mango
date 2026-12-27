@@ -11,10 +11,16 @@ fn test_debug_hsl_sign() {
     assert_eq!(formatted, "rgba(191, 191, 0, 0.5)");
 
     let c2 = crate::values::color::parse_color("rgba(191, 191, 0, 0.5)").unwrap();
-    assert_eq!(crate::values::color::format_color_css(&c2), "rgba(191, 191, 0, 0.5)");
+    assert_eq!(
+        crate::values::color::format_color_css(&c2),
+        "rgba(191, 191, 0, 0.5)"
+    );
 
     let c3 = crate::values::color::parse_color("rgba(191, 191, 0, 0.85)").unwrap();
-    assert_eq!(crate::values::color::format_color_css(&c3), "rgba(191, 191, 0, 0.85)");
+    assert_eq!(
+        crate::values::color::format_color_css(&c3),
+        "rgba(191, 191, 0, 0.85)"
+    );
 }
 
 #[test]
@@ -118,22 +124,22 @@ fn test_parse_color_mix_and_relative_colors() {
         Value::parse_color("rgb(from #123456 r g b)"),
         Some(Color::rgb(0x12, 0x34, 0x56))
     );
-    assert_eq!(
-        Value::parse_color("hsl(from red h s l)"),
-        Some(Color::RED)
-    );
+    assert_eq!(Value::parse_color("hsl(from red h s l)"), Some(Color::RED));
 }
 
 #[test]
 fn test_lightning_to_css() {
+    use lightningcss::printer::PrinterOptions;
     use lightningcss::traits::{Parse, ToCss};
     use lightningcss::values::color::CssColor;
-    use lightningcss::printer::PrinterOptions;
 
     let c = CssColor::parse_string("hsl(none none none)").unwrap();
-    eprintln!("hsl(none none none) -> {:?}", c.to_css_string(PrinterOptions::default()));
-    let c = CssColor::parse_string("color-mix(in hsl, hsl(120deg 10% 20%), hsl(30deg 30% 40%))").unwrap();
-    eprintln!("color-mix -> {:?}", c.to_css_string(PrinterOptions::default()));
+    let css1 = c.to_css_string(PrinterOptions::default()).unwrap();
+    assert!(!css1.is_empty());
+    let c = CssColor::parse_string("color-mix(in hsl, hsl(120deg 10% 20%), hsl(30deg 30% 40%))")
+        .unwrap();
+    let css2 = c.to_css_string(PrinterOptions::default()).unwrap();
+    assert!(!css2.is_empty());
 }
 
 #[test]
@@ -411,20 +417,31 @@ fn test_css_color4_and_5_computed_values() {
         ("oklch(none 0.2 180)", "oklch(none 0.2 180)"),
         ("lab(25 20 50)", "lab(25 20 50)"),
         ("color(display-p3 1 0 0)", "color(display-p3 1 0 0)"),
-        ("color(display-p3 1 0 0 / 0.5)", "color(display-p3 1 0 0 / 0.5)"),
-        ("color-mix(in lch, lch(10 20 30deg), lch(50 60 70deg))", "lch(30 40 50)"),
+        (
+            "color(display-p3 1 0 0 / 0.5)",
+            "color(display-p3 1 0 0 / 0.5)",
+        ),
+        (
+            "color-mix(in lch, lch(10 20 30deg), lch(50 60 70deg))",
+            "lch(30 40 50)",
+        ),
         ("color-mix(in srgb, red, blue)", "color(srgb 0.5 0 0.5)"),
-        ("color-mix(in hsl, hsl(120deg 10% 20%), hsl(30deg 30% 40%))", "color(srgb 0.33 0.36 0.24)"),
+        (
+            "color-mix(in hsl, hsl(120deg 10% 20%), hsl(30deg 30% 40%))",
+            "color(srgb 0.33 0.36 0.24)",
+        ),
         ("rgb(from rebeccapurple r g b)", "color(srgb 0.4 0.2 0.6)"),
-        ("rgb(from rgb(20%, 40%, 60%, 80%) r g b / alpha)", "color(srgb 0.2 0.4 0.6 / 0.8)"),
+        (
+            "rgb(from rgb(20%, 40%, 60%, 80%) r g b / alpha)",
+            "color(srgb 0.2 0.4 0.6 / 0.8)",
+        ),
         ("rgb(from rebeccapurple 0 0 0)", "color(srgb 0 0 0)"),
         ("rgb(from rebeccapurple 0 0 0 / 0)", "color(srgb 0 0 0 / 0)"),
     ];
 
     for (input, expected) in test_cases {
-        let parsed = Value::parse_color(input).expect(&format!("failed to parse {input}"));
+        let parsed = Value::parse_color(input).unwrap_or_else(|| panic!("failed to parse {input}"));
         let computed = format_color_css(&parsed);
         assert_eq!(computed, expected, "Mismatch for input: {input}");
     }
 }
-

@@ -14,10 +14,7 @@ pub fn calculate_vertical_shrink_to_fit_width(box_node: &LayoutBox, max_width: f
             crate::inline_flow::shaping::font_weight_for(s),
         )
     } else {
-        (
-            FontFamily::Serif,
-            FontWeight::Regular,
-        )
+        (FontFamily::Serif, FontWeight::Regular)
     };
     let base_col_w = box_node.style.as_ref().map_or(16.0, |s| {
         crate::inline_flow::shaping::used_line_height(s, family, weight)
@@ -83,7 +80,12 @@ pub fn calculate_vertical_shrink_to_fit_width(box_node: &LayoutBox, max_width: f
                     let ls = s
                         .letter_spacing()
                         .to_px(s.font_size, s.root_font_size, 400.0);
-                    (s.font_size, bold, mango_text::resolve_family(&s.font_family), ls)
+                    (
+                        s.font_size,
+                        bold,
+                        mango_text::resolve_family(&s.font_family),
+                        ls,
+                    )
                 } else {
                     (16.0, false, FontFamily::SansSerif, 0.0)
                 };

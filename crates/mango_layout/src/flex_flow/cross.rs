@@ -11,6 +11,41 @@ use crate::float::FloatContext;
 
 use super::item::layout_flex_item;
 
+/// Maps a flex item's `align-self` and container's `align-items` into the resolved `AlignItems` variant
+/// without collapsing `start`/`end` into `flex-start`/`flex-end`.
+pub(super) fn resolve_item_align(
+    child_style: &ComputedStyle,
+    container_style: &ComputedStyle,
+) -> AlignItems {
+    match child_style.align_self() {
+        AlignSelf::Auto => container_style.align_items(),
+        AlignSelf::Normal | AlignSelf::Stretch => AlignItems::Stretch,
+        AlignSelf::FlexStart => AlignItems::FlexStart,
+        AlignSelf::FlexEnd => AlignItems::FlexEnd,
+        AlignSelf::Start => AlignItems::Start,
+        AlignSelf::End => AlignItems::End,
+        AlignSelf::Center => AlignItems::Center,
+        AlignSelf::Baseline => AlignItems::Baseline,
+        AlignSelf::LastBaseline => AlignItems::LastBaseline,
+        AlignSelf::SelfStart => AlignItems::SelfStart,
+        AlignSelf::SelfEnd => AlignItems::SelfEnd,
+        AlignSelf::SafeCenter => AlignItems::SafeCenter,
+        AlignSelf::SafeFlexStart => AlignItems::SafeFlexStart,
+        AlignSelf::SafeFlexEnd => AlignItems::SafeFlexEnd,
+        AlignSelf::SafeStart => AlignItems::SafeStart,
+        AlignSelf::SafeEnd => AlignItems::SafeEnd,
+        AlignSelf::SafeSelfStart => AlignItems::SafeSelfStart,
+        AlignSelf::SafeSelfEnd => AlignItems::SafeSelfEnd,
+        AlignSelf::UnsafeCenter => AlignItems::UnsafeCenter,
+        AlignSelf::UnsafeFlexStart => AlignItems::UnsafeFlexStart,
+        AlignSelf::UnsafeFlexEnd => AlignItems::UnsafeFlexEnd,
+        AlignSelf::UnsafeStart => AlignItems::UnsafeStart,
+        AlignSelf::UnsafeEnd => AlignItems::UnsafeEnd,
+        AlignSelf::UnsafeSelfStart => AlignItems::UnsafeSelfStart,
+        AlignSelf::UnsafeSelfEnd => AlignItems::UnsafeSelfEnd,
+    }
+}
+
 pub fn resolve_item_cross_size(
     child: &mut LayoutBox,
     is_row: bool,
@@ -37,31 +72,7 @@ pub fn resolve_item_cross_size(
             | Length::Content
     ) || (matches!(child_style.height, Length::Percent(_))
         && (container_height <= 0.0 || container_style.height == Length::Auto));
-    let item_align = match child_style.align_self() {
-        AlignSelf::Auto => container_style.align_items(),
-        AlignSelf::Normal | AlignSelf::Stretch => AlignItems::Stretch,
-        AlignSelf::FlexStart | AlignSelf::Start => AlignItems::FlexStart,
-        AlignSelf::FlexEnd | AlignSelf::End => AlignItems::FlexEnd,
-        AlignSelf::Center => AlignItems::Center,
-        AlignSelf::Baseline => AlignItems::Baseline,
-        AlignSelf::LastBaseline => AlignItems::LastBaseline,
-        AlignSelf::SelfStart => AlignItems::SelfStart,
-        AlignSelf::SelfEnd => AlignItems::SelfEnd,
-        AlignSelf::SafeCenter => AlignItems::SafeCenter,
-        AlignSelf::SafeFlexStart => AlignItems::SafeFlexStart,
-        AlignSelf::SafeFlexEnd => AlignItems::SafeFlexEnd,
-        AlignSelf::SafeStart => AlignItems::SafeStart,
-        AlignSelf::SafeEnd => AlignItems::SafeEnd,
-        AlignSelf::SafeSelfStart => AlignItems::SafeSelfStart,
-        AlignSelf::SafeSelfEnd => AlignItems::SafeSelfEnd,
-        AlignSelf::UnsafeCenter => AlignItems::UnsafeCenter,
-        AlignSelf::UnsafeFlexStart => AlignItems::UnsafeFlexStart,
-        AlignSelf::UnsafeFlexEnd => AlignItems::UnsafeFlexEnd,
-        AlignSelf::UnsafeStart => AlignItems::UnsafeStart,
-        AlignSelf::UnsafeEnd => AlignItems::UnsafeEnd,
-        AlignSelf::UnsafeSelfStart => AlignItems::UnsafeSelfStart,
-        AlignSelf::UnsafeSelfEnd => AlignItems::UnsafeSelfEnd,
-    };
+    let item_align = resolve_item_align(&child_style, container_style);
 
     let has_cross_auto_margin = if is_row {
         child_style.margin_top == Length::Auto || child_style.margin_bottom == Length::Auto
@@ -182,62 +193,64 @@ pub fn resolve_item_cross_size(
                         *intrinsic_height
                     }
                 }
-                _ if super::sizing::form_control_intrinsic_height(child).is_some() => {
-                    super::sizing::form_control_intrinsic_height(child).unwrap()
-                }
                 _ => {
-                    let item_w = if explicit_main > 0.0 {
-                        explicit_main
-                    } else if child_style.width != Length::Auto {
-                        child_style.width.to_px_with_viewport(
-                            c_fs,
-                            c_root_fs,
-                            content_width,
-                            container_height,
-                        )
+                    if let Some(h) = super::sizing::form_control_intrinsic_height(child) {
+                        h
                     } else {
-                        (content_width - pad_main - border_main - margin_main.max(0.0)).max(0.0)
-                    };
-                    child.dimensions.content.size.width = item_w;
-                    let eff_cb_h = if container_style.flex_wrap().is_balanced() {
-                        if let Some(min_lines) = container_style.flex_line_count() {
-                            if min_lines > 1 {
-                                let cross_gap = super::lines::resolve_flex_cross_gap(
-                                    container_style,
-                                    is_row,
-                                    content_width,
-                                    container_height,
-                                );
-                                if container_height > 0.0 {
-                                    (container_height - (min_lines - 1) as f32 * cross_gap).max(0.0)
-                                        / min_lines as f32
+                        let item_w = if explicit_main > 0.0 {
+                            explicit_main
+                        } else if child_style.width != Length::Auto {
+                            child_style.width.to_px_with_viewport(
+                                c_fs,
+                                c_root_fs,
+                                content_width,
+                                container_height,
+                            )
+                        } else {
+                            (content_width - pad_main - border_main - margin_main.max(0.0)).max(0.0)
+                        };
+                        child.dimensions.content.size.width = item_w;
+                        let eff_cb_h = if container_style.flex_wrap().is_balanced() {
+                            if let Some(min_lines) = container_style.flex_line_count() {
+                                if min_lines > 1 {
+                                    let cross_gap = super::lines::resolve_flex_cross_gap(
+                                        container_style,
+                                        is_row,
+                                        content_width,
+                                        container_height,
+                                    );
+                                    if container_height > 0.0 {
+                                        (container_height - (min_lines - 1) as f32 * cross_gap)
+                                            .max(0.0)
+                                            / min_lines as f32
+                                    } else {
+                                        0.0
+                                    }
                                 } else {
                                     0.0
                                 }
                             } else {
                                 0.0
                             }
+                        } else if container_height > 0.0 {
+                            container_height
                         } else {
                             0.0
+                        };
+                        let item_cb = Dimensions::new(Rect::new(
+                            0.0,
+                            0.0,
+                            item_w + pad_main + border_main,
+                            eff_cb_h,
+                        ));
+                        let mut item_float_ctx = FloatContext::new();
+                        layout_flex_item(child, &item_cb, &mut item_float_ctx, c_fs);
+                        let measured_h = child.dimensions.content.size.height;
+                        if child.is_inline() || child.box_type.is_text() {
+                            measured_h.max(c_fs * 1.3)
+                        } else {
+                            measured_h
                         }
-                    } else if container_height > 0.0 {
-                        container_height
-                    } else {
-                        0.0
-                    };
-                    let item_cb = Dimensions::new(Rect::new(
-                        0.0,
-                        0.0,
-                        item_w + pad_main + border_main,
-                        eff_cb_h,
-                    ));
-                    let mut item_float_ctx = FloatContext::new();
-                    layout_flex_item(child, &item_cb, &mut item_float_ctx, c_fs);
-                    let measured_h = child.dimensions.content.size.height;
-                    if child.is_inline() || child.box_type.is_text() {
-                        measured_h.max(c_fs * 1.3)
-                    } else {
-                        measured_h
                     }
                 }
             }
@@ -444,10 +457,7 @@ pub fn resolve_item_cross_size(
             cross_size = cross_size.max(min_content_w);
         }
         let is_table = child.tag_name.as_deref() == Some("table")
-            || matches!(
-                child_style.display,
-                mango_css::values::Display::Table
-            );
+            || matches!(child_style.display, mango_css::values::Display::Table);
         if is_table {
             let mut memo = HashMap::new();
             let (child_min, _) = crate::table_flow::measure_box_content_intrinsic_widths(

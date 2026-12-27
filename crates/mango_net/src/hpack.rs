@@ -132,14 +132,15 @@ pub fn decode_integer(buf: &[u8], prefix_bits: u8) -> Option<(usize, usize)> {
     while idx < buf.len() {
         let b = buf[idx];
         idx += 1;
-        value += ((b & 0x7F) as usize) << shift;
+        if shift >= usize::BITS as usize {
+            return None;
+        }
+        let add = ((b & 0x7F) as usize).checked_shl(shift as u32)?;
+        value = value.checked_add(add)?;
         if b & 0x80 == 0 {
             return Some((value, idx));
         }
         shift += 7;
-        if shift > 64 {
-            return None; // Overflow guard
-        }
     }
     None
 }
@@ -159,11 +160,11 @@ pub fn decode_string_literal(buf: &[u8]) -> Option<(String, usize)> {
     }
     let is_huffman = (buf[0] & 0x80) != 0;
     let (length, consumed) = decode_integer(buf, 7)?;
-    if buf.len() < consumed + length {
+    let total_consumed = consumed.checked_add(length)?;
+    if buf.len() < total_consumed {
         return None;
     }
-    let raw = &buf[consumed..consumed + length];
-    let total_consumed = consumed + length;
+    let raw = &buf[consumed..total_consumed];
 
     if is_huffman {
         let decoded = decode_huffman(raw)?;
@@ -311,9 +312,13 @@ impl HpackDecoder {
                 self.dynamic_table.insert(name.clone(), value.clone());
                 headers.push(HeaderField::new(name, value));
             } else if first & 0x20 != 0 {
-                // 3. Dynamic Table Size Update (starts with 001)
+                // 3. Dynamic Table Size Update (starts with 001) — cap to 64 KiB against memory bomb DoS.
+                const MAX_HPACK_TABLE_SIZE: usize = 64 * 1024;
                 let (new_max, consumed) = decode_integer(buf, 5)
                     .ok_or_else(|| "Failed to decode table size update".to_string())?;
+                if new_max > MAX_HPACK_TABLE_SIZE {
+                    return Err("HPACK dynamic table size update exceeds limit".to_string());
+                }
                 self.dynamic_table.set_max_size(new_max);
                 buf = &buf[consumed..];
             } else {

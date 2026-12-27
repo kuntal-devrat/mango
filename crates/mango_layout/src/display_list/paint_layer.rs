@@ -19,53 +19,69 @@ pub(crate) enum PaintLayer {
     TopLayer(u32),
 }
 
+#[inline]
+fn is_top_layer_element(box_node: &LayoutBox) -> bool {
+    if box_node.attributes.is_empty() {
+        return false;
+    }
+    let tag = box_node.tag_name.as_deref();
+    let is_dialog = tag == Some("dialog");
+    let is_select = tag == Some("select");
+    for (k, v) in box_node.attributes.iter() {
+        if k == "data-mango-popover-open" && v == "true" {
+            return true;
+        }
+        if k == ":popover-open" && v == "true" {
+            return true;
+        }
+        if is_dialog && k == "open" {
+            return true;
+        }
+        if is_select && (k == "open" || ((k == "data-mango-open" || k == ":open") && v == "true")) {
+            return true;
+        }
+    }
+    false
+}
+
+#[inline]
+fn creates_stacking_context_with_style(
+    s: &mango_css::computed::ComputedStyle,
+    is_flex_or_grid_item: bool,
+) -> bool {
+    ((s.position != mango_css::values::Position::Static || is_flex_or_grid_item)
+        && s.z_index.is_some())
+        || s.position == mango_css::values::Position::Fixed
+        || s.opacity < 1.0
+        || !s.transform().is_identity()
+        || !s.filter().is_empty()
+        || !s.backdrop_filter().is_empty()
+        || s.isolation() == mango_css::values::Isolation::Isolate
+        || s.mix_blend_mode() != mango_css::values::BlendMode::Normal
+        || *s.clip_path() != mango_css::values::ClipPath::None
+        || s.mask_image().is_some()
+        || matches!(
+            s.contain(),
+            mango_css::values::Contain::Paint
+                | mango_css::values::Contain::Strict
+                | mango_css::values::Contain::Content
+        )
+        || s.container_type() != mango_css::values::ContainerType::Normal
+        || s.will_change()
+}
+
 pub(crate) fn creates_stacking_context(box_node: &LayoutBox, is_flex_or_grid_item: bool) -> bool {
-    let is_top_layer = (box_node.tag_name.as_deref() == Some("dialog")
-        && box_node.get_attribute("open").is_some())
-        || box_node.get_attribute("data-mango-popover-open") == Some("true")
-        || box_node.get_attribute(":popover-open") == Some("true")
-        || (box_node.tag_name.as_deref() == Some("select")
-            && (box_node.get_attribute("open").is_some()
-                || box_node.get_attribute("data-mango-open") == Some("true")
-                || box_node.get_attribute(":open") == Some("true")));
-    if is_top_layer {
+    if is_top_layer_element(box_node) {
         return true;
     }
-    if let Some(s) = &box_node.style {
-        ((s.position != mango_css::values::Position::Static || is_flex_or_grid_item)
-            && s.z_index.is_some())
-            || s.position == mango_css::values::Position::Fixed
-            || s.opacity < 1.0
-            || !s.transform().is_identity()
-            || !s.filter().is_empty()
-            || !s.backdrop_filter().is_empty()
-            || s.isolation() == mango_css::values::Isolation::Isolate
-            || s.mix_blend_mode() != mango_css::values::BlendMode::Normal
-            || *s.clip_path() != mango_css::values::ClipPath::None
-            || s.mask_image().is_some()
-            || matches!(
-                s.contain(),
-                mango_css::values::Contain::Paint
-                    | mango_css::values::Contain::Strict
-                    | mango_css::values::Contain::Content
-            )
-            || s.container_type() != mango_css::values::ContainerType::Normal
-            || s.will_change()
-    } else {
-        false
-    }
+    box_node
+        .style
+        .as_ref()
+        .is_some_and(|s| creates_stacking_context_with_style(s, is_flex_or_grid_item))
 }
 
 pub(crate) fn paint_layer_of(box_node: &LayoutBox, is_flex_or_grid_item: bool) -> PaintLayer {
-    let is_top_layer = (box_node.tag_name.as_deref() == Some("dialog")
-        && box_node.get_attribute("open").is_some())
-        || box_node.get_attribute("data-mango-popover-open") == Some("true")
-        || box_node.get_attribute(":popover-open") == Some("true")
-        || (box_node.tag_name.as_deref() == Some("select")
-            && (box_node.get_attribute("open").is_some()
-                || box_node.get_attribute("data-mango-open") == Some("true")
-                || box_node.get_attribute(":open") == Some("true")));
-    if is_top_layer {
+    if is_top_layer_element(box_node) {
         return PaintLayer::TopLayer(1);
     }
     if matches!(box_node.box_type, crate::BoxType::TextNode(_))
@@ -74,9 +90,7 @@ pub(crate) fn paint_layer_of(box_node: &LayoutBox, is_flex_or_grid_item: bool) -
         return PaintLayer::Inline;
     }
     if let Some(s) = &box_node.style {
-        let is_sc = creates_stacking_context(box_node, is_flex_or_grid_item);
-
-        if is_sc {
+        if creates_stacking_context_with_style(s, is_flex_or_grid_item) {
             match s.z_index {
                 Some(z) if z < 0 => PaintLayer::NegativeZ(z),
                 Some(z) if z > 0 => PaintLayer::PositiveZ(z),
@@ -111,9 +125,7 @@ fn has_positioned_descendant(b: &LayoutBox) -> bool {
 use mango_paint::LayerPromotionReason;
 
 /// Determines whether a layout box should be promoted to its own compositor layer.
-pub fn promotion_reason_for_box(
-    box_node: &LayoutBox,
-) -> Option<LayerPromotionReason> {
+pub fn promotion_reason_for_box(box_node: &LayoutBox) -> Option<LayerPromotionReason> {
     if let Some(tag) = box_node.tag_name.as_deref() {
         if tag.eq_ignore_ascii_case("video") {
             return Some(LayerPromotionReason::VideoElement);

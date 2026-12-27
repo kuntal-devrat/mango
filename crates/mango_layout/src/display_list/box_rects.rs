@@ -3,7 +3,9 @@ use mango_core::Rect;
 use crate::box_model::BoxType;
 use crate::box_tree::LayoutBox;
 
-use super::stacking::{StickyContainingBlock, sticky_shift};
+use super::stacking::{
+    StickyContainingBlock, StickyScrollViewports, sticky_shift, update_sticky_scroll_viewports,
+};
 
 /// Collects border-box geometry with sticky offsets applied.
 ///
@@ -20,7 +22,7 @@ pub fn collect_box_rects_with_scroll(
         node: &LayoutBox,
         offset_x: f32,
         offset_y: f32,
-        scroll_viewport: Option<Rect>,
+        scroll_viewport: StickyScrollViewports,
         table_rect: Option<Rect>,
         scroll_x: f32,
         scroll_y: f32,
@@ -78,12 +80,15 @@ pub fn collect_box_rects_with_scroll(
             orig_pad_box.width(),
             orig_pad_box.height(),
         );
-        let active_viewport = if node.is_scroll_container() {
-            Some(pad_box)
-        } else {
-            scroll_viewport
-        };
-        let active_table = if node.tag_name.as_deref() == Some("table") {
+        let active_viewport =
+            update_sticky_scroll_viewports(node, offset_x, offset_y, scroll_viewport);
+        let active_table = if node.tag_name.as_deref() == Some("table")
+            || node.style.as_ref().is_some_and(|s| {
+                matches!(
+                    s.display,
+                    mango_css::values::Display::Table | mango_css::values::Display::InlineTable
+                )
+            }) {
             Some(pad_box)
         } else {
             table_rect
@@ -119,11 +124,6 @@ pub fn collect_box_rects_with_scroll(
         let mut inline_shifts: std::collections::HashMap<mango_html::dom::NodeId, (f32, f32)> =
             std::collections::HashMap::new();
 
-        let (_max_scroll_x, _max_scroll_y) = if node.is_scroll_container() {
-            node.max_scroll()
-        } else {
-            (0.0, 0.0)
-        };
         let base_child_offset_x = if node.is_scroll_container() {
             offset_x - node.scroll_offset_x
         } else {
@@ -240,11 +240,13 @@ pub fn collect_box_rects_with_scroll(
                 if let Some(&(idx, idy)) = inline_shifts.get(&inline_id) {
                     let is_sticky_y = child.style.as_ref().is_some_and(|s| {
                         s.position == mango_css::values::Position::Sticky
-                            && (s.top != mango_css::values::Length::Auto || s.bottom != mango_css::values::Length::Auto)
+                            && (s.top != mango_css::values::Length::Auto
+                                || s.bottom != mango_css::values::Length::Auto)
                     });
                     let is_sticky_x = child.style.as_ref().is_some_and(|s| {
                         s.position == mango_css::values::Position::Sticky
-                            && (s.left != mango_css::values::Length::Auto || s.right != mango_css::values::Length::Auto)
+                            && (s.left != mango_css::values::Length::Auto
+                                || s.right != mango_css::values::Length::Auto)
                     });
                     if !is_sticky_x {
                         child_offset_x += idx;
@@ -311,6 +313,16 @@ pub fn collect_box_rects_with_scroll(
 
     out.clear();
     walk(
-        root, 0.0, 0.0, None, None, scroll_x, scroll_y, 0.0, 0.0, None, out,
+        root,
+        0.0,
+        0.0,
+        StickyScrollViewports::default(),
+        None,
+        scroll_x,
+        scroll_y,
+        0.0,
+        0.0,
+        None,
+        out,
     );
 }

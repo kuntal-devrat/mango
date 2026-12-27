@@ -50,6 +50,94 @@ pub fn collapse_margins(m1: f32, m2: f32) -> f32 {
     }
 }
 
+/// Returns `true` if `box_node` is an inline or whitespace-only text node that
+/// produces no line box, border, padding, or replaced content and therefore does
+/// not prevent adjoining block margins from collapsing through its parent box.
+pub(crate) fn is_empty_inline_for_collapsing(box_node: &LayoutBox) -> bool {
+    match &box_node.box_type {
+        crate::box_model::BoxType::TextNode(text) => {
+            let preserves_ws = box_node.style.as_ref().is_some_and(|s| {
+                matches!(
+                    s.white_space,
+                    mango_css::values::WhiteSpace::Pre
+                        | mango_css::values::WhiteSpace::PreWrap
+                        | mango_css::values::WhiteSpace::BreakSpaces
+                )
+            });
+            if preserves_ws {
+                text.is_empty()
+            } else {
+                text.trim().is_empty()
+            }
+        }
+        crate::box_model::BoxType::InlineNode => {
+            if let Some(tag) = box_node.tag_name.as_deref()
+                && matches!(
+                    tag,
+                    "img"
+                        | "svg"
+                        | "canvas"
+                        | "video"
+                        | "audio"
+                        | "input"
+                        | "button"
+                        | "select"
+                        | "textarea"
+                        | "iframe"
+                        | "br"
+                        | "hr"
+                        | "object"
+                        | "embed"
+                )
+            {
+                return false;
+            }
+            if box_node.dimensions.content.size.height > 0.0
+                || box_node.dimensions.border.vertical() > 0.0
+                || box_node.dimensions.border.horizontal() > 0.0
+                || box_node.dimensions.padding.vertical() > 0.0
+                || box_node.dimensions.padding.horizontal() > 0.0
+            {
+                return false;
+            }
+            if let Some(style) = &box_node.style {
+                if style.display != mango_css::values::Display::Inline {
+                    return false;
+                }
+                if style.border_top_width > 0.0
+                    || style.border_bottom_width > 0.0
+                    || style.border_left_width > 0.0
+                    || style.border_right_width > 0.0
+                {
+                    return false;
+                }
+                let non_zero_len = |len: &Length| match len {
+                    Length::Px(px) => *px > 0.0,
+                    Length::Percent(p) => *p > 0.0,
+                    Length::Em(e) => *e > 0.0,
+                    Length::Rem(r) => *r > 0.0,
+                    _ => false,
+                };
+                if non_zero_len(&style.padding_top)
+                    || non_zero_len(&style.padding_bottom)
+                    || non_zero_len(&style.padding_left)
+                    || non_zero_len(&style.padding_right)
+                {
+                    return false;
+                }
+                if style.height != Length::Auto && style.height != Length::Px(0.0) {
+                    return false;
+                }
+            }
+            box_node
+                .children
+                .iter()
+                .all(|c| c.is_out_of_flow() || is_empty_inline_for_collapsing(c))
+        }
+        _ => false,
+    }
+}
+
 /// Returns true if an element's top and bottom margins are adjoining according to CSS 2.1 §8.3.1,
 /// meaning the element has no border, padding, in-flow content, or height separating its margins.
 pub fn is_empty_block_collapsing_through(box_node: &LayoutBox) -> bool {
@@ -71,6 +159,14 @@ pub fn is_empty_block_collapsing_through(box_node: &LayoutBox) -> bool {
         return false;
     }
     if let Some(style) = &box_node.style {
+        if style.border_top_width > 0.0 || style.border_bottom_width > 0.0 {
+            return false;
+        }
+        if matches!(style.padding_top, Length::Px(p) if p > 0.0)
+            || matches!(style.padding_bottom, Length::Px(p) if p > 0.0)
+        {
+            return false;
+        }
         if style.height != Length::Auto && style.height != Length::Px(0.0) {
             return false;
         }
@@ -88,6 +184,7 @@ pub fn is_empty_block_collapsing_through(box_node: &LayoutBox) -> bool {
             .map(|s| s.position)
             .unwrap_or(Position::Static);
         matches!(c_pos, Position::Absolute | Position::Fixed)
+            || is_empty_inline_for_collapsing(c)
             || is_empty_block_collapsing_through(c)
     })
 }
@@ -134,18 +231,41 @@ pub(crate) fn collapsed_margin_top_for_box(
         return my_margin_top;
     }
 
-    // If the box establishes an IFC or has an inline-level child, line boxes intervene (CSS 2.1 § 8.3.1)
-    if layout_box.children.iter().any(|c| c.is_inline()) {
+    // If the box establishes an IFC with a non-empty inline-level child, line boxes intervene (CSS 2.1 § 8.3.1)
+    if layout_box
+        .children
+        .iter()
+        .any(|c| c.is_inline() && !is_empty_inline_for_collapsing(c))
+    {
         return my_margin_top;
     }
 
+    let mut acc = my_margin_top;
     for child in &layout_box.children {
         if !child.is_in_flow_block() {
             continue;
         }
         let child_collapsed = collapsed_margin_top_for_box(child, container_dims);
-        return collapse_margins(my_margin_top, child_collapsed);
+        acc = collapse_margins(acc, child_collapsed);
+        if !is_empty_block_collapsing_through(child) {
+            return acc;
+        }
+        if !child.trimmed_margins.bottom {
+            let child_bottom = child
+                .style
+                .as_ref()
+                .map(|cs| {
+                    cs.margin_bottom.to_px_with_viewport(
+                        cs.font_size,
+                        cs.root_font_size,
+                        cb_w,
+                        cb_h,
+                    )
+                })
+                .unwrap_or(0.0);
+            acc = collapse_margins(acc, child_bottom);
+        }
     }
 
-    my_margin_top
+    acc
 }

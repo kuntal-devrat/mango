@@ -11,7 +11,8 @@ use crate::dimensions::Dimensions;
 use super::atom::{InlineAtom, InlineAtomKind};
 use super::metrics::measure_text_width_with_style;
 use super::shaping::{
-    font_family_for, font_weight_for, is_rtl_char, shape_and_bidi_text_with_dir, used_line_height,
+    font_family_for, font_weight_for, is_rtl_char, shape_and_bidi_text_with_dir,
+    style_font_metrics, used_line_height,
 };
 
 /// Computes the distance from the top margin edge of an inline-block to the baseline
@@ -19,36 +20,101 @@ use super::shaping::{
 pub use super::baseline::find_inline_block_last_baseline_from_top;
 pub(crate) use super::split::{split_overflow_text, try_auto_hyphenate};
 
-pub(crate) fn finalize_line(
-    line_atoms: &[InlineAtom],
-    start_x: f32,
-    available_width: f32,
-    line_y: f32,
-    text_align: TextAlign,
-    out: &mut Vec<LayoutBox>,
-    is_last_line: bool,
-    block_start_x: f32,
-    container_style: Option<&ComputedStyle>,
-) -> f32 {
-    if line_atoms.is_empty() {
-        return 16.0;
-    }
+const ATOM_L1_SIZE: usize = 2048;
+const ATOM_L1_MASK: usize = ATOM_L1_SIZE - 1;
 
+std::thread_local! {
+    static MERGED_BUF_POOL: std::cell::RefCell<String> =
+        std::cell::RefCell::new(String::with_capacity(512));
+    static ATOM_L1: std::cell::RefCell<Vec<Option<mango_core::Atom>>> =
+        std::cell::RefCell::new(vec![None; ATOM_L1_SIZE]);
+}
+
+#[inline]
+fn acquire_merged_buf() -> String {
+    MERGED_BUF_POOL.with(|cell| {
+        cell.try_borrow_mut()
+            .map(|mut s| {
+                let mut taken = std::mem::take(&mut *s);
+                taken.clear();
+                taken
+            })
+            .unwrap_or_default()
+    })
+}
+
+#[inline]
+fn release_merged_buf(mut buf: String) {
+    if buf.capacity() > 16 * 1024 {
+        return;
+    }
+    buf.clear();
+    MERGED_BUF_POOL.with(|cell| {
+        if let Ok(mut s) = cell.try_borrow_mut()
+            && buf.capacity() > s.capacity()
+        {
+            *s = buf;
+        }
+    });
+}
+
+#[inline]
+fn intern_line_atom(s: &str) -> mango_core::Atom {
+    if s.len() > 128 {
+        return mango_core::Atom::from(s);
+    }
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in s.as_bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    let idx = (h as usize) & ATOM_L1_MASK;
+    ATOM_L1.with(|cell| {
+        let mut table = cell.borrow_mut();
+        if let Some(existing) = &table[idx]
+            && existing.as_ref() == s
+        {
+            return existing.clone();
+        }
+        let atom = mango_core::Atom::from(s);
+        table[idx] = Some(atom.clone());
+        atom
+    })
+}
+
+struct LineVerticalMetrics<'a> {
+    effective_atoms: smallvec::SmallVec<[&'a InlineAtom; 16]>,
+    line_content_width: f32,
+    baseline_from_line_top: f32,
+    actual_line_height: f32,
+    is_rtl: bool,
+}
+
+fn compute_line_vertical_metrics<'a>(
+    line_atoms: &'a [InlineAtom],
+    container_style: Option<&ComputedStyle>,
+) -> LineVerticalMetrics<'a> {
     // Strip leading and trailing collapsible spaces from the line (CSS Text Level 3 § 4.1.1)
     let first_inflow_idx = line_atoms.iter().position(|a| {
-        !matches!(a.kind, InlineAtomKind::OutOfFlow(_) | InlineAtomKind::Float(_))
-            && (!a.is_space() || a.style.white_space == mango_css::values::WhiteSpace::BreakSpaces)
+        !matches!(
+            a.kind,
+            InlineAtomKind::OutOfFlow(_) | InlineAtomKind::Float(_)
+        ) && (!a.is_space() || a.style.white_space == mango_css::values::WhiteSpace::BreakSpaces)
     });
     let last_inflow_idx = line_atoms.iter().rposition(|a| {
-        !matches!(a.kind, InlineAtomKind::OutOfFlow(_) | InlineAtomKind::Float(_))
-            && (!a.is_space() || a.style.white_space == mango_css::values::WhiteSpace::BreakSpaces)
+        !matches!(
+            a.kind,
+            InlineAtomKind::OutOfFlow(_) | InlineAtomKind::Float(_)
+        ) && (!a.is_space() || a.style.white_space == mango_css::values::WhiteSpace::BreakSpaces)
     });
 
     let effective_atoms: smallvec::SmallVec<[&InlineAtom; 16]> = line_atoms
         .iter()
         .enumerate()
         .filter(|(idx, atom)| {
-            if atom.is_space() && atom.style.white_space != mango_css::values::WhiteSpace::BreakSpaces {
+            if atom.is_space()
+                && atom.style.white_space != mango_css::values::WhiteSpace::BreakSpaces
+            {
                 match (first_inflow_idx, last_inflow_idx) {
                     (Some(first), Some(last)) => {
                         if *idx < first {
@@ -76,10 +142,12 @@ pub(crate) fn finalize_line(
         .map(|(_, atom)| atom)
         .collect();
 
-    let atoms_for_metrics: smallvec::SmallVec<[&InlineAtom; 16]> = if effective_atoms.is_empty() {
-        line_atoms.iter().collect()
+    let fallback_atoms: smallvec::SmallVec<[&InlineAtom; 16]>;
+    let atoms_for_metrics: &[&InlineAtom] = if effective_atoms.is_empty() {
+        fallback_atoms = line_atoms.iter().collect();
+        &fallback_atoms
     } else {
-        effective_atoms.clone()
+        &effective_atoms
     };
 
     let line_content_width: f32 = effective_atoms.iter().map(|a| a.width).sum();
@@ -111,29 +179,44 @@ pub(crate) fn finalize_line(
         container_style.or_else(|| atoms_for_metrics.first().map(|a| a.style.as_ref()))
     };
     let (mut max_above, mut max_below) = if let Some(s) = strut_style {
-        let family = font_family_for(s);
-        let weight = font_weight_for(s);
-        let (ascent, descent, _) =
-            mango_text::font_manager().font_metrics(family, weight, s.font_size);
-        let lh = used_line_height(s, family, weight);
-        let natural_h = ascent + descent;
-        let half_leading = (lh - natural_h) / 2.0;
-        (half_leading + ascent, half_leading + descent)
+        let m = style_font_metrics(s);
+        let natural_h = m.ascent + m.descent;
+        let half_leading = (m.line_height - natural_h) / 2.0;
+        (half_leading + m.ascent, half_leading + m.descent)
     } else {
         (0.0, 0.0)
     };
 
-    for atom in &atoms_for_metrics {
+    let mut last_style_metrics: Option<(
+        usize,
+        mango_paint::FontFamily,
+        mango_paint::FontWeight,
+        f32,
+        f32,
+        f32,
+    )> = None;
+    for atom in atoms_for_metrics {
         match &atom.kind {
             InlineAtomKind::Text { .. } => {
-                let family = font_family_for(&atom.style);
-                let weight = font_weight_for(&atom.style);
-                let (ascent, descent, _) = mango_text::font_manager().font_metrics(
-                    family,
-                    weight,
-                    atom.style.font_size,
-                );
-                let lh = used_line_height(&atom.style, family, weight);
+                let style_ptr = Arc::as_ptr(&atom.style) as usize;
+                let (family, weight, ascent, descent, lh) = match last_style_metrics {
+                    Some((ptr, fam, wt, asc, desc, lh)) if ptr == style_ptr => {
+                        (fam, wt, asc, desc, lh)
+                    }
+                    _ => {
+                        let m = style_font_metrics(&atom.style);
+                        last_style_metrics = Some((
+                            style_ptr,
+                            m.family,
+                            m.weight,
+                            m.ascent,
+                            m.descent,
+                            m.line_height,
+                        ));
+                        (m.family, m.weight, m.ascent, m.descent, m.line_height)
+                    }
+                };
+                let _ = (family, weight);
                 let natural_h = ascent + descent;
                 let half_leading = (lh - natural_h) / 2.0;
                 let above = half_leading + ascent;
@@ -221,18 +304,19 @@ pub(crate) fn finalize_line(
         max_below = min_line_height * 0.2;
     }
     let baseline_from_line_top = max_above;
-    let mut actual_line_height = if !has_in_flow_content || line_atoms.iter().all(|a| {
-        matches!(
-            a.kind,
-            InlineAtomKind::OutOfFlow(_) | InlineAtomKind::Float(_)
-        )
-    }) {
+    let mut actual_line_height = if !has_in_flow_content
+        || line_atoms.iter().all(|a| {
+            matches!(
+                a.kind,
+                InlineAtomKind::OutOfFlow(_) | InlineAtomKind::Float(_)
+            )
+        }) {
         0.0
     } else {
         (max_above + max_below).max(min_line_height).max(1.0)
     };
 
-    for atom in &atoms_for_metrics {
+    for atom in atoms_for_metrics {
         if matches!(
             atom.style.vertical_align,
             mango_css::values::VerticalAlign::Top
@@ -248,6 +332,50 @@ pub(crate) fn finalize_line(
         .first()
         .map(|a| a.style.direction == mango_css::values::Direction::Rtl)
         .unwrap_or(false);
+
+    LineVerticalMetrics {
+        effective_atoms,
+        line_content_width,
+        baseline_from_line_top,
+        actual_line_height,
+        is_rtl,
+    }
+}
+
+/// Computes the used vertical height of a laid-out line without allocating
+/// merged text runs or placed `LayoutBox` nodes.
+pub(crate) fn measure_line_height(
+    line_atoms: &[InlineAtom],
+    container_style: Option<&ComputedStyle>,
+) -> f32 {
+    if line_atoms.is_empty() {
+        return 16.0;
+    }
+    compute_line_vertical_metrics(line_atoms, container_style).actual_line_height
+}
+
+pub(crate) fn finalize_line(
+    line_atoms: &[InlineAtom],
+    start_x: f32,
+    available_width: f32,
+    line_y: f32,
+    text_align: TextAlign,
+    out: &mut Vec<LayoutBox>,
+    is_last_line: bool,
+    block_start_x: f32,
+    container_style: Option<&ComputedStyle>,
+) -> f32 {
+    if line_atoms.is_empty() {
+        return 16.0;
+    }
+
+    let LineVerticalMetrics {
+        effective_atoms,
+        line_content_width,
+        baseline_from_line_top,
+        actual_line_height,
+        is_rtl,
+    } = compute_line_vertical_metrics(line_atoms, container_style);
 
     let mut space_expansion = 0.0f32;
     if text_align == TextAlign::Justify && !is_last_line {
@@ -287,7 +415,9 @@ pub(crate) fn finalize_line(
 
     // Merge contiguous text atoms on this line that share identical style and link target.
     struct MergedRun {
-        text: String,
+        first: smol_str::SmolStr,
+        extra_start: usize,
+        extra_len: usize,
         style: Arc<ComputedStyle>,
         start_x: f32,
         width: f32,
@@ -300,55 +430,67 @@ pub(crate) fn finalize_line(
         descent: f32,
     }
 
-    let mut runs: Vec<MergedRun> = Vec::new();
+    let mut merged_buf = acquire_merged_buf();
+    let mut runs: smallvec::SmallVec<[MergedRun; 4]> = smallvec::SmallVec::new();
     let mut cursor_x = if is_rtl {
         start_x + offset_x + line_content_width
     } else {
         start_x + offset_x
     };
 
-    let flush_text_runs = |runs: &mut Vec<MergedRun>, out: &mut Vec<LayoutBox>| {
-        for mut run in runs.drain(..) {
+    let flush_text_runs = |runs: &mut smallvec::SmallVec<[MergedRun; 4]>,
+                           buf: &mut String,
+                           out: &mut Vec<LayoutBox>| {
+        for run in runs.drain(..) {
             let is_rtl_dir = run.style.direction == mango_css::values::Direction::Rtl;
             let is_override = matches!(
                 run.style.unicode_bidi,
                 mango_css::values::UnicodeBidi::BidiOverride
                     | mango_css::values::UnicodeBidi::IsolateOverride
             );
-            if is_override && is_rtl_dir {
-                run.text = run.text.chars().rev().collect();
-            } else if run.text.chars().any(is_rtl_char) {
-                run.text = shape_and_bidi_text_with_dir(&run.text, is_rtl_dir);
-            }
+            let s = if run.extra_len == 0 {
+                run.first.as_str()
+            } else {
+                &buf[run.extra_start..run.extra_start + run.extra_len]
+            };
+            let text_atom: mango_core::Atom = if is_override && is_rtl_dir {
+                s.chars().rev().collect::<String>().into()
+            } else if !s.is_ascii() && s.chars().any(is_rtl_char) {
+                shape_and_bidi_text_with_dir(s, is_rtl_dir).into()
+            } else {
+                intern_line_atom(s)
+            };
             let ascent = run.ascent;
             let descent = run.descent;
             let natural_h = ascent + descent;
             // Top of this run's inline box: the line baseline minus its own ascent.
             let text_top = line_y + baseline_from_line_top - ascent;
 
-            let family = font_family_for(&run.style);
-            let weight = font_weight_for(&run.style);
-            let lh = used_line_height(&run.style, family, weight);
-            let half_leading = (lh - natural_h) / 2.0;
-
             let run_y = match run.style.vertical_align {
                 mango_css::values::VerticalAlign::Baseline => text_top,
-                mango_css::values::VerticalAlign::Top => line_y + half_leading,
-                mango_css::values::VerticalAlign::Bottom => {
-                    line_y + (actual_line_height - lh).max(0.0) + half_leading
-                }
                 mango_css::values::VerticalAlign::Middle => {
                     line_y + baseline_from_line_top - (ascent * 0.5) - (natural_h * 0.5)
                 }
                 mango_css::values::VerticalAlign::Super => text_top - (ascent * 0.35),
                 mango_css::values::VerticalAlign::Sub => text_top + (descent * 0.5),
-                mango_css::values::VerticalAlign::TextTop => line_y + half_leading,
-                mango_css::values::VerticalAlign::TextBottom => {
+                mango_css::values::VerticalAlign::Top
+                | mango_css::values::VerticalAlign::TextTop => {
+                    let family = font_family_for(&run.style);
+                    let weight = font_weight_for(&run.style);
+                    let lh = used_line_height(&run.style, family, weight);
+                    line_y + (lh - natural_h) / 2.0
+                }
+                mango_css::values::VerticalAlign::Bottom
+                | mango_css::values::VerticalAlign::TextBottom => {
+                    let family = font_family_for(&run.style);
+                    let weight = font_weight_for(&run.style);
+                    let lh = used_line_height(&run.style, family, weight);
+                    let half_leading = (lh - natural_h) / 2.0;
                     line_y + (actual_line_height - lh).max(0.0) + half_leading
                 }
             };
 
-            let mut box_node = LayoutBox::new(BoxType::TextNode(run.text.into()), Some(run.style));
+            let mut box_node = LayoutBox::new(BoxType::TextNode(text_atom), Some(run.style));
             let sticky_margin_top = if run.owner_inline_id.is_some()
                 && box_node.style.as_ref().map(|s| s.position)
                     == Some(mango_css::values::Position::Sticky)
@@ -388,93 +530,41 @@ pub(crate) fn finalize_line(
 
             out.push(box_node);
         }
+        buf.clear();
     };
 
-    let atom_dirs: Vec<bool> = {
-        let raw_dirs: Vec<Option<bool>> = effective_atoms
-            .iter()
-            .map(|atom| {
-                let is_override = matches!(
-                    atom.style.unicode_bidi,
-                    mango_css::values::UnicodeBidi::BidiOverride
-                        | mango_css::values::UnicodeBidi::IsolateOverride
-                );
-                if is_override {
-                    return Some(atom.style.direction == mango_css::values::Direction::Rtl);
-                }
-                match &atom.kind {
-                    InlineAtomKind::Text { text, is_space } => {
-                        if *is_space {
-                            None
-                        } else if text.chars().any(is_rtl_char) {
-                            Some(true)
-                        } else if text
-                            .chars()
-                            .any(|c| crate::bidi::bidi_class(c) == crate::bidi::BidiClass::L)
-                        {
-                            Some(false)
-                        } else {
-                            None
-                        }
-                    }
-                    InlineAtomKind::AtomicBox(b) => Some(
-                        b.style
-                            .as_ref()
-                            .map(|s| s.direction == mango_css::values::Direction::Rtl)
-                            .unwrap_or(is_rtl),
-                    ),
-                    _ => None,
-                }
-            })
-            .collect();
-
-        let n = raw_dirs.len();
-        let mut resolved = vec![is_rtl; n];
-        let mut i = 0;
-        while i < n {
-            if let Some(d) = raw_dirs[i] {
-                resolved[i] = d;
-                i += 1;
-            } else {
-                let start = i;
-                while i < n && raw_dirs[i].is_none() {
-                    i += 1;
-                }
-                let end = i;
-                let prev_dir = if start > 0 {
-                    Some(resolved[start - 1])
-                } else {
-                    None
-                };
-                let next_dir = if end < n { raw_dirs[end] } else { None };
-                let neutral_dir = match (prev_dir, next_dir) {
-                    (Some(p), Some(nxt)) if p == nxt => p,
-                    (Some(p), None) => p,
-                    (None, Some(nxt)) => nxt,
-                    _ => is_rtl,
-                };
-                for k in start..end {
-                    resolved[k] = neutral_dir;
-                }
-            }
-        }
-        resolved
-    };
+    let atom_dirs = super::line_bidi::resolve_line_atom_dirs(&effective_atoms, is_rtl);
 
     let mut seg_start = 0;
     while seg_start < effective_atoms.len() {
-        let seg_rtl = atom_dirs[seg_start];
-        let mut seg_end = seg_start;
-        let mut seg_w = 0.0f32;
-        while seg_end < effective_atoms.len() && atom_dirs[seg_end] == seg_rtl {
-            let w = if effective_atoms[seg_end].is_space() {
-                effective_atoms[seg_end].width + space_expansion
-            } else {
-                effective_atoms[seg_end].width
-            };
-            seg_w += w;
-            seg_end += 1;
-        }
+        let (seg_rtl, seg_end, seg_w) = match &atom_dirs {
+            None => (
+                false,
+                effective_atoms.len(),
+                line_content_width
+                    + if space_expansion > 0.0 {
+                        effective_atoms.iter().filter(|a| a.is_space()).count() as f32
+                            * space_expansion
+                    } else {
+                        0.0
+                    },
+            ),
+            Some(dirs) => {
+                let seg_rtl = dirs[seg_start];
+                let mut seg_end = seg_start;
+                let mut seg_w = 0.0f32;
+                while seg_end < effective_atoms.len() && dirs[seg_end] == seg_rtl {
+                    let w = if effective_atoms[seg_end].is_space() {
+                        effective_atoms[seg_end].width + space_expansion
+                    } else {
+                        effective_atoms[seg_end].width
+                    };
+                    seg_w += w;
+                    seg_end += 1;
+                }
+                (seg_rtl, seg_end, seg_w)
+            }
+        };
 
         let mut seg_cursor_x = if is_rtl {
             if seg_rtl { cursor_x } else { cursor_x - seg_w }
@@ -535,35 +625,41 @@ pub(crate) fn finalize_line(
 
                     if can_merge {
                         if let Some(last_run) = runs.last_mut() {
-                            last_run.text.push_str(text);
+                            if last_run.extra_len == 0 {
+                                last_run.extra_start = merged_buf.len();
+                                merged_buf.push_str(&last_run.first);
+                                last_run.extra_len = last_run.first.len();
+                            }
+                            debug_assert_eq!(
+                                last_run.extra_start + last_run.extra_len,
+                                merged_buf.len()
+                            );
+                            merged_buf.push_str(text);
+                            last_run.extra_len += text.len();
                             if is_rtl && seg_rtl {
                                 last_run.start_x = atom_start_x;
                             }
                             last_run.width += atom_w;
                         }
                     } else {
-                        let family = font_family_for(&atom.style);
-                        let weight = font_weight_for(&atom.style);
-                        let (ascent, descent, _) = mango_text::font_manager().font_metrics(
-                            family,
-                            weight,
-                            atom.style.font_size,
-                        );
+                        let m = style_font_metrics(&atom.style);
                         runs.push(MergedRun {
-                            text: text.to_string(),
+                            first: text.clone(),
+                            extra_start: 0,
+                            extra_len: 0,
                             start_x: atom_start_x,
                             width: atom_w,
                             link_target: atom.link_target.clone(),
                             link_frame: atom.link_frame.clone(),
-                            ascent,
-                            descent,
+                            ascent: m.ascent,
+                            descent: m.descent,
                             style: atom.style.clone(),
                             owner_inline_id: atom.owner_inline_id,
                         });
                     }
                 }
                 InlineAtomKind::AtomicBox(atomic_box) => {
-                    flush_text_runs(&mut runs, out);
+                    flush_text_runs(&mut runs, &mut merged_buf, out);
 
                     let mut placed = (**atomic_box).clone();
                     let box_outer_x = atom_start_x;
@@ -652,16 +748,16 @@ pub(crate) fn finalize_line(
                     out.push(placed);
                 }
                 InlineAtomKind::Spacing => {
-                    flush_text_runs(&mut runs, out);
+                    flush_text_runs(&mut runs, &mut merged_buf, out);
                 }
                 InlineAtomKind::LineBreak { .. } => {
-                    flush_text_runs(&mut runs, out);
+                    flush_text_runs(&mut runs, &mut merged_buf, out);
                 }
                 InlineAtomKind::Float(_) => {
-                    flush_text_runs(&mut runs, out);
+                    flush_text_runs(&mut runs, &mut merged_buf, out);
                 }
                 InlineAtomKind::OutOfFlow(oof) => {
-                    flush_text_runs(&mut runs, out);
+                    flush_text_runs(&mut runs, &mut merged_buf, out);
                     let mut placed = (**oof).clone();
                     let is_block_level = placed
                         .style
@@ -673,6 +769,7 @@ pub(crate) fn finalize_line(
                                     | Display::Flex
                                     | Display::Grid
                                     | Display::Table
+                                    | Display::InlineTable
                                     | Display::ListItem
                                     | Display::FlowRoot
                             )
@@ -742,7 +839,13 @@ pub(crate) fn finalize_line(
 
                 if avail_for_text > 0.0 || target_idx == 0 {
                     let run = &mut runs[target_idx];
-                    let mut s = run.text.clone();
+                    let orig_str = if run.extra_len == 0 {
+                        run.first.as_str()
+                    } else {
+                        &merged_buf[run.extra_start..run.extra_start + run.extra_len]
+                    };
+                    let mut s = String::with_capacity(orig_str.len() + 3);
+                    s.push_str(orig_str);
                     while !s.is_empty() {
                         let w = measure_text_width_with_style(&s, font_size, weight, family);
                         if w <= avail_for_text.max(0.0) {
@@ -752,7 +855,9 @@ pub(crate) fn finalize_line(
                     }
                     s.push('…');
                     run.width = measure_text_width_with_style(&s, font_size, weight, family);
-                    run.text = s;
+                    run.extra_start = merged_buf.len();
+                    run.extra_len = s.len();
+                    merged_buf.push_str(&s);
                     runs.truncate(target_idx + 1);
                     break;
                 } else if target_idx > 0 {
@@ -764,6 +869,7 @@ pub(crate) fn finalize_line(
         }
     }
 
-    flush_text_runs(&mut runs, out);
+    flush_text_runs(&mut runs, &mut merged_buf, out);
+    release_merged_buf(merged_buf);
     actual_line_height
 }

@@ -25,8 +25,9 @@ impl InspectorNode {
         if self.node_type == 3 {
             // Text node
             let txt = self.text_content.as_deref().unwrap_or("").trim();
-            if txt.len() > 60 {
-                format!("\"{}...\"", &txt[..57])
+            if txt.chars().count() > 60 {
+                let prefix: String = txt.chars().take(57).collect();
+                format!("\"{prefix}...\"")
             } else {
                 format!("\"{txt}\"")
             }
@@ -212,5 +213,21 @@ mod tests {
         assert_eq!(tree.children.len(), 1); // body
         assert_eq!(tree.children[0].children.len(), 1); // h1
         assert_eq!(tree.children[0].children[0].attributes[0].0, "id");
+    }
+
+    #[test]
+    fn test_format_tag_truncates_multibyte_utf8_safely() {
+        let emoji_text = "🚀".repeat(65);
+        let node = InspectorNode {
+            node_id: 1,
+            node_type: 3,
+            tag_name: "#text".to_string(),
+            attributes: Vec::new(),
+            text_content: Some(emoji_text),
+            children: Vec::new(),
+        };
+        let formatted = node.format_tag();
+        assert!(formatted.ends_with("...\""));
+        assert_eq!(formatted.chars().count(), 62); // " + 57 + ... + "
     }
 }

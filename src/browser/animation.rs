@@ -45,6 +45,13 @@ impl BrowserChrome {
         // transforms) never change geometry, so they only need a new display list.
         let is_layout_free = self.anim_state.is_layout_free();
         self.anim_state.advance(dt_ms);
+        if let Some(ref mut rt) = self.js_runtime {
+            let snaps = self.anim_state.snapshot_animations();
+            rt.set_css_animations(&snaps);
+            if rt.has_css_animation_watchers() {
+                let _ = rt.eval("if (typeof globalThis.__mangoSyncCssAnimations === 'function') globalThis.__mangoSyncCssAnimations();");
+            }
+        }
 
         let mut root = match self.root_box.take() {
             Some(r) => r,
@@ -58,27 +65,44 @@ impl BrowserChrome {
         // Only visit nodes with active animations or transitions: blending every
         // box copies a `ComputedStyle` (1.6 KiB) for the whole document on each
         // frame, even when a single skeleton bar is animating.
-        mango_layout::apply_box_style_overrides(&mut root, &mut |node, style| {
-            let Some(node) = node else { return };
-            if !anim_state.has_active_work(node) {
-                return;
-            }
-            let Some(base) = snapshot.get(&node.raw()) else {
-                return;
-            };
-            let mut blended = anim_state.transitions.current_style(node, base);
-            anim_state.animations.apply(node, &mut blended);
-            *style = blended;
-        });
+        mango_layout::apply_box_style_overrides_filtered(
+            &mut root,
+            &|node| node.is_some_and(|n| anim_state.has_applied_work(n)),
+            &mut |node, style| {
+                let Some(node) = node else { return };
+                let Some(base) = snapshot.get(&node.raw()) else {
+                    return;
+                };
+                let mut blended = anim_state.transitions.current_style(node, base);
+                anim_state.animations.apply(node, &mut blended);
+                *style = blended;
+            },
+        );
+
+        self.display_list_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
 
         if is_layout_free {
             // Rebuild the display list from the existing layout tree instead of
-            // re-running style, Taffy/flex/grid and inline layout for every frame.
-            self.page_display_list =
-                mango_layout::display_list::build_display_list_with_scroll(&root, self.scroll_y);
+            // re-running style, Taffy/flex/grid and inline layout for every frame,
+            // reusing the existing DisplayList buffer capacity.
+            mango_layout::display_list::build_display_list_with_scroll_into(
+                &root,
+                0.0,
+                self.scroll_y,
+                &mut self.page_display_list,
+            );
         } else {
             let viewport = Size::new(self.content_width(), self.content_height());
-            self.page_display_list = mango_layout::relayout_box_tree(&mut root, viewport);
+            mango_layout::relayout_box_tree_into(
+                &mut root,
+                viewport,
+                0.0,
+                self.scroll_y,
+                &mut self.page_display_list,
+            );
             self.cached_scrollable_height = crate::scroll::compute_scrollable_height(Some(&root));
         }
         self.page_dirty = true;
@@ -154,14 +178,68 @@ impl BrowserChrome {
             }
         }
 
-        let mutated = if let Some(ref mut rt) = self.js_runtime {
-            let mut mutated = rt.tick();
+        let mut ran_or_mutated = if let Some(ref mut rt) = self.js_runtime {
+            let mut m = if rt.has_due_timers() {
+                rt.tick()
+            } else {
+                false
+            };
             if rt.has_pending_animation_frames() {
                 let now = std::time::Instant::now();
-                let elapsed_ms = now.duration_since(self.time_origin).as_secs_f64() * 1000.0;
-                let ts = if elapsed_ms > 0.0 { elapsed_ms } else { 0.001 };
-                mutated |= rt.run_animation_frame_callbacks(ts);
+                let raf_due = !self.async_navigation
+                    || self.last_raf_tick.is_none_or(|prev| {
+                        now.duration_since(prev) >= std::time::Duration::from_millis(15)
+                    });
+                if raf_due {
+                    self.last_raf_tick = Some(now);
+                    let elapsed_ms = now.duration_since(self.time_origin).as_secs_f64() * 1000.0;
+                    let ts = if elapsed_ms > 0.0 { elapsed_ms } else { 0.001 };
+                    m |= rt.run_animation_frame_callbacks_only(ts);
+                }
             }
+            m
+        } else {
+            return false;
+        };
+
+        self.drain_js_effects();
+        let host_stale = self
+            .js_runtime
+            .as_ref()
+            .is_some_and(|rt| rt.take_host_relayout_needed());
+        if ran_or_mutated || host_stale || self.root_box.is_none() {
+            self.layout_pending = true;
+        }
+        let _ = self.flush_pending_layout();
+
+        let (vp_w, vp_h, sx, sy) = (
+            self.content_width(),
+            self.content_height(),
+            self.js_runtime
+                .as_ref()
+                .map(|rt| rt.viewport_scroll().0)
+                .unwrap_or(0.0),
+            self.scroll_y,
+        );
+        let auto_cv_changed = if let Some(ref root) = self.root_box {
+            let doc = self.document_view();
+            mango_layout::containment::update_containment_frame_state(
+                root,
+                vp_w,
+                vp_h,
+                sx,
+                sy,
+                |raw| doc.is_connected(mango_html::dom::NodeId::from_raw(raw)),
+            )
+        } else {
+            false
+        };
+        if auto_cv_changed {
+            self.relayout();
+        }
+
+        let obs_mutated = if let Some(ref mut rt) = self.js_runtime {
+            let om = rt.notify_observers();
             self.resource_scheduler.record_js_heap(rt.heap_size_bytes());
             for msg in rt.take_console_messages() {
                 let lvl = match msg.level {
@@ -172,18 +250,20 @@ impl BrowserChrome {
                 };
                 self.devtools.log(lvl, msg.text);
             }
-            mutated
+            om
         } else {
-            return false;
+            false
         };
+        if obs_mutated {
+            self.drain_js_effects();
+            ran_or_mutated = true;
+        }
 
-        self.drain_js_effects();
-
-        if mutated && self.root_box.is_some() {
+        if ran_or_mutated && self.root_box.is_some() {
             self.layout_pending = true;
             return true;
         }
-        if mutated {
+        if ran_or_mutated {
             self.layout_pending = true;
         }
         false
@@ -208,6 +288,15 @@ impl BrowserChrome {
                 .js_runtime
                 .as_ref()
                 .is_some_and(|rt| rt.has_pending_timers())
+    }
+
+    /// Returns true if any JS timer/task or animation frame is actually due to run now.
+    pub fn has_due_timers(&self) -> bool {
+        !self.pending_scripts.is_empty()
+            || self
+                .js_runtime
+                .as_ref()
+                .is_some_and(|rt| rt.has_due_timers() || rt.has_pending_animation_frames())
     }
 
     /// Returns when queued deferred scripts can resume after CPU throttling.

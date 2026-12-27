@@ -1,7 +1,7 @@
 //! W3C WebDriver HTTP command router.
 
-use serde_json::{Value, json};
 use super::driver::{Driver, PAGE_HEIGHT, PAGE_WIDTH, SESSION_ID, WebDriverBrowser};
+use serde_json::{Value, json};
 
 pub fn error(status: u16, code: &str, message: impl Into<String>) -> (u16, Value) {
     (
@@ -136,12 +136,14 @@ pub fn route<B: WebDriverBrowser>(
             } else if let Some(n) = frame_id.and_then(Value::as_i64) {
                 driver.current_frame = Some(n.to_string());
             } else if let Some(s) = frame_id.and_then(Value::as_str) {
-                driver.current_frame = Some(format!("'{s}'"));
+                let lit = serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string());
+                driver.current_frame = Some(lit);
             } else if let Some(elem) = frame_id.and_then(|v| {
                 v.get("element-6066-11e4-a52e-4f735466cecf")
                     .and_then(Value::as_str)
             }) {
-                driver.current_frame = Some(format!("window.__mango_elements['{elem}']"));
+                let lit = serde_json::to_string(elem).unwrap_or_else(|_| "\"\"".to_string());
+                driver.current_frame = Some(format!("window.__mango_elements[{lit}]"));
             }
             ok(Value::Null)
         }

@@ -74,15 +74,14 @@ fn test_github_bench() {
     let (root_box, _dl) = mango_layout::layout_styled_document(&doc, styled_root, &env, 0.0, 0.0);
     println!("layout_styled_document took {:?}", t4.elapsed());
 
-    fn dump_path(
-        b: &mango_layout::LayoutBox,
-        path: &mut Vec<(
-            Option<mango_html::Atom>,
-            Option<String>,
-            mango_core::Point,
-            (f32, f32),
-        )>,
-    ) {
+    type ElementDebugPath = Vec<(
+        Option<mango_html::Atom>,
+        Option<String>,
+        mango_core::Point,
+        (f32, f32),
+    )>;
+
+    fn dump_path(b: &mango_layout::LayoutBox, path: &mut ElementDebugPath) {
         path.push((
             b.tag_name.clone(),
             b.get_attribute("class").map(|s| s.to_string()),
@@ -92,23 +91,22 @@ fn test_github_bench() {
                 b.dimensions.content.size.height,
             ),
         ));
-        if let Some(cls) = b.get_attribute("class") {
-            if cls == "menuWrapper__Vmk5KX" || cls == "menu__2EHTkB" {
-                if let Some(s) = &b.style {
-                    println!(
-                        "DUMP STYLE {}: height={:?} min_h={:?} max_h={:?} flex_grow={} flex_shrink={} flex_dir={:?} align_items={:?} justify_content={:?}",
-                        cls,
-                        s.height,
-                        s.min_height,
-                        s.max_height,
-                        s.flex_grow(),
-                        s.flex_shrink(),
-                        s.flex_direction(),
-                        s.align_items(),
-                        s.justify_content()
-                    );
-                }
-            }
+        if let Some(cls) = b.get_attribute("class")
+            && (cls == "menuWrapper__Vmk5KX" || cls == "menu__2EHTkB")
+            && let Some(s) = &b.style
+        {
+            println!(
+                "DUMP STYLE {}: height={:?} min_h={:?} max_h={:?} flex_grow={} flex_shrink={} flex_dir={:?} align_items={:?} justify_content={:?}",
+                cls,
+                s.height,
+                s.min_height,
+                s.max_height,
+                s.flex_grow(),
+                s.flex_shrink(),
+                s.flex_direction(),
+                s.align_items(),
+                s.justify_content()
+            );
         }
         for c in &b.children {
             dump_path(c, path);

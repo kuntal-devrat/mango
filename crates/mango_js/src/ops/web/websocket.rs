@@ -1,15 +1,14 @@
-use deno_core::{OpState, op2};
+use crate::op_compat::OpState;
 
 use crate::web_apis::SharedEventLoop;
 
 // ── WebSockets ───────────────────────────────────────────────────────────────
 
-#[op2(fast)]
 pub fn op_mango_ws_connect(
     state: &mut OpState,
     id: u32,
-    #[string] url: String,
-    #[string] protocols: String,
+    url: String,
+    protocols: String,
 ) {
     let tasks = if let Some(event_loop) = state.try_borrow::<SharedEventLoop>() {
         event_loop.borrow().task_queue()
@@ -21,37 +20,32 @@ pub fn op_mango_ws_connect(
         ws.connect(id as u64, &url, &protocols, move |event| {
             let cmd = match event {
                 mango_net::WebSocketEvent::Open { protocol } => {
-                    let p = protocol.replace('\\', "\\\\").replace('"', "\\\"");
+                    let p = serde_json::to_string(&protocol).unwrap_or_else(|_| "\"\"".to_string());
                     format!(
-                        "if (typeof _mangoDispatchWsOpen === 'function') _mangoDispatchWsOpen({}, \"{}\");",
+                        "if (typeof _mangoDispatchWsOpen === 'function') _mangoDispatchWsOpen({}, {});",
                         id, p
                     )
                 }
                 mango_net::WebSocketEvent::Message { data } => {
-                    let escaped = data
-                        .replace('\\', "\\\\")
-                        .replace('"', "\\\"")
-                        .replace('\n', "\\n")
-                        .replace('\r', "\\r");
+                    let escaped =
+                        serde_json::to_string(&data).unwrap_or_else(|_| "\"\"".to_string());
                     format!(
-                        "if (typeof _mangoDispatchWsMessage === 'function') _mangoDispatchWsMessage({}, \"{}\");",
+                        "if (typeof _mangoDispatchWsMessage === 'function') _mangoDispatchWsMessage({}, {});",
                         id, escaped
                     )
                 }
-                mango_net::WebSocketEvent::BinaryMessage { data: _ } => {
+                mango_net::WebSocketEvent::BinaryMessage { data } => {
+                    let arr = serde_json::to_string(&data).unwrap_or_else(|_| "[]".to_string());
                     format!(
-                        "if (typeof _mangoDispatchWsMessage === 'function') _mangoDispatchWsMessage({}, \"\");",
-                        id
+                        "if (typeof _mangoDispatchWsMessage === 'function') _mangoDispatchWsMessage({}, new Uint8Array({}).buffer);",
+                        id, arr
                     )
                 }
                 mango_net::WebSocketEvent::Error { message } => {
-                    let escaped = message
-                        .replace('\\', "\\\\")
-                        .replace('"', "\\\"")
-                        .replace('\n', "\\n")
-                        .replace('\r', "\\r");
+                    let escaped =
+                        serde_json::to_string(&message).unwrap_or_else(|_| "\"\"".to_string());
                     format!(
-                        "if (typeof _mangoDispatchWsError === 'function') _mangoDispatchWsError({}, \"{}\");",
+                        "if (typeof _mangoDispatchWsError === 'function') _mangoDispatchWsError({}, {});",
                         id, escaped
                     )
                 }
@@ -60,13 +54,10 @@ pub fn op_mango_ws_connect(
                     reason,
                     was_clean,
                 } => {
-                    let escaped = reason
-                        .replace('\\', "\\\\")
-                        .replace('"', "\\\"")
-                        .replace('\n', "\\n")
-                        .replace('\r', "\\r");
+                    let escaped =
+                        serde_json::to_string(&reason).unwrap_or_else(|_| "\"\"".to_string());
                     format!(
-                        "if (typeof _mangoDispatchWsClose === 'function') _mangoDispatchWsClose({}, {}, \"{}\", {});",
+                        "if (typeof _mangoDispatchWsClose === 'function') _mangoDispatchWsClose({}, {}, {}, {});",
                         id, code, escaped, was_clean
                     )
                 }
@@ -74,19 +65,18 @@ pub fn op_mango_ws_connect(
             if let Ok(mut q) = tasks.lock() {
                 q.push(cmd);
             }
+            mango_core::wake_event_loop();
         });
     }
 }
 
-#[op2(fast)]
-pub fn op_mango_ws_send(state: &mut OpState, ws_id: u32, #[string] data: String) {
+pub fn op_mango_ws_send(state: &mut OpState, ws_id: u32, data: String) {
     if let Some(wsm) = state.try_borrow::<mango_net::WebSocketManager>() {
         let _ = wsm.send_text(ws_id as u64, data);
     }
 }
 
-#[op2(fast)]
-pub fn op_mango_ws_close(state: &mut OpState, ws_id: u32, code: u32, #[string] reason: String) {
+pub fn op_mango_ws_close(state: &mut OpState, ws_id: u32, code: u32, reason: String) {
     if let Some(wsm) = state.try_borrow::<mango_net::WebSocketManager>() {
         let _ = wsm.close(ws_id as u64, code as u16, reason);
     }

@@ -12,12 +12,12 @@ use super::intrinsic::{
 };
 
 /// Measures intrinsic min-content and max-content width for flex containers.
-pub(crate) fn measure_flex_container_intrinsic_widths(
+pub(crate) fn measure_flex_container_intrinsic_widths<S: std::hash::BuildHasher>(
     node: &LayoutBox,
     font_size: f32,
     weight: FontWeight,
     family: FontFamily,
-    memo: &mut HashMap<usize, (f32, f32)>,
+    memo: &mut HashMap<usize, (f32, f32), S>,
     containing_height: Option<f32>,
 ) -> (f32, f32) {
     let is_vertical_wm = node
@@ -223,8 +223,11 @@ pub(crate) fn measure_flex_container_intrinsic_widths(
         }
     }
     if is_row {
-        if is_balanced && flex_line_count.unwrap_or(0) > 1 {
-            let k = flex_line_count.unwrap() as usize;
+        if is_balanced
+            && let Some(lines) = flex_line_count
+            && lines > 1
+        {
+            let k = lines as usize;
             max_w = super::balance::balance_intrinsic_max_content(&child_max_widths, k, col_gap);
         } else if child_count > 1 {
             let total_gap = (child_count - 1) as f32 * col_gap;
@@ -233,8 +236,11 @@ pub(crate) fn measure_flex_container_intrinsic_widths(
                 min_w += total_gap;
             }
         }
-    } else if is_balanced && flex_line_count.unwrap_or(0) > 1 {
-        let k = (flex_line_count.unwrap() as usize).min(child_count).max(1);
+    } else if is_balanced
+        && let Some(lines) = flex_line_count
+        && lines > 1
+    {
+        let k = (lines as usize).min(child_count).max(1);
         if k > 1 {
             let col_total: f32 = max_w * k as f32 + (k - 1) as f32 * col_gap;
             max_w = col_total;

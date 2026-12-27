@@ -72,80 +72,139 @@
     XMLHttpRequest.prototype.overrideMimeType = function(m) {
         this._overrideMime = m;
     };
+    XMLHttpRequest.prototype._makeXhrEvent = function(type, extra) {
+        var evt;
+        if (typeof globalThis.Event === 'function') {
+            evt = new globalThis.Event(type);
+        } else {
+            evt = { type: type };
+        }
+        if (extra) {
+            for (var k in extra) {
+                try { evt[k] = extra[k]; } catch(e) {}
+            }
+        }
+        return evt;
+    };
     XMLHttpRequest.prototype.abort = function() {
         if (this.readyState > 0 && this.readyState < 4) {
             this._aborted = true;
             this._setReadyState(4);
-            var evt = { type: 'abort', target: this, currentTarget: this };
-            this.dispatchEvent(evt);
-            var endEvt = { type: 'loadend', target: this, currentTarget: this };
-            this.dispatchEvent(endEvt);
+            this.dispatchEvent(this._makeXhrEvent('abort'));
+            this.dispatchEvent(this._makeXhrEvent('loadend'));
         }
+    };
+    XMLHttpRequest.prototype._applyResponse = function(url, result) {
+        if (this._aborted) return;
+        if (!result || result.error || !result.status) {
+            this.status = 0;
+            this.statusText = '';
+            this._setReadyState(4 /* DONE */);
+            this.dispatchEvent(this._makeXhrEvent('error', { message: (result && result.error) || 'Network error' }));
+            this.dispatchEvent(this._makeXhrEvent('loadend'));
+            return;
+        }
+        this._responseHeaders = {};
+        if (result.headers && typeof result.headers === 'object') {
+            for (var hk in result.headers) {
+                this._responseHeaders[String(hk).toLowerCase()] = String(result.headers[hk]);
+            }
+        }
+        if (result.contentType && !this._responseHeaders['content-type']) {
+            this._responseHeaders['content-type'] = result.contentType;
+        }
+        this.status      = result.status;
+        this.statusText  = result.statusText || (result.status === 200 ? 'OK' : String(result.status));
+        this.responseURL = result.url || url;
+        this._setReadyState(2 /* HEADERS_RECEIVED */);
+
+        this._setReadyState(3 /* LOADING */);
+        var bodyText = result.body || '';
+        this.responseText = bodyText;
+        var decodedBytes = null;
+        if (result.bodyBase64 && typeof atob === 'function') {
+            try {
+                var bin = atob(result.bodyBase64);
+                decodedBytes = new Uint8Array(bin.length);
+                for (var bi = 0; bi < bin.length; bi++) decodedBytes[bi] = bin.charCodeAt(bi);
+            } catch(e) { decodedBytes = null; }
+        }
+        if (this.responseType === 'json') {
+            try { this.response = JSON.parse(bodyText); } catch(_) { this.response = null; }
+        } else if (this.responseType === 'arraybuffer') {
+            this.response = decodedBytes ? decodedBytes.buffer : new TextEncoder().encode(bodyText).buffer;
+        } else if (this.responseType === 'blob') {
+            this.response = new Blob([decodedBytes || bodyText], { type: result.contentType || 'text/plain' });
+        } else {
+            this.response = bodyText;
+        }
+
+        var loadedLen = decodedBytes ? decodedBytes.byteLength : bodyText.length;
+        this._setReadyState(4 /* DONE */);
+        this.dispatchEvent(this._makeXhrEvent('progress', { lengthComputable: true, loaded: loadedLen, total: loadedLen }));
+        // WHATWG XHR: any received HTTP response (including 4xx/5xx) fires 'load', not 'error'.
+        this.dispatchEvent(this._makeXhrEvent('load'));
+        this.dispatchEvent(this._makeXhrEvent('loadend'));
     };
     XMLHttpRequest.prototype.send = function(body) {
         var self = this;
         if (this._aborted) return;
-        this.dispatchEvent({ type: 'loadstart', target: this });
-        this.upload.dispatchEvent({ type: 'loadstart', target: this.upload });
-        
+        this.dispatchEvent(this._makeXhrEvent('loadstart'));
+        this.upload.dispatchEvent(this._makeXhrEvent('loadstart'));
+
         var hdrs = JSON.stringify(this._headers);
         var b    = (body !== undefined && body !== null) ? String(body) : '';
         var url  = this._url;
-        if (url && url.indexOf('://') === -1 && url.indexOf('//') !== 0) {
+        if (url && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url)) {
             try {
-                var base = globalThis.location ? globalThis.location.origin + (globalThis.location.pathname || '/') : '';
+                var base = (globalThis.location && globalThis.location.href && globalThis.location.href !== 'about:blank')
+                    ? globalThis.location.href
+                    : 'http://localhost/';
                 url = new URL(url, base).href;
             } catch(e) {}
         }
-        
+        var pageOrigin = (globalThis.location && globalThis.location.origin) ? globalThis.location.origin : '';
+        var creds = !!this.withCredentials;
+
+        if (!this._async) {
+            try {
+                self.upload.dispatchEvent(self._makeXhrEvent('progress', { lengthComputable: true, loaded: b.length, total: b.length }));
+                self.upload.dispatchEvent(self._makeXhrEvent('load'));
+                self.upload.dispatchEvent(self._makeXhrEvent('loadend'));
+                var syncResult = JSON.parse(_mangoFetch(url, self._method, hdrs, b, pageOrigin, 'cors', creds));
+                self._applyResponse(url, syncResult);
+            } catch(e) {
+                self._applyResponse(url, { error: e && e.message ? e.message : String(e) });
+            }
+            return;
+        }
+
+        if (typeof globalThis._mangoStartRawFetch === 'function') {
+            self.upload.dispatchEvent(self._makeXhrEvent('progress', { lengthComputable: true, loaded: b.length, total: b.length }));
+            self.upload.dispatchEvent(self._makeXhrEvent('load'));
+            self.upload.dispatchEvent(self._makeXhrEvent('loadend'));
+            globalThis._mangoStartRawFetch(url, self._method, hdrs, b, pageOrigin, 'cors', creds, function(res) {
+                self._applyResponse(url, res);
+            });
+            return;
+        }
+
         setTimeout(function() {
             if (self._aborted) return;
             try {
-                self.upload.dispatchEvent({ type: 'progress', lengthComputable: true, loaded: b.length, total: b.length, target: self.upload });
-                self.upload.dispatchEvent({ type: 'load', target: self.upload });
-                self.upload.dispatchEvent({ type: 'loadend', target: self.upload });
-                
-                var result = JSON.parse(_mangoFetch(url, self._method, hdrs, b));
-                self._setReadyState(2 /* HEADERS_RECEIVED */);
-                self.status       = result.status;
-                self.statusText   = result.status === 200 ? 'OK' : String(result.status);
-                self.responseURL  = url;
-                if (result.contentType) {
-                    self._responseHeaders['content-type'] = result.contentType;
-                }
-                
-                self._setReadyState(3 /* LOADING */);
-                var bodyText = result.body || '';
-                self.responseText = bodyText;
-                if (self.responseType === 'json') {
-                    try { self.response = JSON.parse(bodyText); } catch(_) { self.response = null; }
-                } else if (self.responseType === 'arraybuffer') {
-                    self.response = new TextEncoder().encode(bodyText).buffer;
-                } else if (self.responseType === 'blob') {
-                    self.response = new Blob([bodyText], { type: result.contentType || 'text/plain' });
-                } else {
-                    self.response = bodyText;
-                }
-                
-                self._setReadyState(4 /* DONE */);
-                self.dispatchEvent({ type: 'progress', lengthComputable: true, loaded: bodyText.length, total: bodyText.length, target: self });
-                if (result.ok) {
-                    self.dispatchEvent({ type: 'load', target: self });
-                } else {
-                    self.dispatchEvent({ type: 'error', target: self });
-                }
-                self.dispatchEvent({ type: 'loadend', target: self });
+                self.upload.dispatchEvent(self._makeXhrEvent('progress', { lengthComputable: true, loaded: b.length, total: b.length }));
+                self.upload.dispatchEvent(self._makeXhrEvent('load'));
+                self.upload.dispatchEvent(self._makeXhrEvent('loadend'));
+                var result = JSON.parse(_mangoFetch(url, self._method, hdrs, b, pageOrigin, 'cors', creds));
+                self._applyResponse(url, result);
             } catch(e) {
-                self.status = 0;
-                self._setReadyState(4 /* DONE */);
-                self.dispatchEvent({ type: 'error', target: self, message: e.message });
-                self.dispatchEvent({ type: 'loadend', target: self });
+                self._applyResponse(url, { error: e && e.message ? e.message : String(e) });
             }
         }, 0);
     };
     XMLHttpRequest.prototype._setReadyState = function(rs) {
         this.readyState = rs;
-        this.dispatchEvent({ type: 'readystatechange', target: this });
+        this.dispatchEvent(this._makeXhrEvent('readystatechange'));
     };
     globalThis.XMLHttpRequest = XMLHttpRequest;
 

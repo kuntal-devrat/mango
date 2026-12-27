@@ -119,5 +119,4 @@ impl CssParser {
         out_rules.extend(nested_rules);
         true
     }
-
 }

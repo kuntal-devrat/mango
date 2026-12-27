@@ -20,3 +20,4 @@ mango_platform.workspace = true
 mango_devtools.workspace = true
 mango_navigation.workspace = true
 log.workspace = true
+smallvec.workspace = true

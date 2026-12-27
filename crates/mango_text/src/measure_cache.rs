@@ -116,32 +116,99 @@ impl Equivalent<TextMeasureKey> for TextMeasureKeyRef<'_> {
 
 static TEXT_MEASURE_CACHE: OnceLock<Cache<TextMeasureKey, (f32, f32)>> = OnceLock::new();
 
-const L1_SIZE: usize = 256;
+const L1_SIZE: usize = 1024;
 const L1_MASK: usize = L1_SIZE - 1;
+const L1_INLINE_CAP: usize = 48;
 
-#[derive(Clone)]
 struct L1Entry {
     epoch: u64,
     family: FontFamily,
     weight: FontWeight,
     font_size_bits: u32,
     spacing_bits: u32,
-    text: SmolStr,
+    inline_len: u8,
+    inline_buf: [u8; L1_INLINE_CAP],
+    overflow: Option<SmolStr>,
     dims: (f32, f32),
 }
 
+impl L1Entry {
+    #[inline]
+    fn from_str(
+        epoch: u64,
+        family: FontFamily,
+        weight: FontWeight,
+        font_size_bits: u32,
+        spacing_bits: u32,
+        text: &str,
+        dims: (f32, f32),
+    ) -> Self {
+        let bytes = text.as_bytes();
+        let mut inline_buf = [0u8; L1_INLINE_CAP];
+        let (inline_len, overflow) = if bytes.len() <= L1_INLINE_CAP {
+            inline_buf[..bytes.len()].copy_from_slice(bytes);
+            (bytes.len() as u8, None)
+        } else {
+            (0, Some(SmolStr::new(text)))
+        };
+        Self {
+            epoch,
+            family,
+            weight,
+            font_size_bits,
+            spacing_bits,
+            inline_len,
+            inline_buf,
+            overflow,
+            dims,
+        }
+    }
+
+    #[inline(always)]
+    fn matches_str(&self, text: &str) -> bool {
+        match &self.overflow {
+            Some(s) => s.as_str() == text,
+            None => &self.inline_buf[..self.inline_len as usize] == text.as_bytes(),
+        }
+    }
+}
+
 thread_local! {
-    static L1_CACHE: std::cell::RefCell<[Option<L1Entry>; L1_SIZE]> =
-        const { std::cell::RefCell::new([const { None }; L1_SIZE]) };
+    static L1_CACHE: std::cell::RefCell<Vec<Option<L1Entry>>> =
+        std::cell::RefCell::new((0..L1_SIZE).map(|_| None).collect());
 }
 
 #[inline(always)]
-fn fast_text_hash(text: &str, font_size_bits: u32) -> usize {
-    let mut h = (font_size_bits as usize).wrapping_mul(0x517cc1b727220a95);
+fn fast_text_hash(text: &str, font_size_bits: u32, weight: FontWeight, spacing_bits: u32) -> usize {
+    let wt_mix = match weight {
+        FontWeight::Regular => 0x1111_usize,
+        FontWeight::Bold => 0x9e37_79b9_usize,
+    };
+    let mut h = (font_size_bits as usize)
+        .wrapping_mul(0x517cc1b727220a95)
+        .wrapping_add(wt_mix)
+        .wrapping_add((spacing_bits as usize).wrapping_mul(0x94d049bb));
     for &b in text.as_bytes() {
         h = (h ^ (b as usize)).wrapping_mul(0x100000001b3);
     }
     h
+}
+
+#[inline]
+fn put_l1_entry(l1_idx: usize, key: &TextMeasureKeyRef<'_>, dims: (f32, f32)) {
+    L1_CACHE.with(|cache| {
+        if let Ok(mut c) = cache.try_borrow_mut() {
+            c[l1_idx] = Some(L1Entry::from_str(
+                key.epoch,
+                key.family,
+                key.weight,
+                key.font_size_bits,
+                key.spacing_bits,
+                key.text,
+                dims,
+            ));
+        }
+    });
 }
 
 fn cache() -> &'static Cache<TextMeasureKey, (f32, f32)> {
@@ -183,20 +250,18 @@ pub fn measure_text_with_spacing_cached(
     let font_size_bits = font_size.to_bits();
     let spacing_bits = letter_spacing.to_bits();
 
-    let l1_idx = fast_text_hash(text, font_size_bits) & L1_MASK;
+    let l1_idx = fast_text_hash(text, font_size_bits, weight, spacing_bits) & L1_MASK;
     let l1_hit = L1_CACHE.with(|cache| {
-        if let Ok(c) = cache.try_borrow() {
-            if let Some(entry) = &c[l1_idx] {
-                if entry.epoch == epoch
-                    && entry.family == family
-                    && entry.weight == weight
-                    && entry.font_size_bits == font_size_bits
-                    && entry.spacing_bits == spacing_bits
-                    && entry.text.as_str() == text
-                {
-                    return Some(entry.dims);
-                }
-            }
+        if let Ok(c) = cache.try_borrow()
+            && let Some(entry) = &c[l1_idx]
+            && entry.epoch == epoch
+            && entry.family == family
+            && entry.weight == weight
+            && entry.font_size_bits == font_size_bits
+            && entry.spacing_bits == spacing_bits
+            && entry.matches_str(text)
+        {
+            return Some(entry.dims);
         }
         None
     });
@@ -213,25 +278,17 @@ pub fn measure_text_with_spacing_cached(
         text,
     };
     if let Some(cached) = cache().get(&lookup_key) {
-        L1_CACHE.with(|cache| {
-            if let Ok(mut c) = cache.try_borrow_mut() {
-                c[l1_idx] = Some(L1Entry {
-                    epoch,
-                    family,
-                    weight,
-                    font_size_bits,
-                    spacing_bits,
-                    text: SmolStr::new(text),
-                    dims: cached,
-                });
-            }
-        });
+        put_l1_entry(l1_idx, &lookup_key, cached);
         return cached;
     }
 
     let primary_font = fm.select_font(family, weight);
-    let reg_font = fm.select_font(family, FontWeight::Regular);
-    let is_synth_bold = weight == FontWeight::Bold;
+    let reg_font = if weight == FontWeight::Regular {
+        std::sync::Arc::clone(&primary_font)
+    } else {
+        fm.select_font(family, FontWeight::Regular)
+    };
+    let is_synth_bold = weight == FontWeight::Bold && std::sync::Arc::ptr_eq(&primary_font, &reg_font);
     let px_size = font_size.max(1.0);
     let is_ascii = text.is_ascii();
 
@@ -283,19 +340,7 @@ pub fn measure_text_with_spacing_cached(
 
         if all_measured && total_w > 0.0 {
             let dims = (total_w, max_h);
-            L1_CACHE.with(|cache| {
-                if let Ok(mut c) = cache.try_borrow_mut() {
-                    c[l1_idx] = Some(L1Entry {
-                        epoch,
-                        family,
-                        weight,
-                        font_size_bits,
-                        spacing_bits,
-                        text: SmolStr::new(text),
-                        dims,
-                    });
-                }
-            });
+            put_l1_entry(l1_idx, &lookup_key, dims);
             cache().insert(
                 TextMeasureKey {
                     epoch,
@@ -362,19 +407,7 @@ pub fn measure_text_with_spacing_cached(
         .unwrap_or(px_size * 1.2);
 
     let dims = (total_width, height);
-    L1_CACHE.with(|cache| {
-        if let Ok(mut c) = cache.try_borrow_mut() {
-            c[l1_idx] = Some(L1Entry {
-                epoch,
-                family,
-                weight,
-                font_size_bits,
-                spacing_bits,
-                text: SmolStr::new(text),
-                dims,
-            });
-        }
-    });
+    put_l1_entry(l1_idx, &lookup_key, dims);
     cache().insert(
         TextMeasureKey {
             epoch,

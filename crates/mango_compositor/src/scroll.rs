@@ -8,68 +8,59 @@ use mango_core::{Color, Rect};
 use mango_layout::box_tree::LayoutBox;
 use mango_render::display_list::DisplayCommand;
 
-thread_local! {
-    static EXTENT_STACK: std::cell::RefCell<Vec<*const LayoutBox>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
 /// Iteratively computes the true maximum scrollable bottom boundary of a layout box tree,
 /// excluding fixed-position overlays so sticky/fixed elements do not inflate scroll boundaries.
 ///
-/// Uses a thread-local reusable stack to eliminate per-frame heap allocations.
+/// Uses an inline `SmallVec` stack to avoid per-frame heap allocations on typical trees.
 pub fn compute_scrollable_extent(root: &LayoutBox) -> f32 {
     let mut max_y = 0.0f32;
-    EXTENT_STACK.with(|cell| {
-        let mut stack = cell.borrow_mut();
-        stack.clear();
-        stack.push(root as *const LayoutBox);
+    let mut stack: smallvec::SmallVec<[&LayoutBox; 64]> = smallvec::SmallVec::new();
+    stack.push(root);
 
-        while let Some(raw) = stack.pop() {
-            // SAFETY: `raw` points to a LayoutBox borrowed by `root` with lifetime valid for the duration of this call.
-            let node = unsafe { &*raw };
-            let is_fixed = node
-                .style
-                .as_ref()
-                .is_some_and(|s| s.position == mango_css::values::Position::Fixed);
-            if !is_fixed {
-                // CSS Overflow 3 §3.3: Elements with visibility: hidden or collapse do not generate scrollable overflow.
-                let is_hidden = node.style.as_ref().is_some_and(|s| {
-                    matches!(
-                        s.visibility,
-                        mango_css::values::Visibility::Hidden | mango_css::values::Visibility::Collapse
-                    )
-                });
-                if !is_hidden {
-                    let bottom = node.dimensions.margin_box().bottom();
-                    if bottom.is_finite() && bottom > max_y {
-                        max_y = bottom;
-                    }
+    while let Some(node) = stack.pop() {
+        let is_fixed = node
+            .style
+            .as_ref()
+            .is_some_and(|s| s.position == mango_css::values::Position::Fixed);
+        if !is_fixed {
+            // CSS Overflow 3 §3.3: Elements with visibility: hidden or collapse do not generate scrollable overflow.
+            let is_hidden = node.style.as_ref().is_some_and(|s| {
+                matches!(
+                    s.visibility,
+                    mango_css::values::Visibility::Hidden | mango_css::values::Visibility::Collapse
+                )
+            });
+            if !is_hidden {
+                let bottom = node.dimensions.margin_box().bottom();
+                if bottom.is_finite() && bottom > max_y {
+                    max_y = bottom;
                 }
-                let is_root_or_body = node
-                    .tag_name
-                    .as_deref()
-                    .is_some_and(|t| t.eq_ignore_ascii_case("html") || t.eq_ignore_ascii_case("body"));
-                let clips_y = !is_root_or_body
-                    && node.style.as_ref().is_some_and(|s| {
-                        matches!(
-                            s.overflow_y,
-                            mango_css::values::Overflow::Hidden
-                                | mango_css::values::Overflow::Scroll
-                                | mango_css::values::Overflow::Auto
-                        ) || matches!(
-                            s.contain(),
-                            mango_css::values::Contain::Paint | mango_css::values::Contain::Strict
-                        ) || s.content_visibility() == mango_css::values::ContentVisibility::Hidden
-                    });
+            }
+            let is_root_or_body = node
+                .tag_name
+                .as_deref()
+                .is_some_and(|t| t.eq_ignore_ascii_case("html") || t.eq_ignore_ascii_case("body"));
+            let clips_y = !is_root_or_body
+                && node.style.as_ref().is_some_and(|s| {
+                    matches!(
+                        s.overflow_y,
+                        mango_css::values::Overflow::Hidden
+                            | mango_css::values::Overflow::Scroll
+                            | mango_css::values::Overflow::Auto
+                    ) || matches!(
+                        s.contain(),
+                        mango_css::values::Contain::Paint | mango_css::values::Contain::Strict
+                    ) || s.content_visibility() == mango_css::values::ContentVisibility::Hidden
+                });
 
-                if !clips_y {
-                    // Push children in reverse so that the first child is processed first.
-                    for child in node.children.iter().rev() {
-                        stack.push(child as *const LayoutBox);
-                    }
+            if !clips_y {
+                // Push children in reverse so that the first child is processed first.
+                for child in node.children.iter().rev() {
+                    stack.push(child);
                 }
             }
         }
-    });
+    }
     max_y
 }
 

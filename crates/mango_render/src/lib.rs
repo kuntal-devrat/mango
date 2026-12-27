@@ -44,7 +44,6 @@ pub use damage::{DamageRegion, MAX_DAMAGE_RECTS};
 pub mod display_list {
     pub use mango_paint::*;
 }
-pub use mango_paint::{BorderWidths, DiffOp, DisplayCommand, DisplayList, DisplayListDiff};
 pub use font::{
     FontFamily, FontManager, FontStyle, FontWeight, TextDecoration, bump_web_font_epoch,
     decode_font_bytes, font_manager, is_arabic_char, is_complex_char, is_devanagari_char,
@@ -57,6 +56,7 @@ pub use image_decode::{
     trim_transient_caches_after_navigation,
 };
 pub use layer::{LayerKind, LayerTree, RenderLayer};
+pub use mango_paint::{BorderWidths, DiffOp, DisplayCommand, DisplayList, DisplayListDiff};
 pub use painter::{
     invert_matrix, is_inside_rounded_rect, is_point_inside_clip_path, paint, paint_damage,
     paint_with_clip, paint_with_transform_and_clip,

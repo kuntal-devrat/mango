@@ -1,3 +1,24 @@
+    function _elementBaseUrl(el) {
+        return (el && el.ownerDocument && el.ownerDocument.baseURI)
+            || ((typeof window !== 'undefined' && window.location && window.location.href) ? window.location.href : 'about:blank');
+    }
+
+    function _anchorHrefRaw(el) {
+        var tag = (el && el.tagName ? el.tagName : '').toLowerCase();
+        if (tag !== 'a' && tag !== 'area') return null;
+        return el.getAttribute ? (el.getAttribute('href') || '') : '';
+    }
+
+    function _resolveElementHref(el) {
+        var raw = _anchorHrefRaw(el);
+        if (raw === null) return null;
+        try {
+            return new URL(raw, _elementBaseUrl(el));
+        } catch(e) {
+            return null;
+        }
+    }
+
     function _wrapElement(nodeId) {
         if (nodeId === null || nodeId === undefined) return null;
         if (typeof nodeId === 'object' && nodeId !== null) {
@@ -9,6 +30,16 @@
                 _ensureWrapperPrototype(cached);
             }
             return cached;
+        }
+        if (typeof _sharedElementWrapperProto === 'function') {
+            var sharedProto = _sharedElementWrapperProto(nodeId);
+            if (sharedProto) {
+                var shared = Object.create(sharedProto);
+                shared._nodeId = nodeId;
+                shared._listeners = {};
+                _storeWrapper(nodeId, shared);
+                return shared;
+            }
         }
         var el = {
             _nodeId: nodeId,
@@ -69,6 +100,18 @@
                 if (this._childNodes) this._childNodes = [];
                 if (this._cachedChildNodes) delete this._cachedChildNodes;
                 _setInnerHTML(this._nodeId, String(val));
+                if (this._lastInnerHTMLRealm && this._lastInnerHTMLRealm !== globalThis && this._lastInnerHTMLRealm !== globalThis.window &&
+                    typeof globalThis._setNodeCreationRealm === 'function' && typeof _getChildNodeIds === 'function') {
+                    var _q = (_getChildNodeIds(this._nodeId) || []).slice();
+                    while (_q.length > 0) {
+                        var _nid = _q.pop();
+                        globalThis._setNodeCreationRealm(_nid, this._lastInnerHTMLRealm);
+                        var _sub = _getChildNodeIds(_nid);
+                        if (_sub && _sub.length > 0) {
+                            for (var _si = 0; _si < _sub.length; _si++) _q.push(_sub[_si]);
+                        }
+                    }
+                }
                 if (typeof globalThis !== 'undefined' && globalThis._upgradeTree) {
                     globalThis._upgradeTree(this, null, null);
                 }
@@ -337,26 +380,17 @@
             },
             get pathname() {
                 if (this._customPathname !== undefined) return this._customPathname;
-                var tag = (this.tagName || '').toLowerCase();
-                if (tag === 'a' || tag === 'area') {
-                    var raw = this.getAttribute ? (this.getAttribute('href') || '') : '';
-                    var base = (typeof window !== 'undefined' && window.location && window.location.href)
-                        ? window.location.href
-                        : 'https://www.youtube.com/';
-                    try {
-                        return (new URL(raw, base)).pathname;
-                    } catch(e) {
-                        return raw.charAt(0) === '/' ? raw : '/' + raw;
-                    }
-                }
-                return undefined;
+                var url = _resolveElementHref(this);
+                if (url) return url.pathname;
+                var raw = _anchorHrefRaw(this);
+                return raw !== null ? (raw.charAt(0) === '/' ? raw : '/' + raw) : undefined;
             },
             set pathname(val) { this._customPathname = val; },
             get href() {
                 var raw = this.getAttribute ? (this.getAttribute('href') || '') : (this._customHref || '');
                 var tag = (this._tagName || (this._nodeId !== undefined ? _getTagName(this._nodeId) : '') || '').toLowerCase();
                 if (tag === 'a' || tag === 'area') {
-                    var base = (this.ownerDocument && this.ownerDocument.baseURI) || (typeof window !== 'undefined' && window.location && window.location.href ? window.location.href : 'about:blank');
+                    var base = _elementBaseUrl(this);
                     try { return (new URL(raw, base)).href; } catch(e) { return raw; }
                 }
                 return raw;
@@ -364,84 +398,65 @@
             set href(val) {
                 var s = String(val);
                 if (this.setAttribute) this.setAttribute('href', s);
-                var base = (this.ownerDocument && this.ownerDocument.baseURI) || (typeof window !== 'undefined' && window.location && window.location.href ? window.location.href : 'about:blank');
+                var base = _elementBaseUrl(this);
                 try { this._customHref = (new URL(s, base)).href; } catch(e) { this._customHref = s; }
             },
             get search() {
                 if (this._customSearch !== undefined) return this._customSearch;
-                var tag = (this.tagName || '').toLowerCase();
-                if (tag === 'a' || tag === 'area') {
-                    var raw = this.getAttribute ? (this.getAttribute('href') || '') : '';
-                    var base = (typeof window !== 'undefined' && window.location && window.location.href) ? window.location.href : 'https://www.youtube.com/';
-                    try { return (new URL(raw, base)).search; } catch(e) { return ''; }
-                }
-                return undefined;
+                var raw = _anchorHrefRaw(this);
+                if (raw === null) return undefined;
+                var u = _resolveElementHref(this);
+                return u ? u.search : '';
             },
             set search(val) { this._customSearch = val; },
             get hash() {
                 if (this._customHash !== undefined) return this._customHash;
-                var tag = (this.tagName || '').toLowerCase();
-                if (tag === 'a' || tag === 'area') {
-                    var raw = this.getAttribute ? (this.getAttribute('href') || '') : '';
-                    var base = (typeof window !== 'undefined' && window.location && window.location.href) ? window.location.href : 'https://www.youtube.com/';
-                    try { return (new URL(raw, base)).hash; } catch(e) { return ''; }
-                }
-                return undefined;
+                var raw = _anchorHrefRaw(this);
+                if (raw === null) return undefined;
+                var u = _resolveElementHref(this);
+                return u ? u.hash : '';
             },
             set hash(val) { this._customHash = val; },
             get host() {
                 if (this._customHost !== undefined) return this._customHost;
-                var tag = (this.tagName || '').toLowerCase();
-                if (tag === 'a' || tag === 'area') {
-                    var raw = this.getAttribute ? (this.getAttribute('href') || '') : '';
-                    var base = (typeof window !== 'undefined' && window.location && window.location.href) ? window.location.href : 'https://www.youtube.com/';
-                    try { return (new URL(raw, base)).host; } catch(e) { return ''; }
+                var raw = _anchorHrefRaw(this);
+                if (raw !== null) {
+                    var u = _resolveElementHref(this);
+                    return u ? u.host : '';
                 }
                 return this._host !== undefined ? this._host : undefined;
             },
             set host(val) { this._customHost = val; this._host = val; },
             get hostname() {
                 if (this._customHostname !== undefined) return this._customHostname;
-                var tag = (this.tagName || '').toLowerCase();
-                if (tag === 'a' || tag === 'area') {
-                    var raw = this.getAttribute ? (this.getAttribute('href') || '') : '';
-                    var base = (typeof window !== 'undefined' && window.location && window.location.href) ? window.location.href : 'https://www.youtube.com/';
-                    try { return (new URL(raw, base)).hostname; } catch(e) { return ''; }
-                }
-                return undefined;
+                var raw = _anchorHrefRaw(this);
+                if (raw === null) return undefined;
+                var u = _resolveElementHref(this);
+                return u ? u.hostname : '';
             },
             set hostname(val) { this._customHostname = val; },
             get port() {
                 if (this._customPort !== undefined) return this._customPort;
-                var tag = (this.tagName || '').toLowerCase();
-                if (tag === 'a' || tag === 'area') {
-                    var raw = this.getAttribute ? (this.getAttribute('href') || '') : '';
-                    var base = (typeof window !== 'undefined' && window.location && window.location.href) ? window.location.href : 'https://www.youtube.com/';
-                    try { return (new URL(raw, base)).port; } catch(e) { return ''; }
-                }
-                return undefined;
+                var raw = _anchorHrefRaw(this);
+                if (raw === null) return undefined;
+                var u = _resolveElementHref(this);
+                return u ? u.port : '';
             },
             set port(val) { this._customPort = val; },
             get protocol() {
                 if (this._customProtocol !== undefined) return this._customProtocol;
-                var tag = (this.tagName || '').toLowerCase();
-                if (tag === 'a' || tag === 'area') {
-                    var raw = this.getAttribute ? (this.getAttribute('href') || '') : '';
-                    var base = (typeof window !== 'undefined' && window.location && window.location.href) ? window.location.href : 'https://www.youtube.com/';
-                    try { return (new URL(raw, base)).protocol; } catch(e) { return 'https:'; }
-                }
-                return undefined;
+                var raw = _anchorHrefRaw(this);
+                if (raw === null) return undefined;
+                var u = _resolveElementHref(this);
+                return u ? u.protocol : '';
             },
             set protocol(val) { this._customProtocol = val; },
             get origin() {
                 if (this._customOrigin !== undefined) return this._customOrigin;
-                var tag = (this.tagName || '').toLowerCase();
-                if (tag === 'a' || tag === 'area') {
-                    var raw = this.getAttribute ? (this.getAttribute('href') || '') : '';
-                    var base = (typeof window !== 'undefined' && window.location && window.location.href) ? window.location.href : 'https://www.youtube.com/';
-                    try { return (new URL(raw, base)).origin; } catch(e) { return ''; }
-                }
-                return undefined;
+                var raw = _anchorHrefRaw(this);
+                if (raw === null) return undefined;
+                var u = _resolveElementHref(this);
+                return u ? u.origin : '';
             },
             set origin(val) { this._customOrigin = val; },
             // ── Form control surface ──
@@ -573,7 +588,7 @@
                     var rname = this.name || this.getAttribute("name");
                     if (rname) {
                         var formOwner = this.form || (this.closest && this.closest("form"));
-                        var root = this.ownerDocument || globalThis.document;
+                        var root = (this.getRootNode ? this.getRootNode() : null) || this.ownerDocument || globalThis.document;
                         if (root && root.querySelectorAll) {
                             var candidates = root.querySelectorAll('input[type="radio"], input[type="RADIO"]');
                             for (var i = 0; i < candidates.length; i++) {
@@ -588,7 +603,6 @@
                         }
                     }
                 }
-                this.dispatchEvent({ type: 'change' });
             },
             get indeterminate() { return this.getAttribute("data-mango-indeterminate") === "true"; },
             set indeterminate(val) { this.setAttribute("data-mango-indeterminate", val ? "true" : "false"); },

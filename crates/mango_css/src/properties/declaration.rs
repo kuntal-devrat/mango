@@ -101,7 +101,9 @@ impl Declaration {
                 | "flex"
                 | "flex-flow"
                 | "gap"
+                | "grid-gap"
                 | "border-radius"
+                | "corner-shape"
                 | "overflow"
                 | "overflow-inline"
                 | "overflow-block"
@@ -114,6 +116,7 @@ impl Declaration {
                 | "grid-row"
                 | "grid-area"
                 | "grid-template"
+                | "grid"
                 | "place-items"
                 | "place-content"
                 | "place-self"
@@ -282,9 +285,10 @@ impl Declaration {
 
             "flex" => expand_flex_shorthand(&self.value, important),
             "flex-flow" => expand_flex_flow_shorthand(&self.value, important),
-            "gap" => expand_gap_shorthand(&self.value, important),
+            "gap" | "grid-gap" => expand_gap_shorthand(&self.value, important),
 
             "border-radius" => expand_border_radius_shorthand(&self.value, important),
+            "corner-shape" => expand_corner_shape_shorthand(&self.value, important),
             "overflow" => expand_overflow_shorthand(&self.value, important),
             "list-style" => expand_list_style_shorthand(&self.value, important),
             "outline" => expand_outline_shorthand(&self.value, important),
@@ -294,7 +298,7 @@ impl Declaration {
             "grid-column" => expand_grid_placement_shorthand("grid-column", &self.value, important),
             "grid-row" => expand_grid_placement_shorthand("grid-row", &self.value, important),
             "grid-area" => expand_grid_area_shorthand(&self.value, important),
-            "grid-template" => expand_grid_template_shorthand(&self.value, important),
+            "grid-template" | "grid" => expand_grid_template_shorthand(&self.value, important),
             "place-items" => {
                 expand_place_shorthand("align-items", "justify-items", &self.value, important)
             }
@@ -339,6 +343,8 @@ const ALL_SHORTHAND_LONGHANDS: &[&str] = &[
     "background-repeat",
     "background-size",
     "background-position",
+    "background-position-x",
+    "background-position-y",
     "background-attachment",
     "background-clip",
     "font-size",
@@ -406,6 +412,12 @@ const ALL_SHORTHAND_LONGHANDS: &[&str] = &[
     "border-top-right-radius",
     "border-bottom-right-radius",
     "border-bottom-left-radius",
+    "corner-top-left-shape",
+    "corner-top-right-shape",
+    "corner-bottom-right-shape",
+    "corner-bottom-left-shape",
+    "border-shape",
+    "box-decoration-break",
     "overflow-x",
     "overflow-y",
     "box-shadow",
@@ -442,6 +454,7 @@ const ALL_SHORTHAND_LONGHANDS: &[&str] = &[
     "scrollbar-width",
     "scrollbar-color",
     "transform",
+    "translate",
     "filter",
     "backdrop-filter",
     "quotes",

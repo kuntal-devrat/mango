@@ -411,7 +411,85 @@ fn test_composited_animation_detection() {
         duration_ms: 500.0,
         ..Default::default()
     }];
-    state.transitions.retarget(NodeId::from_raw(2), &old_layout, &new_layout);
+    state
+        .transitions
+        .retarget(NodeId::from_raw(2), &old_layout, &new_layout);
     assert!(!state.transitions.is_composited_only());
     assert!(!state.is_composited_only());
+}
+
+#[test]
+fn test_single_from_keyframe_animation_both_fill() {
+    use crate::cascade::{Origin, RuleIndex};
+    use crate::computed::compute_style_with_index;
+    use mango_html::parse_html;
+
+    fn walk(
+        doc: &mango_html::Document,
+        id: NodeId,
+        style_text: &mut String,
+        p_id: &mut Option<NodeId>,
+    ) {
+        if let Some(node) = doc.get(id)
+            && let mango_html::dom::NodeData::Element(el) = &node.data
+        {
+            if el.tag_name.eq_ignore_ascii_case("style") {
+                style_text.push_str(&doc.text_content(id));
+            } else if el.tag_name.eq_ignore_ascii_case("p") {
+                *p_id = Some(id);
+            }
+        }
+        for child in doc.children(id) {
+            walk(doc, child.id, style_text, p_id);
+        }
+    }
+
+    let html = r#"
+        <!doctype html>
+        <style>
+          .text {
+            background-color: DeepPink;
+            background-clip: text;
+            color: transparent;
+          }
+          .text p {
+            animation: fade-in 0.1s both;
+          }
+          @keyframes fade-in {
+            from { opacity: 0; }
+          }
+        </style>
+        <div class="text"><p>Text</p></div>
+    "#;
+    let doc = parse_html(html);
+    let mut p_id = None;
+    let mut style_text = String::new();
+    walk(&doc, doc.root(), &mut style_text, &mut p_id);
+    let p_id = p_id.unwrap();
+    let sheet = parse_stylesheet(&style_text);
+    let mut order = 0;
+    let index = RuleIndex::from_stylesheets(&[&sheet], Origin::Author, &mut order);
+    let p_style = compute_style_with_index(p_id, &doc, &index, None);
+    assert!(
+        !p_style.animations().is_empty(),
+        "p must parse animation shorthand: {:?}",
+        p_style.animations()
+    );
+    assert!(
+        (p_style.opacity - 0.0).abs() < 1e-4,
+        "initial opacity should be 0, got {}",
+        p_style.opacity
+    );
+
+    let mut state = AnimationState::new();
+    state.load_keyframes(std::iter::once(&sheet));
+    assert!(state.sync_animations(p_id, &p_style));
+    state.advance(120.0);
+    let mut finished_style = p_style.clone();
+    state.animations.apply(p_id, &mut finished_style);
+    assert!(
+        (finished_style.opacity - 1.0).abs() < 1e-4,
+        "finished opacity should be 1.0, got {}",
+        finished_style.opacity
+    );
 }

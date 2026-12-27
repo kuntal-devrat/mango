@@ -188,11 +188,12 @@
                 if (uOffset + uCount > str.length) {
                     uCount = str.length - uOffset;
                 }
+                if (typeof _adjustRangesForReplaceData === 'function') {
+                    _adjustRangesForReplaceData(this, uOffset, uCount);
+                }
                 var strData = String(data);
                 this.data = str.substring(0, uOffset) + strData + str.substring(uOffset + uCount);
             },
-            get htmlFor() { return this.getAttribute('for') || ''; },
-            set htmlFor(val) { this.setAttribute('for', String(val)); },
             get httpEquiv() { return this.getAttribute('http-equiv') || ''; },
             set httpEquiv(val) { this.setAttribute('http-equiv', String(val)); },
             get data() {
@@ -357,19 +358,10 @@
                     var sr = _wrapElement(srId);
                     sr.mode = mode || 'open';
                     sr.host = this;
-                    sr._adoptedStyleSheets = [];
-                    Object.defineProperty(sr, 'adoptedStyleSheets', {
-                        get: function() { return this._adoptedStyleSheets; },
-                        set: function(sheets) {
-                            if (typeof globalThis._setAdoptedForTarget === 'function') {
-                                globalThis._setAdoptedForTarget(this, sheets);
-                            } else {
-                                this._adoptedStyleSheets = sheets.slice();
-                            }
-                        },
-                        configurable: true,
-                        enumerable: true
-                    });
+                    sr._adoptedStyleSheets = sr._adoptedStyleSheets || [];
+                    if (typeof globalThis.ShadowRoot === 'function' && globalThis.ShadowRoot.prototype && !(sr instanceof globalThis.ShadowRoot)) {
+                        Object.setPrototypeOf(sr, globalThis.ShadowRoot.prototype);
+                    }
                     this._shadowRootInstance = sr;
                     this._shadowRoot = sr;
                     return (mode === 'open') ? sr : null;
@@ -393,7 +385,7 @@
                 }
                 var srId = _attachShadow(this._nodeId, mode);
                 var sr = (srId !== null && srId !== undefined) ? _wrapElement(srId) : _wrapElement(_createFragment());
-                if (typeof globalThis.ShadowRoot === 'function' && globalThis.ShadowRoot.prototype) {
+                if (typeof globalThis.ShadowRoot === 'function' && globalThis.ShadowRoot.prototype && !(sr instanceof globalThis.ShadowRoot)) {
                     Object.setPrototypeOf(sr, globalThis.ShadowRoot.prototype);
                 }
                 sr.mode = mode;
@@ -573,6 +565,9 @@
                 };
             },
             getAnimations: function() {
+                if (typeof globalThis._getElementAnimations === 'function') {
+                    return globalThis._getElementAnimations(this);
+                }
                 return (this._animations || []).filter(function(a) { return a.playState !== 'idle'; });
             },
             matchContainer: function(input) {

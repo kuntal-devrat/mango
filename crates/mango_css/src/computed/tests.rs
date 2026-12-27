@@ -238,6 +238,55 @@ fn test_background_shorthand_expansion() {
         Some("/static/images/wiki.png")
     );
     assert_eq!(div_style.background_repeat, BackgroundRepeat::NoRepeat);
+    assert_eq!(
+        div_style.background_origin,
+        crate::values::BackgroundOrigin::PaddingBox
+    );
+    assert_eq!(
+        div_style.background_clip,
+        crate::values::BackgroundClip::BorderBox
+    );
+}
+
+#[test]
+fn test_background_origin_and_clip_shorthand() {
+    let html = r#"
+        <div id="d1" style="background: url('bg.png') content-box;"></div>
+        <div id="d2" style="background: url('bg.png') content-box border-box;"></div>
+        <div id="d3" style="background-origin: content-box; background-clip: padding-box;"></div>
+    "#;
+    let doc = parse_html(html);
+    let root = doc.root();
+    let d1 = doc.find_element_by_id(root, "d1").unwrap();
+    let d2 = doc.find_element_by_id(root, "d2").unwrap();
+    let d3 = doc.find_element_by_id(root, "d3").unwrap();
+
+    let s1 = compute_style(d1, &doc, &[], None);
+    assert_eq!(
+        s1.background_origin,
+        crate::values::BackgroundOrigin::ContentBox
+    );
+    assert_eq!(
+        s1.background_clip,
+        crate::values::BackgroundClip::ContentBox
+    );
+
+    let s2 = compute_style(d2, &doc, &[], None);
+    assert_eq!(
+        s2.background_origin,
+        crate::values::BackgroundOrigin::ContentBox
+    );
+    assert_eq!(s2.background_clip, crate::values::BackgroundClip::BorderBox);
+
+    let s3 = compute_style(d3, &doc, &[], None);
+    assert_eq!(
+        s3.background_origin,
+        crate::values::BackgroundOrigin::ContentBox
+    );
+    assert_eq!(
+        s3.background_clip,
+        crate::values::BackgroundClip::PaddingBox
+    );
 }
 
 #[test]
@@ -480,4 +529,27 @@ fn test_var_fallback_invalid_at_computed_value_time() {
     let p_style = compute_style(p_id, &doc, &[], Some(&div_style));
     // color is inherited -> resolves as unset -> inherits parent's red
     assert_eq!(p_style.color, Color::RED);
+}
+
+#[test]
+fn test_line_height_unitless_calc_vs_length_calc() {
+    let html = r#"<div id="a" style="font-size: 12px; line-height: calc(1 / 0.75);"></div><div id="b" style="font-size: 12px; line-height: calc(10px + 6px);"></div>"#;
+    let doc = parse_html(html);
+    let root = doc.root();
+    let a_id = doc.find_element_by_id(root, "a").unwrap();
+    let b_id = doc.find_element_by_id(root, "b").unwrap();
+
+    let a_style = compute_style(a_id, &doc, &[], None);
+    let b_style = compute_style(b_id, &doc, &[], None);
+
+    assert!(
+        (a_style.line_height.unwrap() - 16.0).abs() < 0.01,
+        "unitless calc(1 / 0.75) * 12px should be 16px, got {:?}",
+        a_style.line_height
+    );
+    assert!(
+        (b_style.line_height.unwrap() - 16.0).abs() < 0.01,
+        "length calc(10px + 6px) should be 16px, got {:?}",
+        b_style.line_height
+    );
 }

@@ -63,7 +63,7 @@ const CANDIDATES: &[(&str, &str)] = &[
     ("background-size", "cover"),
     ("background-attachment", "fixed"),
     ("background-clip", "content-box"),
-    ("background-origin", "padding-box"),
+    ("background-origin", "content-box"),
     ("opacity-bg", "0.5"),
     // --- Font / text ---
     ("font-family", "Comic Sans MS"),

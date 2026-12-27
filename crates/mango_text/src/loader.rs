@@ -71,11 +71,13 @@ pub(crate) const DEFAULT_FALLBACK_FONTS: &[&str] = &[
     "Symbola.ttf",
 ];
 
-static SYSTEM_FONT_CACHE: std::sync::OnceLock<
-    std::sync::RwLock<std::collections::HashMap<String, Option<std::sync::Arc<[u8]>>>>,
-> = std::sync::OnceLock::new();
+type FontBytesCacheMap = std::collections::HashMap<String, Option<std::sync::Arc<[u8]>>>;
 
-fn system_font_cache() -> &'static std::sync::RwLock<std::collections::HashMap<String, Option<std::sync::Arc<[u8]>>>> {
+static SYSTEM_FONT_CACHE: std::sync::OnceLock<std::sync::RwLock<FontBytesCacheMap>> =
+    std::sync::OnceLock::new();
+
+fn system_font_cache()
+-> &'static std::sync::RwLock<std::collections::HashMap<String, Option<std::sync::Arc<[u8]>>>> {
     SYSTEM_FONT_CACHE.get_or_init(|| std::sync::RwLock::new(std::collections::HashMap::new()))
 }
 
@@ -149,10 +151,10 @@ fn load_system_font_bytes_uncached(filename: &str) -> Option<Vec<u8>> {
 }
 
 pub(crate) fn load_system_font_bytes(filename: &str) -> Option<std::sync::Arc<[u8]>> {
-    if let Ok(cache) = system_font_cache().read() {
-        if let Some(entry) = cache.get(filename) {
-            return entry.clone();
-        }
+    if let Ok(cache) = system_font_cache().read()
+        && let Some(entry) = cache.get(filename)
+    {
+        return entry.clone();
     }
     let bytes = load_system_font_bytes_uncached(filename).map(std::sync::Arc::from);
     if let Ok(mut cache) = system_font_cache().write() {

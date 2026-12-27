@@ -165,6 +165,8 @@ pub struct BrowserChrome {
     pub(crate) anim_state: mango_css::AnimationState,
     /// High-resolution time origin for document animations and requestAnimationFrame timestamps.
     pub(crate) time_origin: std::time::Instant,
+    /// Last time `requestAnimationFrame` callbacks ran in interactive (`async_navigation`) mode.
+    pub(crate) last_raf_tick: Option<std::time::Instant>,
     /// Base (pre-animation) computed styles per DOM node, captured at layout time.
     pub(crate) style_snapshot: HashMap<u32, Arc<ComputedStyle>>,
     /// Shared cookie jar.
@@ -228,6 +230,9 @@ pub struct BrowserChrome {
     pub(crate) bookmarks_path: std::path::PathBuf,
     /// Active and completed downloads manager.
     pub downloads: downloads::DownloadManager,
+    /// Tracks whether a `Pressed` form/button handler already fired `"click"` so the
+    /// matching `Released` event does not toggle/activate the control a second time.
+    pub(crate) suppress_next_release_click: bool,
     /// Zen Browser vertical sidebar mode (expanded or compact/hidden).
     pub sidebar_expanded: bool,
     /// Zen Browser active workspace index (0: Default/Personal, 1: Work, 2: Dev).
@@ -333,6 +338,7 @@ impl BrowserChrome {
             drag_start_scroll_y: 0.0,
             anim_state: mango_css::AnimationState::new(),
             time_origin: std::time::Instant::now(),
+            last_raf_tick: None,
             style_snapshot: HashMap::new(),
             loader,
             nav_actor,
@@ -365,6 +371,7 @@ impl BrowserChrome {
             bookmarks,
             bookmarks_path,
             downloads,
+            suppress_next_release_click: false,
             sidebar_expanded: false,
             active_workspace: 0,
             workspaces: vec![
@@ -609,6 +616,36 @@ impl BrowserChrome {
                 self.root_box = Some(root);
             }
             if let Some(doc) = frame.doc_mirror {
+                if self.focused_control.is_none() && !self.address_focused {
+                    fn find_autofocus(
+                        doc: &mango_html::dom::Document,
+                        nid: mango_html::dom::NodeId,
+                    ) -> Option<mango_html::dom::NodeId> {
+                        if let Some(node) = doc.get(nid) {
+                            if let mango_html::dom::NodeData::Element(elem) = &node.data {
+                                let tag = elem.tag_name.to_ascii_lowercase();
+                                if (tag == "input"
+                                    || tag == "textarea"
+                                    || tag == "button"
+                                    || tag == "select")
+                                    && elem.get_attribute("autofocus").is_some()
+                                {
+                                    return Some(nid);
+                                }
+                            }
+                            for child in doc.children(nid) {
+                                if let Some(found) = find_autofocus(doc, child.id) {
+                                    return Some(found);
+                                }
+                            }
+                        }
+                        None
+                    }
+                    if let Some(af_id) = find_autofocus(&doc, doc.root()) {
+                        self.focused_control = Some(af_id);
+                        self.control_cursor_pos = 0;
+                    }
+                }
                 self.cached_document = Some(doc);
             }
             self.style_snapshot = frame.style_snapshot;

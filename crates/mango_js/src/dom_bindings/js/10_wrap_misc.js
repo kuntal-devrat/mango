@@ -64,7 +64,7 @@
                 }
                 var w = (r && typeof r[2] === 'number' && r[2] > 0) ? r[2] : 0;
                 var h = (r && typeof r[3] === 'number' && r[3] > 0) ? r[3] : 0;
-                if (w === 0 && h === 0) {
+                if (w === 0 && h === 0 && !(r && r.length >= 5 && r[4] === 1)) {
                     var isNone = (this.style && (this.style.display === 'none' || this.style.display === 'None'));
                     if (isNone) {
                         w = 0;
@@ -143,7 +143,7 @@
                 if (prev === this) return;
                 document.activeElement = this;
                 _setFocusState(this._nodeId, true);
-                if (prev && prev !== this) {
+                if (prev && prev !== this && prev !== document.body && prev !== document.documentElement) {
                     if (prev._nodeId) _setFocusState(prev._nodeId, false);
                     if (prev.dispatchEvent) {
                         var bEvt = (typeof globalThis.FocusEvent === 'function')
@@ -201,67 +201,6 @@
                 }
                 var notPrevented = this.dispatchEvent(evt);
                 if (notPrevented !== false && !evt.defaultPrevented) {
-                    var tag = (this.tagName || '').toLowerCase();
-                    if (tag === 'input') {
-                        var itype = (this.type || this.getAttribute('type') || 'text').toLowerCase();
-                        if (itype === 'checkbox') {
-                            this.checked = !this.checked;
-                            try {
-                                var ev = (typeof globalThis.Event === 'function') ? new globalThis.Event('change', { bubbles: true }) : { type: 'change', bubbles: true };
-                                this.dispatchEvent(ev);
-                            } catch(e) {}
-                        } else if (itype === 'radio') {
-                            if (!this.checked) {
-                                var rname = this.name || (this.getAttribute && this.getAttribute('name')) || '';
-                                if (rname) {
-                                    var scope = this.form || (this.closest ? this.closest('form') : null) || (this.ownerDocument || (typeof document !== 'undefined' ? document : null));
-                                    if (scope && typeof scope.querySelectorAll === 'function') {
-                                        try {
-                                            var radios = scope.querySelectorAll('input[type="radio"]');
-                                            for (var ri = 0; ri < radios.length; ri++) {
-                                                var other = radios[ri];
-                                                if (other !== this && (other.name === rname || (other.getAttribute && other.getAttribute('name') === rname))) {
-                                                    other.checked = false;
-                                                }
-                                            }
-                                        } catch(e) {}
-                                    }
-                                }
-                                this.checked = true;
-                                try {
-                                    var ev = (typeof globalThis.Event === 'function') ? new globalThis.Event('change', { bubbles: true }) : { type: 'change', bubbles: true };
-                                    this.dispatchEvent(ev);
-                                } catch(e) {}
-                            }
-                        } else if (itype === 'submit' || itype === 'image') {
-                            var f = this.form || this.closest('form');
-                            if (f) {
-                                if (typeof f.requestSubmit === 'function') {
-                                    try { f.requestSubmit(this); } catch(e) { if (typeof f.submit === 'function') f.submit(); }
-                                } else if (typeof f.submit === 'function') {
-                                    f.submit();
-                                }
-                            }
-                        } else if (itype === 'reset') {
-                            var f = this.form || this.closest('form');
-                            if (f && f.reset) f.reset();
-                        }
-                    } else if (tag === 'button') {
-                        var btype = (this.type || this.getAttribute('type') || 'submit').toLowerCase();
-                        if (btype === 'submit') {
-                            var f = this.form || this.closest('form');
-                            if (f) {
-                                if (typeof f.requestSubmit === 'function') {
-                                    try { f.requestSubmit(this); } catch(e) { if (typeof f.submit === 'function') f.submit(); }
-                                } else if (typeof f.submit === 'function') {
-                                    f.submit();
-                                }
-                            }
-                        } else if (btype === 'reset') {
-                            var f = this.form || this.closest('form');
-                            if (f && f.reset) f.reset();
-                        }
-                    }
                     if (this.popoverTargetElement) {
                         var targetEl = this.popoverTargetElement;
                         var act = this.popoverTargetAction;
@@ -326,8 +265,10 @@
                 return id !== null ? _wrapElement(id) : null;
             },
             get nextSibling() {
-                var id = (typeof _getNextSibling === 'function') ? _getNextSibling(this._nodeId) : null;
-                if (id !== null && id !== undefined && id !== -1) return _wrapElement(id);
+                if (this._nodeId !== undefined && typeof _getNextSibling === 'function') {
+                    var id = _getNextSibling(this._nodeId);
+                    return (id !== null && id !== undefined && id !== -1) ? _wrapElement(id) : null;
+                }
                 var p = this.parentNode || this._parentNode;
                 if (p) {
                     var k = p.childNodes || p._childNodes;
@@ -340,8 +281,10 @@
                 return null;
             },
             get previousSibling() {
-                var id = (typeof _getPreviousSibling === 'function') ? _getPreviousSibling(this._nodeId) : null;
-                if (id !== null && id !== undefined && id !== -1) return _wrapElement(id);
+                if (this._nodeId !== undefined && typeof _getPreviousSibling === 'function') {
+                    var id = _getPreviousSibling(this._nodeId);
+                    return (id !== null && id !== undefined && id !== -1) ? _wrapElement(id) : null;
+                }
                 var p = this.parentNode || this._parentNode;
                 if (p) {
                     var k = p.childNodes || p._childNodes;
@@ -440,7 +383,7 @@
                     bl = parseFloat(this._cachedComputedStyle.borderLeftWidth) || 0;
                     br = parseFloat(this._cachedComputedStyle.borderRightWidth) || 0;
                 }
-                if (bl === 0 && br === 0 && (this.className || this.id) && typeof window !== 'undefined' && window.getComputedStyle) {
+                if (bl === 0 && br === 0 && typeof window !== 'undefined' && window.getComputedStyle) {
                     var cs = window.getComputedStyle(this);
                     if (cs) {
                         bl = parseFloat(cs.borderLeftWidth) || 0;
@@ -451,27 +394,39 @@
                 if (!overflowY && this._cachedComputedStyle) {
                     overflowY = this._cachedComputedStyle.overflowY || this._cachedComputedStyle.overflow || '';
                 }
-                if (!overflowY && (this.className || this.id) && typeof window !== 'undefined' && window.getComputedStyle) {
+                if (!overflowY && typeof window !== 'undefined' && window.getComputedStyle) {
                     var cs = window.getComputedStyle(this);
                     if (cs) overflowY = cs.overflowY || cs.overflow || '';
                 }
-                var sbW = 0;
-                if (overflowY === 'scroll') {
-                    sbW = 6;
-                } else if (overflowY === 'auto') {
-                    var rect = this.getBoundingClientRect();
-                    var bt = (s && (parseFloat(s.borderTopWidth) || parseFloat(s.borderWidth) || parseFloat(s.border))) || 0;
-                    var bb = (s && (parseFloat(s.borderBottomWidth) || parseFloat(s.borderWidth) || parseFloat(s.border))) || 0;
-                    var padH = Math.max(0, rect.height - bt - bb);
-                    var maxChildBottom = 0;
-                    if (this.children && this.children.length > 0) {
-                        for (var i = 0; i < this.children.length; i++) {
-                            var cr = this.children[i].getBoundingClientRect();
-                            if (cr.bottom > maxChildBottom) maxChildBottom = cr.bottom;
-                        }
+                var csContain = '';
+                var csCv = '';
+                if (typeof window !== 'undefined' && window.getComputedStyle) {
+                    var cs2 = this._cachedComputedStyle || window.getComputedStyle(this);
+                    if (cs2) {
+                        csContain = cs2.contain || '';
+                        csCv = cs2.contentVisibility || '';
                     }
-                    if (maxChildBottom - (rect.top + bt) > padH) {
+                }
+                var isHorizContained = csCv === 'hidden' || csContain.indexOf('size') !== -1 || csContain === 'strict';
+                var sbW = 0;
+                if (!isHorizContained) {
+                    if (overflowY === 'scroll') {
                         sbW = 6;
+                    } else if (overflowY === 'auto') {
+                        var rect = this.getBoundingClientRect();
+                        var bt = (s && (parseFloat(s.borderTopWidth) || parseFloat(s.borderWidth) || parseFloat(s.border))) || 0;
+                        var bb = (s && (parseFloat(s.borderBottomWidth) || parseFloat(s.borderWidth) || parseFloat(s.border))) || 0;
+                        var padH = Math.max(0, rect.height - bt - bb);
+                        var maxChildBottom = 0;
+                        if (this.children && this.children.length > 0) {
+                            for (var i = 0; i < this.children.length; i++) {
+                                var cr = this.children[i].getBoundingClientRect();
+                                if (cr.bottom > maxChildBottom) maxChildBottom = cr.bottom;
+                            }
+                        }
+                        if (maxChildBottom - (rect.top + bt) > padH) {
+                            sbW = 6;
+                        }
                     }
                 }
                 return Math.max(0, Math.round(this.getBoundingClientRect().width - bl - br - sbW));
@@ -488,7 +443,7 @@
                     bt = parseFloat(this._cachedComputedStyle.borderTopWidth) || 0;
                     bb = parseFloat(this._cachedComputedStyle.borderBottomWidth) || 0;
                 }
-                if (bt === 0 && bb === 0 && (this.className || this.id) && typeof window !== 'undefined' && window.getComputedStyle) {
+                if (bt === 0 && bb === 0 && typeof window !== 'undefined' && window.getComputedStyle) {
                     var cs = window.getComputedStyle(this);
                     if (cs) {
                         bt = parseFloat(cs.borderTopWidth) || 0;
@@ -499,27 +454,39 @@
                 if (!overflowX && this._cachedComputedStyle) {
                     overflowX = this._cachedComputedStyle.overflowX || this._cachedComputedStyle.overflow || '';
                 }
-                if (!overflowX && (this.className || this.id) && typeof window !== 'undefined' && window.getComputedStyle) {
+                if (!overflowX && typeof window !== 'undefined' && window.getComputedStyle) {
                     var cs = window.getComputedStyle(this);
                     if (cs) overflowX = cs.overflowX || cs.overflow || '';
                 }
-                var sbH = 0;
-                if (overflowX === 'scroll') {
-                    sbH = 6;
-                } else if (overflowX === 'auto') {
-                    var rect = this.getBoundingClientRect();
-                    var bl = (s && (parseFloat(s.borderLeftWidth) || parseFloat(s.borderWidth) || parseFloat(s.border))) || 0;
-                    var br = (s && (parseFloat(s.borderRightWidth) || parseFloat(s.borderWidth) || parseFloat(s.border))) || 0;
-                    var padW = Math.max(0, rect.width - bl - br);
-                    var maxChildRight = 0;
-                    if (this.children && this.children.length > 0) {
-                        for (var i = 0; i < this.children.length; i++) {
-                            var cr = this.children[i].getBoundingClientRect();
-                            if (cr.right > maxChildRight) maxChildRight = cr.right;
-                        }
+                var csContain = '';
+                var csCv = '';
+                if (typeof window !== 'undefined' && window.getComputedStyle) {
+                    var cs2 = this._cachedComputedStyle || window.getComputedStyle(this);
+                    if (cs2) {
+                        csContain = cs2.contain || '';
+                        csCv = cs2.contentVisibility || '';
                     }
-                    if (maxChildRight - (rect.left + bl) > padW) {
+                }
+                var isVertContained = csCv === 'hidden' || csContain.indexOf('size') !== -1 || csContain === 'strict';
+                var sbH = 0;
+                if (!isVertContained) {
+                    if (overflowX === 'scroll') {
                         sbH = 6;
+                    } else if (overflowX === 'auto') {
+                        var rect = this.getBoundingClientRect();
+                        var bl = (s && (parseFloat(s.borderLeftWidth) || parseFloat(s.borderWidth) || parseFloat(s.border))) || 0;
+                        var br = (s && (parseFloat(s.borderRightWidth) || parseFloat(s.borderWidth) || parseFloat(s.border))) || 0;
+                        var padW = Math.max(0, rect.width - bl - br);
+                        var maxChildRight = 0;
+                        if (this.children && this.children.length > 0) {
+                            for (var i = 0; i < this.children.length; i++) {
+                                var cr = this.children[i].getBoundingClientRect();
+                                if (cr.right > maxChildRight) maxChildRight = cr.right;
+                            }
+                        }
+                        if (maxChildRight - (rect.left + bl) > padW) {
+                            sbH = 6;
+                        }
                     }
                 }
                 return Math.max(0, Math.round(this.getBoundingClientRect().height - bt - bb - sbH));
@@ -530,7 +497,7 @@
                 if (bt === 0 && this._cachedComputedStyle) {
                     bt = parseFloat(this._cachedComputedStyle.borderTopWidth) || 0;
                 }
-                if (bt === 0 && (this.className || this.id) && typeof window !== 'undefined' && window.getComputedStyle) {
+                if (bt === 0 && typeof window !== 'undefined' && window.getComputedStyle) {
                     var cs = window.getComputedStyle(this);
                     if (cs) bt = parseFloat(cs.borderTopWidth) || 0;
                 }
@@ -542,7 +509,7 @@
                 if (bl === 0 && this._cachedComputedStyle) {
                     bl = parseFloat(this._cachedComputedStyle.borderLeftWidth) || 0;
                 }
-                if (bl === 0 && (this.className || this.id) && typeof window !== 'undefined' && window.getComputedStyle) {
+                if (bl === 0 && typeof window !== 'undefined' && window.getComputedStyle) {
                     var cs = window.getComputedStyle(this);
                     if (cs) bl = parseFloat(cs.borderLeftWidth) || 0;
                 }
@@ -550,6 +517,10 @@
             },
             get scrollWidth() {
                 var cw = this.clientWidth;
+                if (typeof _getElementScrollSize === 'function' && this._nodeId !== undefined) {
+                    var ss = _getElementScrollSize(this._nodeId);
+                    if (ss && ss[0] > 0) return Math.max(cw, Math.round(ss[0]));
+                }
                 if (!this.children || this.children.length === 0) return cw;
                 var rect = this.getBoundingClientRect();
                 var s = this.style;
@@ -557,7 +528,7 @@
                 if (bl === 0 && this._cachedComputedStyle) {
                     bl = parseFloat(this._cachedComputedStyle.borderLeftWidth) || 0;
                 }
-                if (bl === 0 && (this.className || this.id) && typeof window !== 'undefined' && window.getComputedStyle) {
+                if (bl === 0 && typeof window !== 'undefined' && window.getComputedStyle) {
                     var cs = window.getComputedStyle(this);
                     if (cs) bl = parseFloat(cs.borderLeftWidth) || 0;
                 }
@@ -571,6 +542,10 @@
             },
             get scrollHeight() {
                 var ch = this.clientHeight;
+                if (typeof _getElementScrollSize === 'function' && this._nodeId !== undefined) {
+                    var ss = _getElementScrollSize(this._nodeId);
+                    if (ss && ss[1] > 0) return Math.max(ch, Math.round(ss[1]));
+                }
                 if (!this.children || this.children.length === 0) return ch;
                 var rect = this.getBoundingClientRect();
                 var s = this.style;
@@ -578,7 +553,7 @@
                 if (bt === 0 && this._cachedComputedStyle) {
                     bt = parseFloat(this._cachedComputedStyle.borderTopWidth) || 0;
                 }
-                if (bt === 0 && (this.className || this.id) && typeof window !== 'undefined' && window.getComputedStyle) {
+                if (bt === 0 && typeof window !== 'undefined' && window.getComputedStyle) {
                     var cs = window.getComputedStyle(this);
                     if (cs) bt = parseFloat(cs.borderTopWidth) || 0;
                 }
@@ -592,22 +567,77 @@
             },
             get scrollTop() { return this._scrollTop || 0; },
             set scrollTop(v) {
-                this._scrollTop = Math.max(0, Number(v) || 0);
-                if (this === document.body || this === document.documentElement) {
-                    if (typeof window !== 'undefined') window.scrollY = this._scrollTop;
+                var num = Number(v);
+                if (isNaN(num)) num = 0;
+                var prev = this._scrollTop || 0;
+                var isRoot = (typeof document !== 'undefined') && (this === document.body || this === document.documentElement || this === document.scrollingElement);
+                var ch = this.clientHeight || 0;
+                var sh = this.scrollHeight || 0;
+                var next = Math.max(0, num);
+                if (sh > ch && ch > 0) {
+                    var cs = (typeof getComputedStyle === 'function') ? getComputedStyle(this) : null;
+                    var ov = cs ? cs.overflowY : '';
+                    if (ov === 'auto' || ov === 'scroll' || isRoot) {
+                        next = Math.min(next, sh - ch);
+                    }
+                } else if (next > 0 && !isRoot) {
+                    var cs2 = (typeof getComputedStyle === 'function') ? getComputedStyle(this) : null;
+                    if (cs2 && (cs2.overflowY === 'auto' || cs2.overflowY === 'scroll') && sh <= ch) {
+                        next = 0;
+                    }
                 }
-                this.setAttribute('_mango_scroll_top', String(this._scrollTop));
+                this._scrollTop = next;
+                if (isRoot) {
+                    if (typeof window !== 'undefined') window.scrollY = next;
+                }
+                if (next !== prev) {
+                    this.setAttribute('_mango_scroll_top', String(next));
+                    if (typeof globalThis._scheduleScrollEvents === 'function') {
+                        globalThis._scheduleScrollEvents(this, isRoot, !!this._suppressScrollend);
+                    }
+                }
             },
             get scrollLeft() { return this._scrollLeft || 0; },
             set scrollLeft(v) {
-                this._scrollLeft = Number(v) || 0;
-                if (this === document.body || this === document.documentElement) {
-                    if (typeof window !== 'undefined') window.scrollX = this._scrollLeft;
+                var num = Number(v);
+                if (isNaN(num)) num = 0;
+                var prev = this._scrollLeft || 0;
+                var isRoot = (typeof document !== 'undefined') && (this === document.body || this === document.documentElement || this === document.scrollingElement);
+                var cw = this.clientWidth || 0;
+                var sw = this.scrollWidth || 0;
+                var next = num;
+                if (next < 0) {
+                    var csDir = (typeof getComputedStyle === 'function') ? getComputedStyle(this) : null;
+                    if (!csDir || csDir.direction !== 'rtl') next = 0;
                 }
-                this.setAttribute('_mango_scroll_left', String(this._scrollLeft));
+                if (sw > cw && cw > 0 && next > 0) {
+                    var cs = (typeof getComputedStyle === 'function') ? getComputedStyle(this) : null;
+                    var ov = cs ? cs.overflowX : '';
+                    if (ov === 'auto' || ov === 'scroll' || isRoot) {
+                        next = Math.min(next, sw - cw);
+                    }
+                } else if (next > 0 && !isRoot) {
+                    var cs2 = (typeof getComputedStyle === 'function') ? getComputedStyle(this) : null;
+                    if (cs2 && (cs2.overflowX === 'auto' || cs2.overflowX === 'scroll') && sw <= cw) {
+                        next = 0;
+                    }
+                }
+                this._scrollLeft = next;
+                if (isRoot) {
+                    if (typeof window !== 'undefined') window.scrollX = next;
+                }
+                if (next !== prev) {
+                    this.setAttribute('_mango_scroll_left', String(next));
+                    if (typeof globalThis._scheduleScrollEvents === 'function') {
+                        globalThis._scheduleScrollEvents(this, isRoot, !!this._suppressScrollend);
+                    }
+                }
             },
             scrollTo: function(x, y) {
                 if (typeof x === 'object' && x !== null) {
+                    if (x.behavior === 'smooth' && globalThis.Element && globalThis.Element.prototype && globalThis.Element.prototype.scrollTo) {
+                        return globalThis.Element.prototype.scrollTo.call(this, x, y);
+                    }
                     if (x.left !== undefined) this.scrollLeft = x.left;
                     if (x.top !== undefined) this.scrollTop = x.top;
                 } else {
@@ -617,6 +647,9 @@
             },
             scrollBy: function(x, y) {
                 if (typeof x === 'object' && x !== null) {
+                    if (x.behavior === 'smooth' && globalThis.Element && globalThis.Element.prototype && globalThis.Element.prototype.scrollBy) {
+                        return globalThis.Element.prototype.scrollBy.call(this, x, y);
+                    }
                     if (x.left !== undefined) this.scrollLeft += x.left;
                     if (x.top !== undefined) this.scrollTop += x.top;
                 } else {
@@ -628,7 +661,17 @@
                 this.scrollTo(x, y);
             },
             scrollIntoView: function(options) {
-                var rect = this.getBoundingClientRect();
+                var rect = null;
+                var csPos = (typeof getComputedStyle === 'function') ? getComputedStyle(this).position : (this.style ? this.style.position : '');
+                if (csPos === 'sticky' && this.style) {
+                    var prevInlinePos = this.style.position;
+                    this.style.position = 'static';
+                    rect = this.getBoundingClientRect();
+                    if (prevInlinePos) this.style.position = prevInlinePos;
+                    else this.style.removeProperty('position');
+                } else {
+                    rect = this.getBoundingClientRect();
+                }
                 var block = 'start';
                 var inline = 'nearest';
                 var behavior = 'auto';
@@ -678,6 +721,12 @@
                 }
             },
             cloneNode: function(deep) {
+                if (this.nodeType === 4 && typeof globalThis._makeCDATASectionNode === 'function') {
+                    var cdataDoc = this.ownerDocument || (typeof document !== 'undefined' ? document : null);
+                    if (cdataDoc) {
+                        return globalThis._makeCDATASectionNode(cdataDoc, (this.data !== undefined ? this.data : this.nodeValue) || '');
+                    }
+                }
                 var cloneId = _cloneNode(this._nodeId, !!deep);
                 var cloned = _wrapElement(cloneId);
                 if (cloned) {
@@ -920,6 +969,14 @@
                 }
             },
             dispatchEvent: function(evt) {
+                if (arguments.length === 0 || !evt || typeof evt !== 'object') {
+                    throw new TypeError("Failed to execute 'dispatchEvent' on 'EventTarget': 1 argument required, but only 0 present.");
+                }
+                if (evt._dispatchFlag || evt._initialized === false) {
+                    var DOMEx = (typeof globalThis !== 'undefined' && globalThis.DOMException) || Error;
+                    throw new DOMEx("The event is already being dispatched or is uninitialized.", "InvalidStateError");
+                }
+                evt._isTrusted = false;
                 return _dispatchDOMEvent(this, evt);
             }
         };
@@ -933,6 +990,9 @@
         }
         _storeWrapper(nodeId, el);
         _ensureWrapperPrototype(el);
+        if (typeof _registerWrapperProto === 'function') {
+            _registerWrapperProto(nodeId, el);
+        }
         return el;
     }
 

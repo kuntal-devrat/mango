@@ -22,11 +22,18 @@ Thumbs.db
 cookies.txt
 *.tmp
 *.dump
+perf.data*
+*.profraw
 
 # Local test outputs (keep assets/screenshots checked in)
 test_output/
 *.diff.png
 diffs/
+/*.png
+!assets/**/*.png
+*.json.report
+wpt*.json
+wpt-report*.json
 
 # Python cache
 __pycache__/

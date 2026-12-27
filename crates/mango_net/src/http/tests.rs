@@ -104,6 +104,14 @@ fn test_multi_value_header_rfc9110_concatenation() {
 }
 
 #[test]
+fn test_read_body_streaming_abort_returns_err() {
+    let fake_data = vec![42u8; 70000];
+    let body = ureq::Body::builder().data(fake_data);
+    let res = read_body_streaming(body, |_chunk| false);
+    assert!(res.is_err(), "aborted stream must return Err, not Ok");
+}
+
+#[test]
 fn test_options_request_method() {
     use std::io::{Read, Write};
     use std::net::TcpListener;

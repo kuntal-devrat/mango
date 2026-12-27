@@ -20,6 +20,8 @@ pub struct Dimensions {
     pub direction: Direction,
     /// Whether the containing block's height is indefinite for resolving percentage heights.
     pub height_indefinite: bool,
+    /// True during table layout's initial row-sizing pass (unresolvable `%` height on scrollable children -> 0px).
+    pub in_table_first_pass: bool,
 }
 
 impl Default for Dimensions {
@@ -37,6 +39,7 @@ impl Dimensions {
         writing_mode: WritingMode::HorizontalTb,
         direction: Direction::Ltr,
         height_indefinite: false,
+        in_table_first_pass: false,
     };
 
     #[inline]
@@ -49,6 +52,7 @@ impl Dimensions {
             writing_mode: WritingMode::HorizontalTb,
             direction: Direction::Ltr,
             height_indefinite: false,
+            in_table_first_pass: false,
         }
     }
 
@@ -68,6 +72,7 @@ impl Dimensions {
             writing_mode: WritingMode::HorizontalTb,
             direction: Direction::Ltr,
             height_indefinite: false,
+            in_table_first_pass: false,
         }
     }
 
@@ -175,6 +180,7 @@ impl Dimensions {
             writing_mode: WritingMode::HorizontalTb,
             direction: Direction::Ltr,
             height_indefinite: false,
+            in_table_first_pass: false,
         }
     }
 

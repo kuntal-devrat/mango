@@ -8,14 +8,15 @@ use mango_core::Color;
 
 use crate::values::{
     AlignContent, AlignItems, AlignSelf, Animation, BackgroundRepeat, BackgroundSize, BlendMode,
-    BorderCollapse, BorderStyle, BoxShadow, BreakInside, CaptionSide, ClipPath, ClipRect,
-    ColumnSpan, Contain, ContainerType, ContentItem, ContentVisibility, CounterAction,
-    FilterFunction, FlexDirection, FlexWrap, FontDisplay, FontFeatureSettings,
-    FontVariationSettings, Gradient, GridAutoFlow, GridPlacement, GridTrackSize, Hyphens,
-    Isolation, JustifyContent, JustifyItems, JustifySelf, Length, LineClamp, MaskComposite,
-    MaskMode, ObjectFit, OverflowWrap, Resize, ScrollBehavior, ScrollTimelineAxis, ScrollbarWidth,
-    TableLayout, TextDecorationStyle, TextDecorationThickness, TextEmphasisStyle, TextShadow,
-    TextWrap, Transform, Transition, WordBreak,
+    BorderCollapse, BorderShape, BorderStyle, BoxDecorationBreak, BoxShadow, BreakInside,
+    CaptionSide, ClipPath, ClipRect, ColumnSpan, Contain, ContainerType, ContentItem,
+    ContentVisibility, CornerShape, CounterAction, FilterFunction, FlexDirection, FlexWrap,
+    FontDisplay, FontFeatureSettings, FontVariationSettings, FrameSizing, GeometryBox, Gradient,
+    GridAutoFlow, GridPlacement, GridTrackSize, Hyphens, Isolation, JustifyContent, JustifyItems,
+    JustifySelf, Length, LineClamp, MaskComposite, MaskMode, ObjectFit, OverflowWrap, Resize,
+    ScrollBehavior, ScrollTimelineAxis, ScrollbarWidth, TableLayout, TextDecorationStyle,
+    TextDecorationThickness, TextEmphasisStyle, TextShadow, TextWrap, Transform, Transition,
+    WordBreak,
 };
 
 /// Seldom-used box styling: shadows, filters, clip-paths, transforms, masks, object-fit.
@@ -33,9 +34,14 @@ pub struct RareBoxStyle {
     pub filter: Vec<FilterFunction>,
     pub backdrop_filter: Vec<FilterFunction>,
     pub clip_path: ClipPath,
+    pub clip_path_box: GeometryBox,
     pub clip: ClipRect,
+    pub corner_shape: [CornerShape; 4],
+    pub border_shape: Option<BorderShape>,
+    pub box_decoration_break: BoxDecorationBreak,
     pub mix_blend_mode: BlendMode,
     pub background_blend_mode: BlendMode,
+    pub background_blend_modes: Vec<BlendMode>,
     pub background_gradient: Option<Gradient>,
     pub transform: Transform,
     pub transform_origin_x: Length,
@@ -62,9 +68,14 @@ impl Default for RareBoxStyle {
             filter: Vec::new(),
             backdrop_filter: Vec::new(),
             clip_path: ClipPath::None,
+            clip_path_box: GeometryBox::BorderBox,
             clip: ClipRect::Auto,
+            corner_shape: [CornerShape::Round; 4],
+            border_shape: None,
+            box_decoration_break: BoxDecorationBreak::Slice,
             mix_blend_mode: BlendMode::Normal,
             background_blend_mode: BlendMode::Normal,
+            background_blend_modes: Vec::new(),
             background_gradient: None,
             transform: Transform::default(),
             transform_origin_x: Length::Percent(50.0),
@@ -95,6 +106,8 @@ pub struct RareFlexStyle {
     pub flex_basis: Length,
     pub row_gap: Length,
     pub column_gap: Length,
+    pub has_explicit_row_gap: bool,
+    pub has_explicit_column_gap: bool,
     pub order: i32,
 }
 
@@ -115,6 +128,8 @@ impl Default for RareFlexStyle {
             flex_basis: Length::Auto,
             row_gap: Length::Px(0.0),
             column_gap: Length::Px(0.0),
+            has_explicit_row_gap: false,
+            has_explicit_column_gap: false,
             order: 0,
         }
     }
@@ -128,11 +143,14 @@ pub struct RareGridStyle {
     pub grid_template_areas: Vec<Vec<String>>,
     pub grid_column_lines: Vec<(String, usize)>,
     pub grid_row_lines: Vec<(String, usize)>,
+    pub grid_auto_columns: Vec<GridTrackSize>,
+    pub grid_auto_rows: Vec<GridTrackSize>,
     pub grid_auto_flow: GridAutoFlow,
     pub grid_column_start: GridPlacement,
     pub grid_column_end: GridPlacement,
     pub grid_row_start: GridPlacement,
     pub grid_row_end: GridPlacement,
+    pub fit_tolerance: Length,
 }
 
 impl Default for RareGridStyle {
@@ -143,18 +161,20 @@ impl Default for RareGridStyle {
             grid_template_areas: Vec::new(),
             grid_column_lines: Vec::new(),
             grid_row_lines: Vec::new(),
+            grid_auto_columns: Vec::new(),
+            grid_auto_rows: Vec::new(),
             grid_auto_flow: GridAutoFlow::Row,
             grid_column_start: GridPlacement::Auto,
             grid_column_end: GridPlacement::Auto,
             grid_row_start: GridPlacement::Auto,
             grid_row_end: GridPlacement::Auto,
+            fit_tolerance: Length::Em(1.0),
         }
     }
 }
 
 /// CSS Animations and Transitions styling.
-#[derive(Debug, Clone, PartialEq)]
-#[derive(Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct RareAnimStyle {
     pub transitions: Vec<Transition>,
     pub animations: Vec<Animation>,
@@ -162,7 +182,6 @@ pub struct RareAnimStyle {
     pub will_change_properties: Vec<String>,
     pub animation_timeline: Option<String>,
 }
-
 
 /// Seldom-used text/typography and generated content styling.
 #[derive(Debug, Clone, PartialEq)]
@@ -246,7 +265,10 @@ pub struct RareLayoutStyle {
     pub contain: Contain,
     pub contain_intrinsic_width: Option<Length>,
     pub contain_intrinsic_height: Option<Length>,
+    pub contain_intrinsic_width_auto: bool,
+    pub contain_intrinsic_height_auto: bool,
     pub content_visibility: ContentVisibility,
+    pub frame_sizing: FrameSizing,
     pub resize: Resize,
     pub scrollbar_width: ScrollbarWidth,
     pub scrollbar_color: Option<(Color, Color)>,
@@ -290,7 +312,10 @@ impl Default for RareLayoutStyle {
             contain: Contain::None,
             contain_intrinsic_width: None,
             contain_intrinsic_height: None,
+            contain_intrinsic_width_auto: false,
+            contain_intrinsic_height_auto: false,
             content_visibility: ContentVisibility::Visible,
+            frame_sizing: FrameSizing::Auto,
             resize: Resize::None,
             scrollbar_width: ScrollbarWidth::Auto,
             scrollbar_color: None,

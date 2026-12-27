@@ -43,13 +43,19 @@ pub(crate) fn expand_border_sides(
                 width = Some(Value::Length(Length::Px(0.0)));
             }
             Value::Keyword(k) => match k.to_ascii_lowercase().as_str() {
-                "none" | "hidden" => {
+                "none" => {
                     style = Some(Value::BorderStyle(BorderStyle::None));
                     width = Some(Value::Length(Length::Px(0.0)));
                 }
-                "solid" | "groove" | "ridge" | "inset" | "outset" => {
-                    style = Some(Value::BorderStyle(BorderStyle::Solid));
+                "hidden" => {
+                    style = Some(Value::BorderStyle(BorderStyle::Hidden));
+                    width = Some(Value::Length(Length::Px(0.0)));
                 }
+                "solid" => style = Some(Value::BorderStyle(BorderStyle::Solid)),
+                "groove" => style = Some(Value::BorderStyle(BorderStyle::Groove)),
+                "ridge" => style = Some(Value::BorderStyle(BorderStyle::Ridge)),
+                "inset" => style = Some(Value::BorderStyle(BorderStyle::Inset)),
+                "outset" => style = Some(Value::BorderStyle(BorderStyle::Outset)),
                 "dashed" => style = Some(Value::BorderStyle(BorderStyle::Dashed)),
                 "dotted" => style = Some(Value::BorderStyle(BorderStyle::Dotted)),
                 "double" => style = Some(Value::BorderStyle(BorderStyle::Double)),
@@ -215,13 +221,19 @@ pub(crate) fn expand_outline_shorthand(value: &Value, important: bool) -> Vec<De
                 width = Some(Value::Length(Length::Px(0.0)));
             }
             Value::Keyword(k) => match k.to_ascii_lowercase().as_str() {
-                "none" | "hidden" => {
+                "none" => {
                     style = Some(Value::BorderStyle(BorderStyle::None));
                     width = Some(Value::Length(Length::Px(0.0)));
                 }
-                "solid" | "groove" | "ridge" | "inset" | "outset" => {
-                    style = Some(Value::BorderStyle(BorderStyle::Solid));
+                "hidden" => {
+                    style = Some(Value::BorderStyle(BorderStyle::Hidden));
+                    width = Some(Value::Length(Length::Px(0.0)));
                 }
+                "solid" => style = Some(Value::BorderStyle(BorderStyle::Solid)),
+                "groove" => style = Some(Value::BorderStyle(BorderStyle::Groove)),
+                "ridge" => style = Some(Value::BorderStyle(BorderStyle::Ridge)),
+                "inset" => style = Some(Value::BorderStyle(BorderStyle::Inset)),
+                "outset" => style = Some(Value::BorderStyle(BorderStyle::Outset)),
                 "dashed" => style = Some(Value::BorderStyle(BorderStyle::Dashed)),
                 "dotted" => style = Some(Value::BorderStyle(BorderStyle::Dotted)),
                 "double" => style = Some(Value::BorderStyle(BorderStyle::Double)),

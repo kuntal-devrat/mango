@@ -221,7 +221,13 @@ pub fn decompress_zstd(data: &[u8]) -> Result<Vec<u8>, NetworkError> {
                 data[cursor + 2],
                 data[cursor + 3],
             ]) as usize;
-            cursor += 4 + frame_size;
+            cursor = cursor
+                .checked_add(4)
+                .and_then(|c| c.checked_add(frame_size))
+                .ok_or_else(|| NetworkError::Other("zstd skippable frame overflow".to_string()))?;
+            if cursor > data.len() {
+                break;
+            }
             continue;
         }
 
@@ -295,11 +301,14 @@ pub fn decompress_zstd(data: &[u8]) -> Result<Vec<u8>, NetworkError> {
             match block_type {
                 0 => {
                     // Raw block
-                    if cursor + block_size > data.len() {
+                    let end = cursor
+                        .checked_add(block_size)
+                        .ok_or_else(|| NetworkError::Other("zstd raw block overflow".to_string()))?;
+                    if end > data.len() {
                         return Err(NetworkError::Other("Truncated zstd raw block".to_string()));
                     }
-                    output.extend_from_slice(&data[cursor..cursor + block_size]);
-                    cursor += block_size;
+                    output.extend_from_slice(&data[cursor..end]);
+                    cursor = end;
                 }
                 1 => {
                     // RLE block
@@ -311,10 +320,9 @@ pub fn decompress_zstd(data: &[u8]) -> Result<Vec<u8>, NetworkError> {
                     output.resize(output.len() + block_size, byte);
                 }
                 2 => {
-                    // Compressed block - fallback to payload copy if raw stream wrapper
-                    let end = (cursor + block_size).min(data.len());
-                    output.extend_from_slice(&data[cursor..end]);
-                    cursor = end;
+                    return Err(NetworkError::Other(
+                        "Unsupported zstd compressed block".to_string(),
+                    ));
                 }
                 _ => {
                     // Reserved block type
@@ -452,11 +460,17 @@ impl ResourcePipeline {
     /// the first caller performs the fetch while the rest wait (bounded) for
     /// the cache entry instead of issuing duplicate network requests.
     pub async fn load(&self, url: &Url) -> Result<DecodedResource, NetworkError> {
-        let url_str = url.to_string();
+        let effective_url = crate::tls::maybe_upgrade_to_https(url).unwrap_or_else(|| url.clone());
+        let url_str = effective_url.to_string();
 
         // 0. Cache Check
         if let Some(cached) = self.resource_cache.get(&url_str) {
-            return decode_stage(&cached.body, Some(&cached.content_type), url).await;
+            let decode_url = cached
+                .final_url
+                .as_deref()
+                .and_then(|u| Url::parse(u).ok())
+                .unwrap_or_else(|| effective_url.clone());
+            return decode_stage(&cached.body, Some(&cached.content_type), &decode_url).await;
         }
 
         // 0b. Singleflight: wait for an in-flight load of the same URL.
@@ -476,19 +490,30 @@ impl ResourcePipeline {
                 let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
                 let notified = tokio::time::timeout(remaining, notify.notified()).await;
                 if let Some(cached) = self.resource_cache.get(&url_str) {
-                    return decode_stage(&cached.body, Some(&cached.content_type), url).await;
+                    let decode_url = cached
+                        .final_url
+                        .as_deref()
+                        .and_then(|u| Url::parse(u).ok())
+                        .unwrap_or_else(|| effective_url.clone());
+                    return decode_stage(&cached.body, Some(&cached.content_type), &decode_url)
+                        .await;
                 }
                 if notified.is_err() {
                     break;
                 }
             }
             if let Some(cached) = self.resource_cache.get(&url_str) {
-                return decode_stage(&cached.body, Some(&cached.content_type), url).await;
+                let decode_url = cached
+                    .final_url
+                    .as_deref()
+                    .and_then(|u| Url::parse(u).ok())
+                    .unwrap_or_else(|| effective_url.clone());
+                return decode_stage(&cached.body, Some(&cached.content_type), &decode_url).await;
             }
             return Err(NetworkError::Timeout);
         }
 
-        let result = self.load_inner(url, &url_str).await;
+        let result = self.load_inner(&effective_url, &url_str).await;
         {
             let mut map = pipeline_inflight().lock().await;
             if let Some(notif) = map.remove(&url_str) {
@@ -524,19 +549,20 @@ impl ResourcePipeline {
         let decompressed = decompress_stage(&response.body, content_encoding.as_deref()).await?;
 
         // 5. Decode Content Stage
-        let decoded = decode_stage(&decompressed, Some(&content_type), url).await?;
+        let decoded = decode_stage(&decompressed, Some(&content_type), &response.final_url).await?;
 
         // 6. Cache Storage Stage
-        cache_stage(
-            &self.resource_cache,
-            &url_str,
-            &content_type,
-            response.status,
-            response.headers,
-            decompressed,
-            None,
-        )
-        .await;
+        if response.status == 200 || response.status == 304 {
+            let final_url_str = response.final_url.as_str();
+            self.resource_cache.insert_with_final_url(
+                url_str,
+                &final_url_str,
+                &content_type,
+                response.status,
+                response.headers,
+                decompressed,
+            );
+        }
 
         Ok(decoded)
     }

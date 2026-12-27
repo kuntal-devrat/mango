@@ -2,7 +2,8 @@
 
 use crate::computed::style::ComputedStyle;
 use crate::values::{
-    BorderCollapse, BorderStyle, Clear, Display, Float, Length, Overflow, Value, Visibility,
+    BorderCollapse, BorderStyle, BoxDecorationBreak, Clear, CornerShape, Display, Float, Length,
+    Overflow, Value, Visibility,
 };
 
 /// Parses a border-style keyword or value.
@@ -12,13 +13,25 @@ pub(crate) fn parse_border_style_value(val: &Value) -> Option<BorderStyle> {
         Value::Keyword(k) => match k.to_ascii_lowercase().as_str() {
             "none" => Some(BorderStyle::None),
             "hidden" => Some(BorderStyle::Hidden),
-            "solid" | "groove" | "ridge" | "inset" | "outset" => Some(BorderStyle::Solid),
+            "solid" => Some(BorderStyle::Solid),
             "dashed" => Some(BorderStyle::Dashed),
             "dotted" => Some(BorderStyle::Dotted),
             "double" => Some(BorderStyle::Double),
+            "groove" => Some(BorderStyle::Groove),
+            "ridge" => Some(BorderStyle::Ridge),
+            "inset" => Some(BorderStyle::Inset),
+            "outset" => Some(BorderStyle::Outset),
             _ => None,
         },
         Value::Display(Display::None) => Some(BorderStyle::None),
+        _ => None,
+    }
+}
+
+fn parse_corner_shape_val(val: &Value) -> Option<CornerShape> {
+    match val {
+        Value::CornerShape(cs) => Some(*cs),
+        Value::Keyword(k) | Value::String(k) => CornerShape::parse(k),
         _ => None,
     }
 }
@@ -59,10 +72,17 @@ pub(crate) fn apply_box_model_property(style: &mut ComputedStyle, prop: &str, va
                 "flex" => style.display = Display::Flex,
                 "inline-flex" => style.display = Display::InlineFlex,
                 "grid" => style.display = Display::Grid,
-                "inline-grid" => style.display = Display::InlineGrid,
+                "inline-grid" | "inline grid" | "grid inline" => {
+                    style.display = Display::InlineGrid
+                }
+                "grid-lanes" => style.display = Display::GridLanes,
+                "inline grid-lanes" | "grid-lanes inline" => {
+                    style.display = Display::InlineGridLanes
+                }
                 "flow-root" => style.display = Display::FlowRoot,
                 "contents" => style.display = Display::Contents,
                 "table" => style.display = Display::Table,
+                "inline-table" => style.display = Display::InlineTable,
                 "table-row" => style.display = Display::TableRow,
                 "table-cell" => style.display = Display::TableCell,
                 "table-caption" => style.display = Display::TableCaption,
@@ -541,9 +561,10 @@ pub(crate) fn apply_box_model_property(style: &mut ComputedStyle, prop: &str, va
         // Border radius
         "border-top-left-radius" => match val {
             Value::Length(len) => {
+                let (_, vp_h) = crate::values::get_current_viewport();
                 style.border_top_left_radius_len = *len;
                 style.border_top_left_radius = len
-                    .to_px_with_viewport(style.font_size, style.root_font_size, 0.0, 0.0)
+                    .to_px_with_viewport(style.font_size, style.root_font_size, 0.0, vp_h)
                     .max(0.0);
             }
             Value::Percentage(pct) => {
@@ -558,9 +579,10 @@ pub(crate) fn apply_box_model_property(style: &mut ComputedStyle, prop: &str, va
         },
         "border-top-right-radius" => match val {
             Value::Length(len) => {
+                let (_, vp_h) = crate::values::get_current_viewport();
                 style.border_top_right_radius_len = *len;
                 style.border_top_right_radius = len
-                    .to_px_with_viewport(style.font_size, style.root_font_size, 0.0, 0.0)
+                    .to_px_with_viewport(style.font_size, style.root_font_size, 0.0, vp_h)
                     .max(0.0);
             }
             Value::Percentage(pct) => {
@@ -575,9 +597,10 @@ pub(crate) fn apply_box_model_property(style: &mut ComputedStyle, prop: &str, va
         },
         "border-bottom-right-radius" => match val {
             Value::Length(len) => {
+                let (_, vp_h) = crate::values::get_current_viewport();
                 style.border_bottom_right_radius_len = *len;
                 style.border_bottom_right_radius = len
-                    .to_px_with_viewport(style.font_size, style.root_font_size, 0.0, 0.0)
+                    .to_px_with_viewport(style.font_size, style.root_font_size, 0.0, vp_h)
                     .max(0.0);
             }
             Value::Percentage(pct) => {
@@ -592,9 +615,10 @@ pub(crate) fn apply_box_model_property(style: &mut ComputedStyle, prop: &str, va
         },
         "border-bottom-left-radius" => match val {
             Value::Length(len) => {
+                let (_, vp_h) = crate::values::get_current_viewport();
                 style.border_bottom_left_radius_len = *len;
                 style.border_bottom_left_radius = len
-                    .to_px_with_viewport(style.font_size, style.root_font_size, 0.0, 0.0)
+                    .to_px_with_viewport(style.font_size, style.root_font_size, 0.0, vp_h)
                     .max(0.0);
             }
             Value::Percentage(pct) => {
@@ -604,6 +628,48 @@ pub(crate) fn apply_box_model_property(style: &mut ComputedStyle, prop: &str, va
             Value::Number(n) => {
                 style.border_bottom_left_radius_len = Length::Px((*n).max(0.0));
                 style.border_bottom_left_radius = (*n).max(0.0);
+            }
+            _ => {}
+        },
+        "corner-top-left-shape" => {
+            if let Some(cs) = parse_corner_shape_val(val) {
+                style.rare_box_mut().corner_shape[0] = cs;
+            }
+        }
+        "corner-top-right-shape" => {
+            if let Some(cs) = parse_corner_shape_val(val) {
+                style.rare_box_mut().corner_shape[1] = cs;
+            }
+        }
+        "corner-bottom-right-shape" => {
+            if let Some(cs) = parse_corner_shape_val(val) {
+                style.rare_box_mut().corner_shape[2] = cs;
+            }
+        }
+        "corner-bottom-left-shape" => {
+            if let Some(cs) = parse_corner_shape_val(val) {
+                style.rare_box_mut().corner_shape[3] = cs;
+            }
+        }
+        "border-shape" => match val {
+            Value::BorderShape(bs) => {
+                style.rare_box_mut().border_shape = Some((**bs).clone());
+            }
+            Value::Keyword(k) if k.eq_ignore_ascii_case("none") => {
+                if let Some(rare) = &mut style.rare_box {
+                    std::sync::Arc::make_mut(rare).border_shape = None;
+                }
+            }
+            _ => {}
+        },
+        "box-decoration-break" => match val {
+            Value::BoxDecorationBreak(bdb) => {
+                style.rare_box_mut().box_decoration_break = *bdb;
+            }
+            Value::Keyword(k) | Value::String(k) => {
+                if let Some(bdb) = BoxDecorationBreak::parse(k) {
+                    style.rare_box_mut().box_decoration_break = bdb;
+                }
             }
             _ => {}
         },
@@ -679,6 +745,10 @@ pub(crate) fn apply_box_model_property(style: &mut ComputedStyle, prop: &str, va
                     style.overflow_x = Overflow::Auto;
                     style.overflow_y = Overflow::Auto;
                 }
+                "clip" => {
+                    style.overflow_x = Overflow::Clip;
+                    style.overflow_y = Overflow::Clip;
+                }
                 _ => {}
             },
             _ => {}
@@ -693,6 +763,7 @@ pub(crate) fn apply_box_model_property(style: &mut ComputedStyle, prop: &str, va
                 "hidden" => style.overflow_x = Overflow::Hidden,
                 "scroll" => style.overflow_x = Overflow::Scroll,
                 "auto" => style.overflow_x = Overflow::Auto,
+                "clip" => style.overflow_x = Overflow::Clip,
                 _ => {}
             },
             _ => {}
@@ -707,6 +778,7 @@ pub(crate) fn apply_box_model_property(style: &mut ComputedStyle, prop: &str, va
                 "hidden" => style.overflow_y = Overflow::Hidden,
                 "scroll" => style.overflow_y = Overflow::Scroll,
                 "auto" => style.overflow_y = Overflow::Auto,
+                "clip" => style.overflow_y = Overflow::Clip,
                 _ => {}
             },
             _ => {}
@@ -775,8 +847,10 @@ pub(crate) fn apply_box_model_property(style: &mut ComputedStyle, prop: &str, va
             style.rare_layout_mut().outline_width = snap_line_width(px);
         }
         "outline-style" => {
-            if matches!(val, Value::Length(Length::Auto) | Value::BorderStyle(BorderStyle::Auto))
-                || matches!(val, Value::Keyword(k) if k.eq_ignore_ascii_case("auto"))
+            if matches!(
+                val,
+                Value::Length(Length::Auto) | Value::BorderStyle(BorderStyle::Auto)
+            ) || matches!(val, Value::Keyword(k) if k.eq_ignore_ascii_case("auto"))
             {
                 style.rare_layout_mut().outline_style = BorderStyle::Auto;
                 return true;

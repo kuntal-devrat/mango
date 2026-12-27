@@ -10,15 +10,20 @@ use crate::values::Value;
 #[inline]
 pub fn is_css_wide_keyword(val: &Value) -> Option<&'static str> {
     if let Value::Keyword(k) = val {
-        let lower = k.to_ascii_lowercase();
-        match lower.as_str() {
-            "inherit" => Some("inherit"),
-            "initial" => Some("initial"),
-            "unset" => Some("unset"),
-            "revert" => Some("revert"),
-            "revert-layer" => Some("revert-layer"),
-            "revert-rule" => Some("revert-rule"),
-            _ => None,
+        if k.eq_ignore_ascii_case("inherit") {
+            Some("inherit")
+        } else if k.eq_ignore_ascii_case("initial") {
+            Some("initial")
+        } else if k.eq_ignore_ascii_case("unset") {
+            Some("unset")
+        } else if k.eq_ignore_ascii_case("revert") {
+            Some("revert")
+        } else if k.eq_ignore_ascii_case("revert-layer") {
+            Some("revert-layer")
+        } else if k.eq_ignore_ascii_case("revert-rule") {
+            Some("revert-rule")
+        } else {
+            None
         }
     } else {
         None
@@ -224,6 +229,38 @@ fn copy_single_property(style: &mut ComputedStyle, source: &ComputedStyle, prop:
         "max-width" | "max-inline-size" => style.max_width = source.max_width,
         "min-height" | "min-block-size" => style.min_height = source.min_height,
         "max-height" | "max-block-size" => style.max_height = source.max_height,
+        "contain-intrinsic-width" => {
+            let r = style.rare_layout_mut();
+            r.contain_intrinsic_width = source.contain_intrinsic_width();
+            r.contain_intrinsic_width_auto = source.contain_intrinsic_width_auto();
+        }
+        "contain-intrinsic-height" => {
+            let r = style.rare_layout_mut();
+            r.contain_intrinsic_height = source.contain_intrinsic_height();
+            r.contain_intrinsic_height_auto = source.contain_intrinsic_height_auto();
+        }
+        "contain-intrinsic-inline-size" => {
+            let is_vertical = style.writing_mode.is_vertical();
+            let r = style.rare_layout_mut();
+            if is_vertical {
+                r.contain_intrinsic_height = source.contain_intrinsic_height();
+                r.contain_intrinsic_height_auto = source.contain_intrinsic_height_auto();
+            } else {
+                r.contain_intrinsic_width = source.contain_intrinsic_width();
+                r.contain_intrinsic_width_auto = source.contain_intrinsic_width_auto();
+            }
+        }
+        "contain-intrinsic-block-size" => {
+            let is_vertical = style.writing_mode.is_vertical();
+            let r = style.rare_layout_mut();
+            if is_vertical {
+                r.contain_intrinsic_width = source.contain_intrinsic_width();
+                r.contain_intrinsic_width_auto = source.contain_intrinsic_width_auto();
+            } else {
+                r.contain_intrinsic_height = source.contain_intrinsic_height();
+                r.contain_intrinsic_height_auto = source.contain_intrinsic_height_auto();
+            }
+        }
         "top" => style.top = source.top,
         "right" => style.right = source.right,
         "bottom" => style.bottom = source.bottom,
@@ -273,6 +310,24 @@ fn copy_single_property(style: &mut ComputedStyle, source: &ComputedStyle, prop:
             style.border_bottom_left_radius = source.border_bottom_left_radius;
             style.border_bottom_left_radius_len = source.border_bottom_left_radius_len;
         }
+        "corner-top-left-shape" => {
+            style.rare_box_mut().corner_shape[0] = source.corner_shape()[0];
+        }
+        "corner-top-right-shape" => {
+            style.rare_box_mut().corner_shape[1] = source.corner_shape()[1];
+        }
+        "corner-bottom-right-shape" => {
+            style.rare_box_mut().corner_shape[2] = source.corner_shape()[2];
+        }
+        "corner-bottom-left-shape" => {
+            style.rare_box_mut().corner_shape[3] = source.corner_shape()[3];
+        }
+        "border-shape" => {
+            style.rare_box_mut().border_shape = source.border_shape().cloned();
+        }
+        "box-decoration-break" => {
+            style.rare_box_mut().box_decoration_break = source.box_decoration_break();
+        }
         "overflow" => {
             style.overflow_x = source.overflow_x;
             style.overflow_y = source.overflow_y;
@@ -288,8 +343,15 @@ fn copy_single_property(style: &mut ComputedStyle, source: &ComputedStyle, prop:
         "background-repeat" => style.background_repeat = source.background_repeat,
         "background-size" => style.background_size = source.background_size,
         "background-position" => style.background_position = source.background_position,
+        "background-position-x" => style.background_position.0 = source.background_position.0,
+        "background-position-y" => style.background_position.1 = source.background_position.1,
         "background-attachment" => style.background_attachment = source.background_attachment,
-        "background-clip" => style.background_clip = source.background_clip,
+        "background-clip" | "-webkit-background-clip" => {
+            style.background_clip = source.background_clip
+        }
+        "background-origin" | "-webkit-background-origin" => {
+            style.background_origin = source.background_origin
+        }
         "box-shadow" => {
             let rare = style.rare_box_mut();
             rare.box_shadow = source.box_shadow().copied();
@@ -299,6 +361,7 @@ fn copy_single_property(style: &mut ComputedStyle, source: &ComputedStyle, prop:
         "outline-style" => style.rare_layout_mut().outline_style = source.outline_style(),
         "outline-color" => style.rare_layout_mut().outline_color = source.outline_color(),
         "outline-offset" => style.rare_layout_mut().outline_offset = source.outline_offset(),
+        "frame-sizing" => style.rare_layout_mut().frame_sizing = source.frame_sizing(),
         "flex-direction" => style.rare_flex_mut().flex_direction = source.flex_direction(),
         "flex-wrap" => style.rare_flex_mut().flex_wrap = source.flex_wrap(),
         "flex-line-count" => style.rare_flex_mut().flex_line_count = source.flex_line_count(),
@@ -312,19 +375,34 @@ fn copy_single_property(style: &mut ComputedStyle, source: &ComputedStyle, prop:
         "justify-content" => style.rare_flex_mut().justify_content = source.justify_content(),
         "justify-items" => style.rare_flex_mut().justify_items = source.justify_items(),
         "justify-self" => style.rare_flex_mut().justify_self = source.justify_self(),
-        "gap" => {
+        "gap" | "grid-gap" => {
             let rare = style.rare_flex_mut();
             rare.row_gap = source.row_gap();
             rare.column_gap = source.column_gap();
+            rare.has_explicit_row_gap = source.has_explicit_row_gap();
+            rare.has_explicit_column_gap = source.has_explicit_column_gap();
         }
-        "row-gap" => style.rare_flex_mut().row_gap = source.row_gap(),
-        "column-gap" => style.rare_flex_mut().column_gap = source.column_gap(),
+        "row-gap" | "grid-row-gap" => {
+            let rare = style.rare_flex_mut();
+            rare.row_gap = source.row_gap();
+            rare.has_explicit_row_gap = source.has_explicit_row_gap();
+        }
+        "column-gap" | "grid-column-gap" => {
+            let rare = style.rare_flex_mut();
+            rare.column_gap = source.column_gap();
+            rare.has_explicit_column_gap = source.has_explicit_column_gap();
+        }
+        "fit-tolerance" => style.rare_grid_mut().fit_tolerance = source.fit_tolerance(),
         "grid-template-columns" => {
             style.rare_grid_mut().grid_template_columns = source.grid_template_columns().to_vec()
         }
         "grid-template-rows" => {
             style.rare_grid_mut().grid_template_rows = source.grid_template_rows().to_vec()
         }
+        "grid-auto-columns" => {
+            style.rare_grid_mut().grid_auto_columns = source.grid_auto_columns().to_vec()
+        }
+        "grid-auto-rows" => style.rare_grid_mut().grid_auto_rows = source.grid_auto_rows().to_vec(),
         "grid-auto-flow" => style.rare_grid_mut().grid_auto_flow = source.grid_auto_flow(),
         "grid-column-start" => {
             style.rare_grid_mut().grid_column_start = source.grid_column_start().clone()

@@ -162,13 +162,16 @@ fn test_svg_rendering_and_dom_caching() {
     assert_eq!(img1.height, img2.height);
     assert_eq!(img1.pixels, img2.pixels);
 
-    // Verify that the parsed DOM cache contains this SVG XML
-    let cache = svg_doc_cache().read().unwrap();
-    assert!(cache.contains_key(svg));
-
-    // Verify that the render cache contains this key
+    // Verify that the render cache contains this key without double-parsing into the fallback DOM cache
     let rcache = svg_render_cache().read().unwrap();
     assert!(rcache.contains_key(&(svg.to_string(), 10, 10, Color::BLACK.to_argb_u32())));
+    drop(rcache);
+
+    // Intrinsic dimension lookup parses lazily into the DOM cache
+    let (w, h) = get_svg_intrinsic_dimensions(svg);
+    assert_eq!((w, h), (Some(10.0), Some(10.0)));
+    let cache = svg_doc_cache().read().unwrap();
+    assert!(cache.contains_key(svg));
 }
 
 #[test]
@@ -318,4 +321,23 @@ fn test_svg_preserve_aspect_ratio_modes() {
     let p_bottom_right = img.pixels[39 * 100 + 99];
     assert_eq!(p_top_left & 0xFF, 255);
     assert_eq!(p_bottom_right & 0xFF, 255);
+}
+
+#[test]
+fn test_svg_translucent_alpha_not_double_premultiplied() {
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">
+        <rect width="20" height="20" fill="#FF0000" fill-opacity="0.5" />
+    </svg>"##;
+    let img = render_svg(svg, 20, 20, Color::BLACK).expect("translucent SVG should render");
+    let px = img.pixels[10 * 20 + 10];
+    let a = (px >> 24) & 0xFF;
+    let r = (px >> 16) & 0xFF;
+    assert!(
+        (120..=135).contains(&a),
+        "expected half alpha ~128, got {a}"
+    );
+    assert!(
+        r >= 250,
+        "straight RGB red channel must stay ~255 instead of premultiplied ~128, got {r}"
+    );
 }

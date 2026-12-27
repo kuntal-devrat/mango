@@ -1,4 +1,17 @@
-use deno_core::OpState;
+use crate::op_compat::OpState;
+
+/// Cross-origin isolation state backing `globalThis.crossOriginIsolated`.
+///
+/// Stored exclusively in Rust `OpState` so untrusted page JavaScript cannot
+/// forge `crossOriginIsolated` or inject scripts via header setters.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CrossOriginIsolationState(pub bool);
+
+pub fn op_mango_get_cross_origin_isolated(state: &mut OpState) -> bool {
+    state
+        .try_borrow::<CrossOriginIsolationState>()
+        .is_some_and(|s| s.0)
+}
 
 pub fn get_page_origin(state: &OpState) -> String {
     let page_url = state

@@ -24,7 +24,7 @@
         "text-indent", "text-overflow", "text-shadow", "text-wrap", "text-spacing-trim", "text-underline-offset",
         "white-space", "word-break", "overflow-wrap", "hyphens", "quotes", "ruby-align", "ruby-position",
         "flex", "flex-grow", "flex-shrink", "flex-basis", "flex-direction", "flex-wrap", "flex-flow",
-        "justify-content", "align-items", "align-self", "align-content", "justify-items", "justify-self", "order",
+        "justify-content", "align-items", "align-self", "align-content", "justify-items", "justify-self", "place-content", "place-items", "place-self", "order",
         "gap", "row-gap", "column-gap",
         "grid", "grid-template-columns", "grid-template-rows", "grid-template-areas", "grid-column", "grid-row",
         "grid-area", "grid-gap", "grid-row-gap", "grid-column-gap", "grid-auto-flow", "grid-auto-rows", "grid-auto-columns",
@@ -32,6 +32,8 @@
         "filter", "backdrop-filter", "mix-blend-mode", "isolation", "pointer-events", "cursor", "user-select",
         "outline", "outline-width", "outline-style", "outline-color", "outline-offset",
         "aspect-ratio", "content", "vertical-align", "float", "clear", "will-change", "contain", "content-visibility",
+        "contain-intrinsic-size", "contain-intrinsic-width", "contain-intrinsic-height",
+        "contain-intrinsic-inline-size", "contain-intrinsic-block-size",
         "container", "container-name", "container-type",
         "anchor-name", "position-anchor", "position-area", "position-try", "position-try-options", "position-try-order", "position-try-fallbacks", "inset-area", "overlay",
         "block-size", "inline-size", "min-block-size", "min-inline-size", "max-block-size", "max-inline-size",
@@ -47,7 +49,7 @@
         "scrollbar-width", "scrollbar-color", "scrollbar-gutter", "scroll-behavior", "scroll-snap-type",
         "overscroll-behavior", "overscroll-behavior-block", "overscroll-behavior-inline", "overscroll-behavior-x", "overscroll-behavior-y",
         "scroll-timeline", "scroll-timeline-axis", "scroll-timeline-name", "view-timeline", "view-timeline-axis", "view-timeline-name", "view-transition-name",
-        "accent-color", "appearance", "all", "color-scheme", "field-sizing", "forced-color-adjust", "interpolate-size", "touch-action",
+        "accent-color", "appearance", "all", "color-scheme", "field-sizing", "frame-sizing", "forced-color-adjust", "interpolate-size", "touch-action",
         "offset", "offset-anchor", "offset-distance", "offset-path", "offset-position", "offset-rotate",
         "baseline-source", "box-decoration-break", "break-inside", "break-before", "break-after",
         "column-count", "column-width", "column-rule", "column-rule-color", "column-rule-style", "column-rule-width", "column-span",
@@ -120,9 +122,21 @@
         if (!el) return null;
         if (!pseudo && el.style) {
             var inlineT = el.style.transition || (typeof el.style.getPropertyValue === 'function' && el.style.getPropertyValue('transition'));
-            if (inlineT) {
+            if (inlineT && inlineT !== 'none') {
                 var p = _parseTransitionShorthand(inlineT);
                 if (p && (p.property === 'all' || p.property === prop)) return p;
+            }
+            var tProp = el.style.transitionProperty || (typeof el.style.getPropertyValue === 'function' && el.style.getPropertyValue('transition-property')) || '';
+            var tDur = el.style.transitionDuration || (typeof el.style.getPropertyValue === 'function' && el.style.getPropertyValue('transition-duration')) || '';
+            if (tDur) {
+                var dur = _parseDuration(tDur);
+                var delStr = el.style.transitionDelay || (typeof el.style.getPropertyValue === 'function' && el.style.getPropertyValue('transition-delay')) || '0s';
+                var del = _parseDuration(delStr);
+                var timing = el.style.transitionTimingFunction || (typeof el.style.getPropertyValue === 'function' && el.style.getPropertyValue('transition-timing-function')) || 'ease';
+                var propNorm = tProp ? String(tProp).trim() : 'all';
+                if (propNorm === 'all' || propNorm === prop) {
+                    return { property: propNorm, duration: dur, delay: del, timing: timing };
+                }
             }
         }
         return null;
@@ -221,6 +235,7 @@
         base._nodeId = nodeId;
         base._el = el || null;
         base._props = {};
+        base._priorities = {};
         base._syncing = false;
 
         // CSSStyleDeclaration is a live view of the element's existing
@@ -244,7 +259,14 @@
             if (initialColon === -1) continue;
             var initialProp = initialDecl.slice(0, initialColon).trim().toLowerCase();
             var initialValue = initialDecl.slice(initialColon + 1).trim();
-            if (initialProp && initialValue) base._props[initialProp] = initialValue;
+            var initialImp = /\s*!\s*important\s*$/i.exec(initialValue);
+            if (initialImp) {
+                initialValue = initialValue.slice(0, initialImp.index).trim();
+            }
+            if (initialProp && initialValue) {
+                base._props[initialProp] = initialValue;
+                if (initialImp) base._priorities[initialProp] = 'important';
+            }
         }
 
         function syncToDom() {
@@ -254,10 +276,12 @@
                 var str = "";
                 for (var k in base._props) {
                     if (base._props.hasOwnProperty(k) && base._props[k] !== undefined && base._props[k] !== null && base._props[k] !== "") {
-                        str += k + ": " + base._props[k] + "; ";
+                        var prioSuffix = (base._priorities && base._priorities[k] === 'important') ? " !important" : "";
+                        str += k + ": " + base._props[k] + prioSuffix + "; ";
                     }
                 }
                 var trimmed = str.trim();
+                base._lastRawStyle = trimmed;
                 if (nodeId !== undefined && nodeId !== null && typeof _setAttribute === 'function') {
                     _setAttribute(nodeId, "style", trimmed);
                 }
@@ -363,10 +387,54 @@
                 if (wrap === 'nowrap') return dir;
                 return dir + " " + wrap;
             }
+            if (kebab === 'place-self') {
+                if (base._props) {
+                    var asVal = base._props['align-self'];
+                    var jsVal = base._props['justify-self'];
+                    if (asVal !== undefined && jsVal !== undefined && asVal !== "" && jsVal !== "") {
+                        return asVal === jsVal ? asVal : asVal + " " + jsVal;
+                    }
+                    if (base._props['place-self'] !== undefined) return String(base._props['place-self']);
+                }
+                return "";
+            }
+            if (kebab === 'place-items') {
+                if (base._props) {
+                    var aiVal = base._props['align-items'];
+                    var jiVal = base._props['justify-items'];
+                    if (aiVal !== undefined && jiVal !== undefined && aiVal !== "" && jiVal !== "") {
+                        return aiVal === jiVal ? aiVal : aiVal + " " + jiVal;
+                    }
+                    if (base._props['place-items'] !== undefined) return String(base._props['place-items']);
+                }
+                return "";
+            }
+            if (kebab === 'place-content') {
+                if (base._props) {
+                    var acVal = base._props['align-content'];
+                    var jcVal = base._props['justify-content'];
+                    if (acVal !== undefined && jcVal !== undefined && acVal !== "" && jcVal !== "") {
+                        return acVal === jcVal ? acVal : acVal + " " + jcVal;
+                    }
+                    if (base._props['place-content'] !== undefined) return String(base._props['place-content']);
+                }
+                return "";
+            }
             if (kebab === 'margin-trim') {
                 var mt = base._props && base._props['margin-trim'];
                 if (mt === 'block-start block-end' || mt === 'block-end block-start') return 'block';
                 return mt || "";
+            }
+            if (kebab === 'contain-intrinsic-size') {
+                if (base._props) {
+                    var ciw = base._props['contain-intrinsic-width'];
+                    var cih = base._props['contain-intrinsic-height'];
+                    if (ciw !== undefined && cih !== undefined) {
+                        return ciw === cih ? ciw : ciw + " " + cih;
+                    }
+                    return base._props['contain-intrinsic-size'] || "";
+                }
+                return "";
             }
             if (kebab === 'inset-block') {
                 var s = base._props && base._props['inset-block-start'];
@@ -429,19 +497,33 @@
         };
 
         base.getPropertyPriority = function(p) {
-            return "";
+            if (!p) return "";
+            var raw = String(p).trim();
+            if (raw.startsWith('--')) {
+                return (base._priorities && base._priorities[raw]) || "";
+            }
+            var kebab = raw.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
+            kebab = WEBKIT_ALIASES[kebab] || kebab;
+            if (kebab === 'css-float') kebab = 'float';
+            return (base._priorities && base._priorities[kebab]) || "";
         };
 
         base.setProperty = function(p, v, priority) {
             if (!p) return;
+            if (!base._priorities) base._priorities = {};
+            var prioNorm = (priority !== undefined && priority !== null) ? String(priority).trim().toLowerCase() : "";
+            if (prioNorm !== "" && prioNorm !== "important") return;
             var raw = String(p).trim();
             if (raw.startsWith('--')) {
                 var sVal = (v === null || v === undefined) ? "" : String(v).trim();
                 if (!base._props) base._props = {};
                 if (sVal === "") {
                     delete base._props[raw];
+                    delete base._priorities[raw];
                 } else {
                     base._props[raw] = sVal;
+                    if (prioNorm === "important") base._priorities[raw] = "important";
+                    else delete base._priorities[raw];
                 }
                 syncToDom();
                 return;
@@ -453,94 +535,96 @@
             var sVal = (v === null || v === undefined) ? "" : String(v).trim();
             if (!base._props) base._props = {};
 
-            var oldVal = base.getPropertyValue(kebab);
-            var transProp = base._props['transition-property'] || (base._el && base._el.style && base._el.style.transitionProperty) || '';
-            var transDur = base._props['transition-duration'] || (base._el && base._el.style && base._el.style.transitionDuration) || '';
-            var transDelay = base._props['transition-delay'] || (base._el && base._el.style && base._el.style.transitionDelay) || '0s';
-            var transTiming = base._props['transition-timing-function'] || (base._el && base._el.style && base._el.style.transitionTimingFunction) || 'ease';
+            if (!base._syncing) {
+                var oldVal = base.getPropertyValue(kebab);
+                var transProp = base._props['transition-property'] || (base._el && base._el.style && base._el.style.transitionProperty) || '';
+                var transDur = base._props['transition-duration'] || (base._el && base._el.style && base._el.style.transitionDuration) || '';
+                var transDelay = base._props['transition-delay'] || (base._el && base._el.style && base._el.style.transitionDelay) || '0s';
+                var transTiming = base._props['transition-timing-function'] || (base._el && base._el.style && base._el.style.transitionTimingFunction) || 'ease';
 
-            if (base._el && (!transDur || !transProp)) {
-                var elTrans = _getElementTransition(base._el, kebab);
-                if (elTrans) {
-                    transProp = elTrans.property;
-                    transDur = elTrans.duration + 'ms';
-                    transDelay = elTrans.delay + 'ms';
-                    transTiming = elTrans.timing;
+                if (base._el && (!transDur || !transProp)) {
+                    var elTrans = _getElementTransition(base._el, kebab);
+                    if (elTrans) {
+                        transProp = elTrans.property;
+                        transDur = elTrans.duration + 'ms';
+                        transDelay = elTrans.delay + 'ms';
+                        transTiming = elTrans.timing;
+                    }
                 }
-            }
 
-            if (base._el && transDur && transProp) {
-                var parseSeconds = function(str) {
-                    if (!str) return 0;
-                    var st = String(str).trim();
-                    if (st.endsWith('ms')) return parseFloat(st) || 0;
-                    if (st.endsWith('s')) return (parseFloat(st) || 0) * 1000;
-                    return parseFloat(st) || 0;
-                };
-                var durMs = parseSeconds(transDur);
-                var delMs = parseSeconds(transDelay);
-                var propMatches = (transProp === 'all' || transProp === kebab ||
-                                   (kebab.startsWith('margin') && transProp === 'margin') ||
-                                   (kebab.startsWith('padding') && transProp === 'padding'));
-                var transBehavior = base._props['transition-behavior'] || (base._el && base._el.style && base._el.style.transitionBehavior) || 'normal';
-                if (propMatches && (durMs > 0 || delMs < 0)) {
-                    var fromVal = oldVal;
-                    if (!fromVal && base._el && typeof getComputedStyle === 'function') {
-                        fromVal = getComputedStyle(base._el).getPropertyValue(kebab) || '';
-                    }
-                    var toVal = sVal;
-                    if (!toVal && base._el && typeof getComputedStyle === 'function') {
-                        toVal = getComputedStyle(base._el).getPropertyValue(kebab) || '';
-                    }
-                    var resolveCssWide = function(val) {
-                        if (val === 'initial' || val === 'unset') {
-                            if (kebab.startsWith('margin') || kebab.startsWith('padding') || kebab.startsWith('border')) {
-                                return '0px';
-                            }
-                            if (kebab === 'top' || kebab === 'right' || kebab === 'bottom' || kebab === 'left') {
-                                return 'auto';
-                            }
-                            if (kebab === 'opacity') return '1';
-                            if (kebab === 'color') return 'rgb(0, 0, 0)';
-                        } else if (val === 'inherit') {
-                            var parentCs = (base._el && base._el.parentElement && typeof getComputedStyle === 'function') ? getComputedStyle(base._el.parentElement) : null;
-                            if (parentCs) {
-                                return parentCs.getPropertyValue(kebab) || ((kebab === 'top' || kebab === 'right' || kebab === 'bottom' || kebab === 'left') ? 'auto' : '0px');
-                            }
-                            return (kebab === 'top' || kebab === 'right' || kebab === 'bottom' || kebab === 'left') ? 'auto' : '0px';
-                        }
-                        return val;
+                if (base._el && transDur && transProp) {
+                    var parseSeconds = function(str) {
+                        if (!str) return 0;
+                        var st = String(str).trim();
+                        if (st.endsWith('ms')) return parseFloat(st) || 0;
+                        if (st.endsWith('s')) return (parseFloat(st) || 0) * 1000;
+                        return parseFloat(st) || 0;
                     };
-                    if (!fromVal && kebab === 'transform') fromVal = 'none';
-                    if (!fromVal && (kebab === 'left' || kebab === 'top' || kebab === 'right' || kebab === 'bottom')) fromVal = '0px';
-                    fromVal = resolveCssWide(fromVal);
-                    toVal = resolveCssWide(toVal);
-                    var canInterpolate = function(a, b) {
-                        if (!a || !b || a === b) return false;
-                        if (kebab === 'transform' || /translateX/i.test(a) || /translateX/i.test(b) || a === 'none' || b === 'none') return true;
-                        var isLength = function(v) {
-                            return typeof v === 'string' && /^-?\d+(\.\d+)?(px|%|em|rem|vh|vw|pt|pc|in|cm|mm)$/.test(v.trim());
-                        };
-                        var isNum = function(v) {
-                            return typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim());
-                        };
-                        var isColor = function(v) {
-                            return typeof v === 'string' && (v.startsWith('rgb') || v.startsWith('#') || v.startsWith('hsl'));
-                        };
-                        if (isLength(a) && isLength(b)) return true;
-                        if (isNum(a) && isNum(b)) return true;
-                        if (isColor(a) && isColor(b)) return true;
-                        if (a.indexOf(' ') !== -1 || b.indexOf(' ') !== -1) {
-                            var pa = a.trim().split(/\s+/);
-                            var pb = b.trim().split(/\s+/);
-                            if (pa.length === pb.length && pa.every(isLength) && pb.every(isLength)) return true;
+                    var durMs = parseSeconds(transDur);
+                    var delMs = parseSeconds(transDelay);
+                    var propMatches = (transProp === 'all' || transProp === kebab ||
+                                       (kebab.startsWith('margin') && transProp === 'margin') ||
+                                       (kebab.startsWith('padding') && transProp === 'padding'));
+                    var transBehavior = base._props['transition-behavior'] || (base._el && base._el.style && base._el.style.transitionBehavior) || 'normal';
+                    if (propMatches && (durMs > 0 || delMs < 0)) {
+                        var fromVal = oldVal;
+                        if (!fromVal && base._el && typeof getComputedStyle === 'function') {
+                            fromVal = getComputedStyle(base._el).getPropertyValue(kebab) || '';
                         }
-                        return true;
-                    };
-                    if (fromVal && toVal && fromVal !== toVal && (canInterpolate(fromVal, toVal) || transBehavior === 'allow-discrete')) {
-                        _startTransitionOnElement(base._el, kebab, fromVal, toVal);
-                    } else if (base._el && base._el._activeTransitions) {
-                        delete base._el._activeTransitions[kebab];
+                        var toVal = sVal;
+                        if (!toVal && base._el && typeof getComputedStyle === 'function') {
+                            toVal = getComputedStyle(base._el).getPropertyValue(kebab) || '';
+                        }
+                        var resolveCssWide = function(val) {
+                            if (val === 'initial' || val === 'unset') {
+                                if (kebab.startsWith('margin') || kebab.startsWith('padding') || kebab.startsWith('border')) {
+                                    return '0px';
+                                }
+                                if (kebab === 'top' || kebab === 'right' || kebab === 'bottom' || kebab === 'left') {
+                                    return 'auto';
+                                }
+                                if (kebab === 'opacity') return '1';
+                                if (kebab === 'color') return 'rgb(0, 0, 0)';
+                            } else if (val === 'inherit') {
+                                var parentCs = (base._el && base._el.parentElement && typeof getComputedStyle === 'function') ? getComputedStyle(base._el.parentElement) : null;
+                                if (parentCs) {
+                                    return parentCs.getPropertyValue(kebab) || ((kebab === 'top' || kebab === 'right' || kebab === 'bottom' || kebab === 'left') ? 'auto' : '0px');
+                                }
+                                return (kebab === 'top' || kebab === 'right' || kebab === 'bottom' || kebab === 'left') ? 'auto' : '0px';
+                            }
+                            return val;
+                        };
+                        if (!fromVal && kebab === 'transform') fromVal = 'none';
+                        if (!fromVal && (kebab === 'left' || kebab === 'top' || kebab === 'right' || kebab === 'bottom')) fromVal = '0px';
+                        fromVal = resolveCssWide(fromVal);
+                        toVal = resolveCssWide(toVal);
+                        var canInterpolate = function(a, b) {
+                            if (!a || !b || a === b) return false;
+                            if (kebab === 'transform' || /translateX/i.test(a) || /translateX/i.test(b) || a === 'none' || b === 'none') return true;
+                            var isLength = function(v) {
+                                return typeof v === 'string' && /^-?\d+(\.\d+)?(px|%|em|rem|vh|vw|pt|pc|in|cm|mm)$/.test(v.trim());
+                            };
+                            var isNum = function(v) {
+                                return typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim());
+                            };
+                            var isColor = function(v) {
+                                return typeof v === 'string' && (v.startsWith('rgb') || v.startsWith('#') || v.startsWith('hsl'));
+                            };
+                            if (isLength(a) && isLength(b)) return true;
+                            if (isNum(a) && isNum(b)) return true;
+                            if (isColor(a) && isColor(b)) return true;
+                            if (a.indexOf(' ') !== -1 || b.indexOf(' ') !== -1) {
+                                var pa = a.trim().split(/\s+/);
+                                var pb = b.trim().split(/\s+/);
+                                if (pa.length === pb.length && pa.every(isLength) && pb.every(isLength)) return true;
+                            }
+                            return true;
+                        };
+                        if (fromVal && toVal && fromVal !== toVal && (canInterpolate(fromVal, toVal) || transBehavior === 'allow-discrete')) {
+                            _startTransitionOnElement(base._el, kebab, fromVal, toVal);
+                        } else if (base._el && base._el._activeTransitions) {
+                            delete base._el._activeTransitions[kebab];
+                        }
                     }
                 }
             }
@@ -597,13 +681,28 @@
                     delete base._props['text-decoration-thickness'];
                     delete base._props['text-decoration-style'];
                     delete base._props['text-decoration-color'];
+                } else if (kebab === 'place-self') {
+                    delete base._props['align-self'];
+                    delete base._props['justify-self'];
+                } else if (kebab === 'place-items') {
+                    delete base._props['align-items'];
+                    delete base._props['justify-items'];
+                } else if (kebab === 'place-content') {
+                    delete base._props['align-content'];
+                    delete base._props['justify-content'];
                 }
                 delete base._props[kebab];
+                if (base._priorities) delete base._priorities[kebab];
                 syncToDom();
                 return;
             }
 
-            if (sVal === 'inherit' || sVal === 'initial' || sVal === 'unset' || sVal.startsWith('var(')) {
+            if (sVal === 'inherit' || sVal === 'initial' || sVal === 'unset' || sVal === 'revert' || sVal === 'revert-layer' || sVal === 'revert-rule' || sVal.startsWith('var(')) {
+                var applyKW = function(propKey) {
+                    base._props[propKey] = sVal;
+                    if (prioNorm === 'important') base._priorities[propKey] = 'important';
+                    else if (base._priorities) delete base._priorities[propKey];
+                };
                 if (kebab === 'all') {
                     base._all = sVal;
                 }
@@ -613,18 +712,29 @@
                     delete base._props['flex-basis'];
                 }
                 if (kebab === 'margin') {
-                    base._props['margin-top'] = sVal;
-                    base._props['margin-right'] = sVal;
-                    base._props['margin-bottom'] = sVal;
-                    base._props['margin-left'] = sVal;
+                    applyKW('margin-top');
+                    applyKW('margin-right');
+                    applyKW('margin-bottom');
+                    applyKW('margin-left');
                 }
                 if (kebab === 'padding') {
-                    base._props['padding-top'] = sVal;
-                    base._props['padding-right'] = sVal;
-                    base._props['padding-bottom'] = sVal;
-                    base._props['padding-left'] = sVal;
+                    applyKW('padding-top');
+                    applyKW('padding-right');
+                    applyKW('padding-bottom');
+                    applyKW('padding-left');
                 }
-                base._props[kebab] = sVal;
+                if (kebab === 'place-self') {
+                    applyKW('align-self');
+                    applyKW('justify-self');
+                } else if (kebab === 'place-items') {
+                    applyKW('align-items');
+                    applyKW('justify-items');
+                } else if (kebab === 'place-content') {
+                    applyKW('align-content');
+                    applyKW('justify-content');
+                } else {
+                    applyKW(kebab);
+                }
                 syncToDom();
                 return;
             }
@@ -638,16 +748,21 @@
                 if (kebab === 'all') {
                     base._all = sVal;
                 }
-                if (kebab === 'flex' || kebab === 'margin' || kebab === 'padding' || kebab === 'flex-flow' || kebab === 'inset' || kebab === 'inset-block' || kebab === 'inset-inline' || kebab === 'overflow' || kebab === 'text-decoration') {
+                if (kebab === 'flex' || kebab === 'margin' || kebab === 'padding' || kebab === 'flex-flow' || kebab === 'inset' || kebab === 'inset-block' || kebab === 'inset-inline' || kebab === 'overflow' || kebab === 'text-decoration' || kebab === 'place-self' || kebab === 'place-items' || kebab === 'place-content') {
                     delete base._props[kebab];
+                    if (base._priorities) delete base._priorities[kebab];
                 }
                 for (var i = 0; i < decls.length; i++) {
                     var dName = decls[i][0];
                     var dVal = decls[i][1];
                     base._props[dName] = dVal;
+                    if (prioNorm === 'important') base._priorities[dName] = 'important';
+                    else if (base._priorities) delete base._priorities[dName];
                 }
             } else {
                 base._props[kebab] = sVal;
+                if (prioNorm === 'important') base._priorities[kebab] = 'important';
+                else if (base._priorities) delete base._priorities[kebab];
             }
             syncToDom();
         };
@@ -675,448 +790,3 @@
             return (i >= 0 && i < keys.length) ? keys[i] : "";
         };
 
-        Object.defineProperty(base, 'cssText', {
-            get: function() {
-                var str = "";
-                if (base._props) {
-                    for (var k in base._props) {
-                        if (base._props.hasOwnProperty(k) && base._props[k] !== undefined && base._props[k] !== null && base._props[k] !== "") {
-                            str += k + ": " + base._props[k] + "; ";
-                        }
-                    }
-                }
-                return str.trim();
-            },
-            set: function(val) {
-                base._props = {};
-                var s = (val === null || val === undefined) ? "" : String(val);
-                if (s) {
-                    var decls = s.split(';');
-                    for (var i = 0; i < decls.length; i++) {
-                        var d = decls[i].trim();
-                        if (!d) continue;
-                        var colon = d.indexOf(':');
-                        if (colon !== -1) {
-                            var k = d.slice(0, colon).trim().toLowerCase();
-                            var v = d.slice(colon + 1).trim();
-                            base._props[k] = v;
-                        }
-                    }
-                }
-                syncToDom();
-            },
-            configurable: true,
-            enumerable: true
-        });
-
-        Object.defineProperty(base, 'length', {
-            get: function() {
-                return base._props ? Object.keys(base._props).length : 0;
-            },
-            configurable: true,
-            enumerable: false
-        });
-
-        Object.defineProperty(base, 'cssFloat', {
-            get: function() { return base.getPropertyValue('float'); },
-            set: function(v) { base.setProperty('float', v); },
-            configurable: true,
-            enumerable: true
-        });
-
-        var rawStyle = null;
-        if (el && typeof el.getAttribute === 'function') {
-            rawStyle = el.getAttribute("style");
-        }
-        if ((rawStyle === null || rawStyle === undefined)
-            && nodeId !== undefined && typeof _getAttribute === 'function') {
-            rawStyle = _getAttribute(nodeId, "style");
-        }
-        if (rawStyle) {
-            var decls = rawStyle.split(';');
-            for (var i = 0; i < decls.length; i++) {
-                var d = decls[i].trim();
-                if (!d) continue;
-                var colon = d.indexOf(':');
-                if (colon !== -1) {
-                    var prop = d.slice(0, colon).trim().toLowerCase();
-                    var val = d.slice(colon + 1).trim();
-                    base._props[prop] = val;
-                }
-            }
-        }
-
-        return new Proxy(base, {
-            get: function(target, prop, receiver) {
-                if (typeof prop === 'string') {
-                    if (prop.startsWith('_')) {
-                        return target[prop];
-                    }
-                    if (prop === 'cssFloat') {
-                        return target.getPropertyValue('float');
-                    }
-                    if (prop in target && typeof target[prop] === 'function') return target[prop];
-                    var kebab = prop.replace(/([A-Z])/g, '-$1').toLowerCase();
-                    if (kebab === 'css-float') kebab = 'float';
-                    var val = target.getPropertyValue(kebab);
-                    if (val !== "") return val;
-                    if (target._props && target._props[prop] !== undefined) return target._props[prop];
-                    if (target._props && target._props[kebab] !== undefined) return target._props[kebab];
-                    if (prop in target) return target[prop];
-                    var idx = Number(prop);
-                    if (Number.isInteger(idx) && idx >= 0 && String(idx) === prop) {
-                        var keys = target._props ? Object.keys(target._props) : [];
-                        return keys[idx] || "";
-                    }
-                    if (_isCssProperty(kebab) || _isCssProperty(prop)) {
-                        return "";
-                    }
-                }
-                if (prop === Symbol.iterator) {
-                    return function*() {
-                        var keys = target._props ? Object.keys(target._props) : [];
-                        for (var i = 0; i < keys.length; i++) {
-                            yield keys[i];
-                        }
-                    };
-                }
-                return target[prop];
-            },
-            set: function(target, prop, value, receiver) {
-                if (prop === 'cssText') {
-                    target.cssText = value;
-                    return true;
-                }
-                if (prop === 'cssFloat') {
-                    target.setProperty('float', value);
-                    return true;
-                }
-                if (typeof prop === 'string') {
-                    if (prop.startsWith('_') || typeof target[prop] === 'function') {
-                        target[prop] = value;
-                        return true;
-                    }
-                    target.setProperty(prop, value);
-                    return true;
-                }
-                target[prop] = value;
-                return true;
-            },
-            has: function(target, prop) {
-                if (typeof prop === 'string') {
-                    if (prop.startsWith('_')) return prop in target;
-                    if (prop in target) return true;
-                    var kebab = prop.replace(/([A-Z])/g, '-$1').toLowerCase();
-                    if (kebab === 'css-float') kebab = 'float';
-                    return _isCssProperty(kebab) || _isCssProperty(prop);
-                }
-                return prop in target;
-            }
-        });
-    }
-
-    function _createClassList(nodeId, el) {
-        var proto = (typeof globalThis.DOMTokenList !== 'undefined') ? globalThis.DOMTokenList.prototype : Object.prototype;
-        var base = Object.create(proto);
-
-        function getClassStr() {
-            if (nodeId !== undefined && nodeId !== null && typeof _getAttribute === 'function') {
-                var s = _getAttribute(nodeId, "class");
-                return (s !== null && s !== undefined) ? s : "";
-            }
-            if (el && typeof el.getAttribute === 'function' && el._nodeId !== undefined) {
-                var s = el.getAttribute("class");
-                return (s !== null && s !== undefined) ? s : "";
-            }
-            return (el && el._className) || "";
-        }
-        function hasClassAttr() {
-            if (nodeId !== undefined && nodeId !== null && typeof _getAttribute === 'function') {
-                return _getAttribute(nodeId, "class") !== null;
-            }
-            if (el && typeof el.hasAttribute === 'function' && el._nodeId !== undefined) {
-                return el.hasAttribute("class");
-            }
-            return !!(el && el._className !== undefined && el._className !== null);
-        }
-        function setClassStr(val) {
-            if (nodeId !== undefined && nodeId !== null && typeof _setAttribute === 'function') {
-                _setAttribute(nodeId, "class", val);
-            }
-            if (el && typeof el.setAttribute === 'function') {
-                el.setAttribute("class", val);
-            }
-            if (el) el._className = val;
-        }
-        function getTokens() {
-            var cur = getClassStr();
-            if (!cur) return [];
-            var raw = cur.replace(/^[ \t\r\n\f]+|[ \t\r\n\f]+$/g, '').split(/[ \t\r\n\f]+/).filter(Boolean);
-            var res = [];
-            for (var i = 0; i < raw.length; i++) {
-                if (res.indexOf(raw[i]) === -1) res.push(raw[i]);
-            }
-            return res;
-        }
-        function setTokens(tokens) {
-            if (tokens.length === 0 && !hasClassAttr()) {
-                return;
-            }
-            setClassStr(tokens.join(" "));
-            if (el) _checkClassChangeTransitions(el);
-        }
-
-        function validateTokensAll(args) {
-            var list = [];
-            for (var i = 0; i < args.length; i++) {
-                var t = String(args[i]);
-                if (t === "") throw new (globalThis.DOMException || Error)("The token provided must not be empty.", "SyntaxError");
-                list.push(t);
-            }
-            for (var i = 0; i < list.length; i++) {
-                if (/[\t\n\f\r ]/.test(list[i])) throw new (globalThis.DOMException || Error)("The token provided contains HTML space characters, which are not valid in tokens.", "InvalidCharacterError");
-            }
-            return list;
-        }
-
-        base.item = function(index) {
-            var tokens = getTokens();
-            var i = Number(index);
-            if (isNaN(i) || i < 0 || i >= tokens.length) return null;
-            return tokens[i];
-        };
-        base.contains = function(cls) {
-            var t = String(cls);
-            if (t === "" || /[\t\n\f\r ]/.test(t)) return false;
-            var tokens = getTokens();
-            return tokens.indexOf(t) !== -1;
-        };
-        base.add = function() {
-            var toAdd = validateTokensAll(arguments);
-            var tokens = getTokens();
-            for (var i = 0; i < toAdd.length; i++) {
-                var token = toAdd[i];
-                if (tokens.indexOf(token) === -1) {
-                    tokens.push(token);
-                }
-            }
-            setTokens(tokens);
-        };
-        base.remove = function() {
-            var toRemove = validateTokensAll(arguments);
-            var tokens = getTokens();
-            for (var i = 0; i < toRemove.length; i++) {
-                var token = toRemove[i];
-                var idx = tokens.indexOf(token);
-                while (idx !== -1) {
-                    tokens.splice(idx, 1);
-                    idx = tokens.indexOf(token);
-                }
-            }
-            setTokens(tokens);
-        };
-        base.toggle = function(cls, force) {
-            var token = validateTokensAll([cls])[0];
-            var tokens = getTokens();
-            var idx = tokens.indexOf(token);
-            if (force === undefined) {
-                if (idx !== -1) {
-                    tokens.splice(idx, 1);
-                    setTokens(tokens);
-                    return false;
-                } else {
-                    tokens.push(token);
-                    setTokens(tokens);
-                    return true;
-                }
-            } else if (force) {
-                if (idx === -1) {
-                    tokens.push(token);
-                    setTokens(tokens);
-                }
-                return true;
-            } else {
-                if (idx !== -1) {
-                    tokens.splice(idx, 1);
-                    setTokens(tokens);
-                }
-                return false;
-            }
-        };
-        base.replace = function(oldToken, newToken) {
-            var tokensValidated = validateTokensAll([oldToken, newToken]);
-            var oldT = tokensValidated[0];
-            var newT = tokensValidated[1];
-            var tokens = getTokens();
-            var idx = tokens.indexOf(oldT);
-            if (idx === -1) return false;
-            var existingNew = tokens.indexOf(newT);
-            if (existingNew !== -1 && existingNew !== idx) {
-                if (existingNew < idx) {
-                    tokens.splice(idx, 1);
-                } else {
-                    tokens[idx] = newT;
-                    tokens.splice(existingNew, 1);
-                }
-            } else {
-                tokens[idx] = newT;
-            }
-            setTokens(tokens);
-            return true;
-        };
-        base.supports = function() {
-            throw new TypeError("DOMTokenList has no supported tokens");
-        };
-        base.toString = function() { return getClassStr(); };
-        base.forEach = function(callback, thisArg) {
-            var tokens = getTokens();
-            for (var i = 0; i < tokens.length; i++) {
-                callback.call(thisArg, tokens[i], i, this);
-            }
-        };
-        base.entries = function() {
-            var tokens = getTokens();
-            var i = 0;
-            return {
-                next: function() {
-                    if (i < tokens.length) {
-                        return { value: [i, tokens[i++]], done: false };
-                    }
-                    return { value: undefined, done: true };
-                },
-                [Symbol.iterator]: function() { return this; }
-            };
-        };
-        base.keys = function() {
-            var tokens = getTokens();
-            var i = 0;
-            return {
-                next: function() {
-                    if (i < tokens.length) {
-                        return { value: i++, done: false };
-                    }
-                    return { value: undefined, done: true };
-                },
-                [Symbol.iterator]: function() { return this; }
-            };
-        };
-        base.values = function() {
-            var tokens = getTokens();
-            var i = 0;
-            return {
-                next: function() {
-                    if (i < tokens.length) {
-                        return { value: tokens[i++], done: false };
-                    }
-                    return { value: undefined, done: true };
-                },
-                [Symbol.iterator]: function() { return this; }
-            };
-        };
-        base[Symbol.iterator] = function() {
-            return this.values();
-        };
-        base[Symbol.toStringTag] = 'DOMTokenList';
-
-        return new Proxy(base, {
-            get: function(target, prop, receiver) {
-                if (prop === 'length') {
-                    return getTokens().length;
-                }
-                if (prop === 'value') {
-                    return getClassStr();
-                }
-                if (typeof prop === 'string') {
-                    var idx = Number(prop);
-                    if (Number.isInteger(idx) && idx >= 0 && String(idx) === prop) {
-                        var tokens = getTokens();
-                        return tokens[idx];
-                    }
-                }
-                if (prop in target) {
-                    return target[prop];
-                }
-                return undefined;
-            },
-            set: function(target, prop, value) {
-                if (prop === 'value') {
-                    setClassStr(String(value));
-                    return true;
-                }
-                target[prop] = value;
-                return true;
-            },
-            has: function(target, prop) {
-                if (prop === 'length' || prop === 'value') return true;
-                if (typeof prop === 'string') {
-                    var idx = Number(prop);
-                    if (Number.isInteger(idx) && idx >= 0 && String(idx) === prop) {
-                        return idx < getTokens().length;
-                    }
-                }
-                return prop in target;
-            },
-            ownKeys: function(target) {
-                var keys = Reflect.ownKeys(target);
-                var tokens = getTokens();
-                for (var i = 0; i < tokens.length; i++) {
-                    var s = String(i);
-                    if (keys.indexOf(s) === -1) keys.push(s);
-                }
-                if (keys.indexOf('length') === -1) keys.push('length');
-                if (keys.indexOf('value') === -1) keys.push('value');
-                return keys;
-            },
-            getOwnPropertyDescriptor: function(target, prop) {
-                if (prop === 'length') {
-                    return { value: getTokens().length, writable: false, enumerable: false, configurable: true };
-                }
-                if (prop === 'value') {
-                    return { value: getClassStr(), writable: true, enumerable: true, configurable: true };
-                }
-                if (typeof prop === 'string') {
-                    var idx = Number(prop);
-                    if (Number.isInteger(idx) && idx >= 0 && String(idx) === prop) {
-                        var tokens = getTokens();
-                        if (idx < tokens.length) {
-                            return { value: tokens[idx], writable: false, enumerable: true, configurable: true };
-                        }
-                    }
-                }
-                return Object.getOwnPropertyDescriptor(target, prop);
-            }
-        });
-    }
-
-    function _getTransitionSpec(el, propName) {
-        if (!el) return null;
-        var t = (el.style && el.style.transition) || '';
-        if (t === 'none') t = '';
-        if (!t && typeof window !== 'undefined' && window.getComputedStyle) {
-            try {
-                var cs = window.getComputedStyle(el);
-                var cand = (cs && (cs.transition || cs.transitionProperty)) || '';
-                if (cand && cand !== 'none') t = cand;
-            } catch(e) {}
-        }
-        if (!t || t === 'none') {
-            return null;
-        }
-        if (t.indexOf(propName) !== -1) {
-            var isAllowDiscrete = t.indexOf('allow-discrete') !== -1;
-            var isStepEnd = t.indexOf('step-end') !== -1;
-            var matchDur = /(\d+(?:\.\d+)?)\s*(s|ms)/.exec(t);
-            var durationMs = 0;
-            if (matchDur) {
-                durationMs = parseFloat(matchDur[1]) * (matchDur[2] === 's' ? 1000 : 1);
-            }
-            return {
-                hasTransition: true,
-                allowDiscrete: isAllowDiscrete || isStepEnd,
-                stepEnd: isStepEnd,
-                durationMs: durationMs
-            };
-        }
-        return null;
-    }
-    try { globalThis._getTransitionSpec = _getTransitionSpec; } catch(e) {}

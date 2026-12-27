@@ -1,9 +1,44 @@
-    globalThis.Document.prototype.createElement = function(t) { var isXmlDoc = this._isXml || (this.contentType && this.contentType !== 'text/html' && this.contentType !== 'application/xhtml+xml'); return isXmlDoc ? (typeof _createElementXML === 'function' ? _createElementXML(this, t) : null) : ((typeof document !== 'undefined' && document.createElement) ? document.createElement(t) : null); };
-    globalThis.Document.prototype.createElementNS = function(ns, t) { return (typeof _createElementNS === 'function') ? _createElementNS(this, ns, t) : ((typeof document !== 'undefined' && document.createElementNS) ? document.createElementNS(ns, t) : this.createElement(t)); };
-    globalThis.Document.prototype.createTextNode     = function(t) { return (typeof document !== 'undefined') ? document.createTextNode(t) : null; };
-    globalThis.Document.prototype.createComment      = function(t) { return (typeof document !== 'undefined' && document.createComment) ? document.createComment(t) : null; };
-    globalThis.Document.prototype.createProcessingInstruction = function(target, data) { return (typeof document !== 'undefined' && document.createProcessingInstruction) ? document.createProcessingInstruction(target, data) : null; };
-    globalThis.Document.prototype.createDocumentFragment = function() { return (typeof document !== 'undefined' && document.createDocumentFragment) ? document.createDocumentFragment() : null; };
+    function _stampCreatedNodeForDoc(doc, node) {
+        if (!node || !doc) return node;
+        node._ownerDocument = doc;
+        node.ownerDocument = doc;
+        var realm = doc._creationRealm || doc.defaultView || null;
+        if (realm && realm !== globalThis && realm !== globalThis.window) {
+            node._creationRealm = realm;
+            if (node._nodeId !== undefined && typeof globalThis._setNodeCreationRealm === 'function') {
+                globalThis._setNodeCreationRealm(node._nodeId, realm);
+            }
+            if (typeof globalThis._ensureWrapperPrototype === 'function') {
+                try { Object.setPrototypeOf(node, Object.prototype); globalThis._ensureWrapperPrototype(node); } catch (e) {}
+            }
+        }
+        return node;
+    }
+    globalThis.Document.prototype.createElement = function(t) {
+        var isXmlDoc = this._isXml || (this.contentType && this.contentType !== 'text/html' && this.contentType !== 'application/xhtml+xml');
+        var el = isXmlDoc ? (typeof _createElementXML === 'function' ? _createElementXML(this, t) : null) : ((typeof document !== 'undefined' && document.createElement) ? document.createElement(t) : null);
+        return _stampCreatedNodeForDoc(this, el);
+    };
+    globalThis.Document.prototype.createElementNS = function(ns, t) {
+        var el = (typeof _createElementNS === 'function') ? _createElementNS(this, ns, t) : ((typeof document !== 'undefined' && document.createElementNS) ? document.createElementNS(ns, t) : this.createElement(t));
+        return _stampCreatedNodeForDoc(this, el);
+    };
+    globalThis.Document.prototype.createTextNode     = function(t) {
+        var n = (typeof document !== 'undefined') ? document.createTextNode(t) : null;
+        return _stampCreatedNodeForDoc(this, n);
+    };
+    globalThis.Document.prototype.createComment      = function(t) {
+        var n = (typeof document !== 'undefined' && document.createComment) ? document.createComment(t) : null;
+        return _stampCreatedNodeForDoc(this, n);
+    };
+    globalThis.Document.prototype.createProcessingInstruction = function(target, data) {
+        var n = (typeof document !== 'undefined' && document.createProcessingInstruction) ? document.createProcessingInstruction(target, data) : null;
+        return _stampCreatedNodeForDoc(this, n);
+    };
+    globalThis.Document.prototype.createDocumentFragment = function() {
+        var n = (typeof document !== 'undefined' && document.createDocumentFragment) ? document.createDocumentFragment() : null;
+        return _stampCreatedNodeForDoc(this, n);
+    };
     globalThis.Document.prototype.querySelector      = function(s) {
         if (arguments.length === 0) throw new TypeError("Failed to execute 'querySelector': 1 argument required, but only 0 present.");
         if (this === document && typeof document !== 'undefined') return document.querySelector(s);
@@ -119,7 +154,17 @@
     globalThis.Document.prototype.elementFromPoint   = function(x, y) { return (typeof document !== 'undefined' && document.elementFromPoint) ? document.elementFromPoint(x, y) : null; };
     globalThis.Document.prototype.elementsFromPoint  = function(x, y) { return (typeof document !== 'undefined' && document.elementsFromPoint) ? document.elementsFromPoint(x, y) : []; };
     globalThis.Document.prototype.caretPositionFromPoint = function() { return null; };
-    globalThis.Document.prototype.createRange        = function() { return (typeof document !== 'undefined' && document.createRange) ? document.createRange() : new globalThis.Range(); };
+    globalThis.Document.prototype.createRange        = function() {
+        var RangeCtor = (typeof globalThis !== 'undefined' && globalThis.Range) ? globalThis.Range : Range;
+        var r = new RangeCtor();
+        r.startContainer = this;
+        r.startOffset = 0;
+        r.endContainer = this;
+        r.endOffset = 0;
+        r.collapsed = true;
+        r.commonAncestorContainer = this;
+        return r;
+    };
     globalThis.Document.prototype.getSelection      = function() { return (typeof document !== 'undefined' && document.getSelection) ? document.getSelection() : null; };
     globalThis.Document.prototype.createNodeIterator = function(root, whatToShow, filter) {
         return (typeof document !== 'undefined' && document.createNodeIterator) ? document.createNodeIterator(root, whatToShow, filter) : null;
@@ -169,24 +214,26 @@
             if (this._documentElement !== undefined) return this._documentElement;
             var kids = this.childNodes || this._childNodes || [];
             for (var i = 0; i < kids.length; i++) { if (kids[i] && kids[i].nodeType === 1) return kids[i]; }
-            return (this === document && typeof document !== 'undefined') ? document.documentElement : null;
+            if (this === document && typeof document !== 'undefined') {
+                return (typeof document.querySelector === 'function') ? document.querySelector('html') : null;
+            }
+            return null;
         },
         set: function(v) { this._documentElement = v; }, configurable: true
     });
     Object.defineProperty(globalThis.Document.prototype, 'doctype', {
         get: function() {
-            if (this._doctype !== undefined) return this._doctype;
-            var kids = this.childNodes || [];
+            var kids = this._childNodes || this.childNodes || [];
             for (var i = 0; i < kids.length; i++) { if (kids[i] && kids[i].nodeType === 10) return kids[i]; }
-            return (this === document && typeof document !== 'undefined') ? document.doctype : null;
+            if (this._doctype !== undefined && this._doctype !== null) return this._doctype;
+            return null;
         },
         set: function(v) { this._doctype = v; }, configurable: true, enumerable: true
     });
     ['head', 'body', 'forms', 'images', 'links', 'scripts'].forEach(function(p) {
         Object.defineProperty(globalThis.Document.prototype, p, {
             get: function() {
-                if (this === document && typeof document !== 'undefined') return document[p];
-                if (this['_' + p] !== undefined) return this['_' + p];
+                if (this['_' + p] !== undefined && this['_' + p] !== null) return this['_' + p];
                 if (p === 'head' || p === 'body') {
                     var de = this.documentElement;
                     if (de) {
@@ -199,6 +246,10 @@
                                 if (p === 'body' && (tag === 'body' || tag === 'frameset')) return k;
                             }
                         }
+                    }
+                    if (this === document && typeof document.querySelector === 'function') {
+                        if (p === 'head') return document.querySelector('head');
+                        if (p === 'body') return document.querySelector('body') || document.querySelector('frameset');
                     }
                     return null;
                 }
@@ -256,6 +307,18 @@
         });
     }
     globalThis.HTMLDocument = globalThis.Document;
+    if (typeof globalThis.Document === 'function' && !globalThis.Document.parseHTMLUnsafe) {
+        globalThis.Document.parseHTMLUnsafe = function(html) {
+            if (arguments.length === 0) throw new TypeError("Failed to execute 'parseHTMLUnsafe' on 'Document': 1 argument required, but only 0 present.");
+            if (typeof globalThis.__mangoParseHTMLUnsafe === 'function') {
+                return globalThis.__mangoParseHTMLUnsafe(html);
+            }
+            if (typeof globalThis.DOMParser === 'function') {
+                return new globalThis.DOMParser().parseFromString(String(html), 'text/html');
+            }
+            return null;
+        };
+    }
 
     // window / Window prototype
     globalThis.Window = function() {};
@@ -264,9 +327,83 @@
     var _winScrollX = 0;
     var _winScrollY = 0;
 
-    function _setWinScroll(x, y, suppressEvent) {
-        var newX = Math.max(0, Number(x) || 0);
-        var newY = Math.max(0, Number(y) || 0);
+    function _fireScrollEndNow(target, isRoot) {
+        if (!target && !isRoot) return;
+        var evTarget = isRoot ? (typeof document !== 'undefined' ? document : globalThis) : target;
+        if (!evTarget || typeof evTarget.dispatchEvent !== 'function') return;
+        try {
+            var ev = new Event('scrollend', { bubbles: Boolean(isRoot), cancelable: false });
+            ev._isTrusted = true;
+            evTarget.dispatchEvent(ev);
+        } catch (e) {}
+    }
+    globalThis._fireScrollEndNow = _fireScrollEndNow;
+
+    var _pendingScrollQueue = [];
+    var _scrollFlushTimer = null;
+    function _flushPendingScrollEvents() {
+        _scrollFlushTimer = null;
+        var items = _pendingScrollQueue.slice();
+        _pendingScrollQueue.length = 0;
+        for (var i = 0; i < items.length; i++) {
+            var item = items[i];
+            if (!item.suppressScrollend) {
+                _fireScrollEndNow(item.target, item.isRoot);
+            }
+        }
+    }
+    globalThis._scheduleScrollEvents = function(target, isRoot, suppressScrollend) {
+        var evTarget = isRoot ? (typeof document !== 'undefined' ? document : globalThis) : target;
+        if (evTarget && typeof evTarget.dispatchEvent === 'function') {
+            try {
+                var se = new Event('scroll', { bubbles: Boolean(isRoot), cancelable: false });
+                se._isTrusted = true;
+                evTarget.dispatchEvent(se);
+            } catch (e) {}
+        }
+        if (suppressScrollend) return;
+        for (var i = 0; i < _pendingScrollQueue.length; i++) {
+            if (_pendingScrollQueue[i].target === target && _pendingScrollQueue[i].isRoot === Boolean(isRoot)) {
+                return;
+            }
+        }
+        _pendingScrollQueue.push({ target: target, isRoot: Boolean(isRoot), suppressScrollend: false });
+        if (_scrollFlushTimer === null) {
+            _scrollFlushTimer = setTimeout(_flushPendingScrollEvents, 0);
+        }
+    };
+
+    Object.defineProperty(globalThis, 'onscrollend', {
+        get: function() { return this._onscrollend !== undefined ? this._onscrollend : null; },
+        set: function(fn) { this._onscrollend = (typeof fn === 'function') ? fn : null; },
+        configurable: true,
+        enumerable: true
+    });
+    if (globalThis.Document && globalThis.Document.prototype) {
+        Object.defineProperty(globalThis.Document.prototype, 'onscrollend', {
+            get: function() { return this._onscrollend !== undefined ? this._onscrollend : null; },
+            set: function(fn) { this._onscrollend = (typeof fn === 'function') ? fn : null; },
+            configurable: true,
+            enumerable: true
+        });
+    }
+
+    function _setWinScroll(x, y, suppressEvent, suppressScrollend) {
+        var numX = Number(x);
+        var numY = Number(y);
+        var newX = Math.max(0, isNaN(numX) ? 0 : numX);
+        var newY = Math.max(0, isNaN(numY) ? 0 : numY);
+        if (typeof document !== 'undefined') {
+            var se = document.scrollingElement || document.documentElement || document.body;
+            var vw = (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : 1280;
+            var vh = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : 720;
+            if (se) {
+                var sw = se.scrollWidth || 0;
+                var sh = se.scrollHeight || 0;
+                if (sw > vw) newX = Math.min(newX, sw - vw);
+                if (sh > vh) newY = Math.min(newY, sh - vh);
+            }
+        }
         var changed = (newX !== _winScrollX || newY !== _winScrollY);
         _winScrollX = newX;
         _winScrollY = newY;
@@ -285,14 +422,7 @@
                 try { globalThis._scrollTo(newX, newY, false); } catch(e) {}
             }
             if (!suppressEvent) {
-                if (typeof globalThis._dispatchInternalEvent === 'function') {
-                    try { globalThis._dispatchInternalEvent(-1, 'scroll', { bubbles: false, cancelable: false, eventType: 'ui' }); } catch(e) {}
-                } else if (typeof globalThis.dispatchEvent === 'function') {
-                    try {
-                        var ev = (typeof globalThis.Event === 'function') ? new globalThis.Event('scroll') : { type: 'scroll' };
-                        globalThis.dispatchEvent(ev);
-                    } catch(e) {}
-                }
+                globalThis._scheduleScrollEvents(globalThis, true, Boolean(suppressScrollend));
             }
         }
     }
@@ -325,20 +455,22 @@
         var startX = _winScrollX;
         var startY = _winScrollY;
         var startTime = Date.now();
-        var duration = 300;
+        var duration = 200;
         function step() {
             var elapsed = Date.now() - startTime;
             var progress = Math.min(1.0, elapsed / duration);
             var ease = 1.0 - Math.pow(1.0 - progress, 3);
             var curX = startX + (targetX - startX) * ease;
             var curY = startY + (targetY - startY) * ease;
-            _setWinScroll(curX, curY, false);
+            _setWinScroll(curX, curY, false, progress < 1.0);
             if (progress < 1.0) {
                 if (typeof globalThis.requestAnimationFrame === 'function') {
                     globalThis.requestAnimationFrame(step);
                 } else if (typeof setTimeout === 'function') {
                     setTimeout(step, 16);
                 }
+            } else {
+                setTimeout(function() { _fireScrollEndNow(globalThis, true); }, 0);
             }
         }
         step();
@@ -436,6 +568,9 @@
         };
         this.postMessage = function(message, targetOrigin, transfer) {
             if (self.closed) return;
+            if (typeof globalThis._dispatchPostMessage === 'function') {
+                return globalThis._dispatchPostMessage(self.opener || globalThis.window, self, message, targetOrigin, transfer);
+            }
             var clonedData;
             try {
                 clonedData = (typeof structuredClone === 'function') ? structuredClone(message) : message;
@@ -477,6 +612,9 @@
             globalThis.window.opener = null;
         }
         globalThis.window.postMessage = function(message, targetOrigin, transfer) {
+            if (typeof globalThis._dispatchPostMessage === 'function') {
+                return globalThis._dispatchPostMessage(globalThis._currentActiveWindow || globalThis.window, globalThis.window, message, targetOrigin, transfer);
+            }
             var clonedData;
             try {
                 clonedData = (typeof structuredClone === 'function') ? structuredClone(message) : message;

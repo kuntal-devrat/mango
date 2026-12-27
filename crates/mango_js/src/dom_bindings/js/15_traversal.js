@@ -52,15 +52,49 @@
             err.code = 11;
             throw err;
         }
+        var filterWin = (filter && typeof globalThis._getRealmWindow === 'function') ? globalThis._getRealmWindow(filter) : null;
+        if (filterWin && typeof globalThis._isWindowFullyActive === 'function' && !globalThis._isWindowFullyActive(filterWin)) {
+            return 2; // FILTER_REJECT
+        }
+        var filterTypeError = (filterWin && filterWin.TypeError) ? filterWin.TypeError : TypeError;
+        // A NodeFilter is a callback interface: a non-function value is still
+        // an object, and `acceptNode` is looked up on every traversal step.
+        // A missing or non-callable `acceptNode` is a TypeError, not a silent
+        // accept (DOM spec, "Filter" steps of traverse).
+        var callback = null;
+        if (typeof filter === 'function') {
+            callback = filter;
+        } else if (filter !== null && typeof filter === 'object') {
+            var accept = null;
+            if (filterWin && filterWin._realmId > 0 && typeof globalThis._mangoCallInRealm === 'function') {
+                if (!filterWin._getAcceptNode) {
+                    filterWin._getAcceptNode = filterWin.Function('f', 'return f.acceptNode;');
+                }
+                var accRes = globalThis._mangoCallInRealm(filterWin._realmId, filterWin._getAcceptNode, filterWin, [filter]);
+                if (!accRes[0]) throw accRes[1];
+                accept = accRes[1];
+            } else {
+                accept = filter.acceptNode;
+            }
+            if (typeof accept !== 'function') {
+                throw new filterTypeError("Failed to execute 'traverse': NodeFilter.acceptNode is not a function.");
+            }
+            callback = accept;
+        } else if (filter !== null && filter !== undefined) {
+            throw new filterTypeError("Failed to execute 'traverse': parameter 3 is not of type 'NodeFilter'.");
+        }
         if (traverser) traverser._isTraversing = true;
         try {
-            var res = 1;
-            if (typeof filter === 'function') {
-                res = filter(node);
-            } else if (filter && typeof filter.acceptNode === 'function') {
-                res = filter.acceptNode(node);
+            if (callback) {
+                var cbWin = (typeof globalThis._getRealmWindow === 'function') ? (globalThis._getRealmWindow(callback) || filterWin) : filterWin;
+                if (cbWin && cbWin._realmId > 0 && typeof globalThis._mangoCallInRealm === 'function') {
+                    var callRes = globalThis._mangoCallInRealm(cbWin._realmId, callback, filter, [node]);
+                    if (!callRes[0]) throw callRes[1];
+                    return Number(callRes[1]);
+                }
+                return Number(callback.call(filter, node));
             }
-            return Number(res);
+            return 1;
         } finally {
             if (traverser) traverser._isTraversing = false;
         }
@@ -192,16 +226,15 @@
         while (node) {
             var sib = node.previousSibling;
             while (sib) {
-                var f = _filterTestNode(this, this._whatToShow, this._filter, sib);
+                node = sib;
+                var f = _filterTestNode(this, this._whatToShow, this._filter, node);
                 if (f === 1) {
-                    this._currentNode = sib;
-                    return sib;
+                    this._currentNode = node;
+                    return node;
                 }
-                var sub = (f === 3) ? _getLastChild(sib) : null;
-                if (sub) {
-                    sib = sub;
-                } else {
-                    sib = sib.previousSibling;
+                sib = _getLastChild(node);
+                if (f === 2 || !sib) {
+                    sib = node.previousSibling;
                 }
             }
             node = node.parentNode;
@@ -217,16 +250,15 @@
         while (node) {
             var sib = node.nextSibling;
             while (sib) {
-                var f = _filterTestNode(this, this._whatToShow, this._filter, sib);
+                node = sib;
+                var f = _filterTestNode(this, this._whatToShow, this._filter, node);
                 if (f === 1) {
-                    this._currentNode = sib;
-                    return sib;
+                    this._currentNode = node;
+                    return node;
                 }
-                var sub = (f === 3) ? _getFirstChild(sib) : null;
-                if (sub) {
-                    sib = sub;
-                } else {
-                    sib = sib.nextSibling;
+                sib = _getFirstChild(node);
+                if (f === 2 || !sib) {
+                    sib = node.nextSibling;
                 }
             }
             node = node.parentNode;
@@ -251,7 +283,7 @@
                     this._currentNode = node;
                     return node;
                 }
-                sib = sib.previousSibling;
+                sib = node.previousSibling;
             }
             if (node === this._root || !node.parentNode) return null;
             node = node.parentNode;

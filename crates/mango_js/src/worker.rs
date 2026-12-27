@@ -2,7 +2,7 @@
 //!
 //! Provides true multi-threaded background JavaScript execution adhering to the
 //! W3C Web Workers specification. Each `Worker` instance runs in a dedicated OS thread
-//! with an independent V8 `JsRuntime` (via `deno_core`), communicating bidirectionally with the main
+//! with an independent QuickJS runtime, communicating bidirectionally with the main
 //! thread through thread-safe message channels.
 
 use std::collections::HashMap;
@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
-use deno_core::{OpState, op2};
+use crate::op_compat::OpState;
 
 /// Inbound messages sent from the main thread to a background worker thread.
 #[derive(Debug)]
@@ -25,15 +25,25 @@ pub struct WorkerHandle {
     pub id: u64,
     pub tx: Sender<WorkerInboundMsg>,
     pub _thread: Option<JoinHandle<()>>,
-    isolate: Arc<Mutex<Option<deno_core::v8::IsolateHandle>>>,
+    interrupt: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
 }
+
+/// Stored binary payload and MIME type backing a `blob:` URL.
+#[derive(Debug, Clone)]
+pub struct BlobEntry {
+    pub bytes: Vec<u8>,
+    pub content_type: String,
+}
+
+/// Thread-safe registry mapping `blob:` URLs to their backing binary payloads.
+pub type BlobRegistry = Arc<Mutex<HashMap<String, BlobEntry>>>;
 
 /// Thread-safe manager for all active Web Workers in the page.
 #[derive(Clone, Default)]
 pub struct WorkerManager {
     workers: Arc<Mutex<HashMap<u64, WorkerHandle>>>,
-    blob_urls: Arc<Mutex<HashMap<String, String>>>,
+    blob_urls: BlobRegistry,
 }
 
 impl WorkerManager {
@@ -46,18 +56,42 @@ impl WorkerManager {
 
     /// Registers text content for a `blob:` URL so workers can load inline blob scripts.
     pub fn register_blob(&self, url: String, content: String) {
+        self.register_blob_bytes(url, content.into_bytes(), "text/javascript".to_string());
+    }
+
+    /// Registers raw binary content and MIME type for a `blob:` URL.
+    pub fn register_blob_bytes(&self, url: String, bytes: Vec<u8>, content_type: String) {
         if let Ok(mut map) = self.blob_urls.lock() {
-            map.insert(url, content);
+            map.insert(
+                url,
+                BlobEntry {
+                    bytes,
+                    content_type,
+                },
+            );
         }
     }
 
-    /// Looks up content for a registered `blob:` URL.
-    pub fn get_blob(&self, url: &str) -> Option<String> {
+    /// Unregisters a `blob:` URL (called by `URL.revokeObjectURL`).
+    pub fn revoke_blob(&self, url: &str) {
+        if let Ok(mut map) = self.blob_urls.lock() {
+            map.remove(url);
+        }
+    }
+
+    /// Looks up the binary payload and MIME type for a registered `blob:` URL.
+    pub fn get_blob_entry(&self, url: &str) -> Option<BlobEntry> {
         self.blob_urls.lock().ok()?.get(url).cloned()
     }
 
+    /// Looks up UTF-8 text content for a registered `blob:` URL.
+    pub fn get_blob(&self, url: &str) -> Option<String> {
+        let entry = self.get_blob_entry(url)?;
+        Some(String::from_utf8_lossy(&entry.bytes).into_owned())
+    }
+
     /// Returns a shared handle to the blob URL registry.
-    pub fn blob_urls(&self) -> Arc<Mutex<HashMap<String, String>>> {
+    pub fn blob_urls(&self) -> BlobRegistry {
         self.blob_urls.clone()
     }
 
@@ -74,8 +108,8 @@ impl WorkerManager {
         let base_url = page_url.to_string();
         let blobs = self.blob_urls.clone();
         let main_tasks = tasks.clone();
-        let isolate = Arc::new(Mutex::new(None));
-        let worker_isolate = isolate.clone();
+        let interrupt = Arc::new(AtomicBool::new(false));
+        let worker_interrupt = interrupt.clone();
         let running = Arc::new(AtomicBool::new(true));
         let worker_running = running.clone();
 
@@ -89,7 +123,7 @@ impl WorkerManager {
                     rx,
                     blobs,
                     main_tasks,
-                    worker_isolate,
+                    worker_interrupt,
                     worker_running,
                 );
             })
@@ -99,7 +133,7 @@ impl WorkerManager {
             id,
             tx,
             _thread: thread_handle,
-            isolate,
+            interrupt,
             running,
         };
 
@@ -154,11 +188,7 @@ impl WorkerManager {
 
     fn stop_worker(&self, worker: &WorkerHandle) {
         worker.running.store(false, Ordering::Release);
-        if let Ok(isolate) = worker.isolate.lock()
-            && let Some(isolate) = isolate.as_ref()
-        {
-            isolate.terminate_execution();
-        }
+        worker.interrupt.store(true, Ordering::SeqCst);
     }
 }
 
@@ -169,18 +199,98 @@ impl Drop for WorkerManager {
 }
 
 /// Resolves script content from a URL (blob, data, HTTP, local path, or inline text).
+/// Returns true if `url` is an absolute URL reference, i.e. it starts with a
+/// scheme such as `https:`, `blob:` or `data:`.
+fn has_url_scheme(url: &str) -> bool {
+    let bytes = url.as_bytes();
+    if bytes.is_empty() || !bytes[0].is_ascii_alphabetic() {
+        return false;
+    }
+    for &b in bytes {
+        if b == b':' {
+            return true;
+        }
+        if !(b.is_ascii_alphanumeric() || b == b'+' || b == b'-' || b == b'.') {
+            return false;
+        }
+    }
+    false
+}
+
+/// Collapses `.` and `..` segments, keeping the leading slash.
+fn remove_dot_segments(path: &str) -> String {
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in path.split('/') {
+        match segment {
+            "." => {}
+            ".." => {
+                segments.pop();
+            }
+            other => segments.push(other),
+        }
+    }
+    segments.join("/")
+}
+
+/// Resolves a worker script reference against the creating document's URL.
+///
+/// `new Worker("worker.js")` and `importScripts("/resources/testharness.js")`
+/// are both resolved against the document (or worker) base URL, exactly like
+/// the URL parser would. Anything that cannot be a URL reference (inline
+/// script source) and any non-HTTP base is passed through untouched.
+fn resolve_worker_url(url: &str, base: &str) -> String {
+    if url.is_empty() || has_url_scheme(url) {
+        return url.to_string();
+    }
+    let is_remote_base = base.starts_with("http://") || base.starts_with("https://");
+    // Inline script source, not a URL reference (only outside HTTP(S) origins).
+    if !is_remote_base
+        && (url.contains(char::is_whitespace) || url.contains(';') || url.contains('{'))
+    {
+        return url.to_string();
+    }
+    let Ok(base_url) = mango_net::Url::parse(base) else {
+        return url.to_string();
+    };
+    let scheme = base_url.scheme.as_str();
+    if scheme != "http" && scheme != "https" {
+        return url.to_string();
+    }
+    let host = base_url.host.clone().unwrap_or_default();
+    let origin = match base_url.port {
+        Some(port) => format!("{scheme}://{host}:{port}"),
+        None => format!("{scheme}://{host}"),
+    };
+    if let Some(network_path) = url.strip_prefix("//") {
+        return format!("{scheme}://{network_path}");
+    }
+    if url.starts_with('/') {
+        return format!("{origin}{}", remove_dot_segments(url));
+    }
+    let path = base_url.path.as_str();
+    let directory = match path.rfind('/') {
+        Some(index) => &path[..=index],
+        None => "/",
+    };
+    format!(
+        "{origin}{}",
+        remove_dot_segments(&format!("{directory}{url}"))
+    )
+}
+
 pub(crate) fn resolve_script_content(
     script_url: &str,
     base_url: &str,
-    blobs: &Arc<Mutex<HashMap<String, String>>>,
+    blobs: &BlobRegistry,
 ) -> Result<String, String> {
-    let trimmed = script_url.trim();
+    let resolved_url = resolve_worker_url(script_url.trim(), base_url);
+    let trimmed = resolved_url.as_str();
 
     // 1. Check blob URL cache
     if trimmed.starts_with("blob:") {
         if let Ok(map) = blobs.lock() {
-            if let Some(content) = map.get(trimmed) {
-                return Ok(content.clone());
+            if let Some(entry) = map.get(trimmed) {
+                return Ok(String::from_utf8_lossy(&entry.bytes).into_owned());
             }
         }
         return Err(format!("Blob URL not found: {}", trimmed));
@@ -267,10 +377,12 @@ pub(crate) fn resolve_script_content(
     }
 
     // 5. If it looks like raw executable JavaScript (e.g., inline code passed in tests), use it
-    if trimmed.contains(';')
-        || trimmed.contains('{')
-        || trimmed.contains("self.")
-        || trimmed.contains("postMessage")
+    // only for non-HTTP(S) test origins.
+    if !is_remote_origin
+        && (trimmed.contains(';')
+            || trimmed.contains('{')
+            || trimmed.contains("self.")
+            || trimmed.contains("postMessage"))
     {
         return Ok(trimmed.to_string());
     }
@@ -283,14 +395,37 @@ pub(crate) fn resolve_script_content(
 
 struct WorkerState {
     id: u64,
+    script_url: String,
     base_url: String,
-    blobs: Arc<Mutex<HashMap<String, String>>>,
+    blobs: BlobRegistry,
     main_tasks: Arc<Mutex<Vec<String>>>,
     is_running: Arc<AtomicBool>,
+    timers: Vec<(u64, std::time::Instant)>,
 }
 
-#[op2(fast)]
-fn op_worker_native_post_message(state: &mut OpState, #[string] text: String) {
+fn op_worker_schedule_timer(state: &mut OpState, id: u64, delay_ms: f64) {
+    if let Some(ws) = state.try_borrow_mut::<WorkerState>() {
+        let ms = if delay_ms.is_finite() && delay_ms > 0.0 {
+            delay_ms.ceil() as u64
+        } else {
+            0
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        if let Some(entry) = ws.timers.iter_mut().find(|(tid, _)| *tid == id) {
+            entry.1 = deadline;
+        } else {
+            ws.timers.push((id, deadline));
+        }
+    }
+}
+
+fn op_worker_cancel_timer(state: &mut OpState, id: u64) {
+    if let Some(ws) = state.try_borrow_mut::<WorkerState>() {
+        ws.timers.retain(|(tid, _)| *tid != id);
+    }
+}
+
+fn op_worker_native_post_message(state: &mut OpState, text: String) {
     if let Some(ws) = state.try_borrow::<WorkerState>() {
         let escaped = serde_json::to_string(&text).unwrap_or_else(|_| format!("\"{}\"", text));
         let cmd = format!(
@@ -304,31 +439,134 @@ fn op_worker_native_post_message(state: &mut OpState, #[string] text: String) {
     }
 }
 
-#[op2(fast)]
 fn op_worker_native_close(state: &mut OpState) {
     if let Some(ws) = state.try_borrow::<WorkerState>() {
         ws.is_running.store(false, Ordering::Relaxed);
     }
 }
 
-#[op2]
-#[string]
-fn op_worker_load_script(state: &mut OpState, #[string] url: String) -> Option<String> {
+fn op_worker_load_script(state: &mut OpState, url: String) -> Option<String> {
     if let Some(ws) = state.try_borrow::<WorkerState>() {
-        resolve_script_content(&url, &ws.base_url, &ws.blobs).ok()
+        let base = if ws.script_url.starts_with("http://") || ws.script_url.starts_with("https://") {
+            &ws.script_url
+        } else {
+            &ws.base_url
+        };
+        resolve_script_content(&url, base, &ws.blobs).ok()
     } else {
         None
     }
 }
 
-deno_core::extension!(
-    mango_worker_runtime,
-    ops = [
-        op_worker_native_post_message,
-        op_worker_native_close,
-        op_worker_load_script,
-    ],
-);
+fn install_worker_ops<'js>(
+    ctx: &rquickjs::Ctx<'js>,
+    op_state: std::rc::Rc<std::cell::RefCell<OpState>>,
+) -> rquickjs::Result<()> {
+    use crate::ops::quickjs_bridge::{FromQjsArg, ensure_deno_ops_object, make_js_op};
+    use rquickjs::Value;
+    let ops = ensure_deno_ops_object(ctx)?;
+
+    {
+        let st = std::rc::Rc::clone(&op_state);
+        ops.set(
+            "op_worker_native_post_message",
+            make_js_op(ctx, move |ctx, args| {
+                let raw = args
+                    .0
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+                let text = String::from_qjs_arg(&ctx, raw)?;
+                op_worker_native_post_message(&mut st.borrow_mut(), text);
+                Ok(Value::new_undefined(ctx.clone()))
+            })?,
+        )?;
+    }
+    {
+        let st = std::rc::Rc::clone(&op_state);
+        ops.set(
+            "op_worker_native_close",
+            make_js_op(ctx, move |ctx, _args| {
+                op_worker_native_close(&mut st.borrow_mut());
+                Ok(Value::new_undefined(ctx.clone()))
+            })?,
+        )?;
+    }
+    {
+        let st = std::rc::Rc::clone(&op_state);
+        ops.set(
+            "op_worker_load_script",
+            make_js_op(ctx, move |ctx, args| {
+                let raw = args
+                    .0
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+                let url = String::from_qjs_arg(&ctx, raw)?;
+                match op_worker_load_script(&mut st.borrow_mut(), url) {
+                    Some(code) => Ok(rquickjs::String::from_str(ctx.clone(), &code)?.into_value()),
+                    None => Ok(Value::new_null(ctx.clone())),
+                }
+            })?,
+        )?;
+    }
+    {
+        let st = std::rc::Rc::clone(&op_state);
+        ops.set(
+            "op_worker_schedule_timer",
+            make_js_op(ctx, move |ctx, args| {
+                let id = args
+                    .0
+                    .first()
+                    .and_then(|v| v.as_number())
+                    .map(|n| n.max(0.0) as u64)
+                    .unwrap_or(0);
+                let delay = args
+                    .0
+                    .get(1)
+                    .and_then(|v| v.as_number())
+                    .unwrap_or(0.0);
+                op_worker_schedule_timer(&mut st.borrow_mut(), id, delay);
+                Ok(Value::new_undefined(ctx.clone()))
+            })?,
+        )?;
+    }
+    {
+        let st = std::rc::Rc::clone(&op_state);
+        ops.set(
+            "op_worker_cancel_timer",
+            make_js_op(ctx, move |ctx, args| {
+                let id = args
+                    .0
+                    .first()
+                    .and_then(|v| v.as_number())
+                    .map(|n| n.max(0.0) as u64)
+                    .unwrap_or(0);
+                op_worker_cancel_timer(&mut st.borrow_mut(), id);
+                Ok(Value::new_undefined(ctx.clone()))
+            })?,
+        )?;
+        ops.set(
+            "op_worker_random_bytes",
+            make_js_op(ctx, move |ctx, args| {
+                let len = args
+                    .0
+                    .first()
+                    .and_then(|v| v.as_number())
+                    .map(|n| n.max(0.0) as usize)
+                    .unwrap_or(0)
+                    .min(65536);
+                let bytes = crate::ops::web::op_mango_random_bytes(len as u32);
+                let arr = rquickjs::Array::new(ctx.clone())?;
+                for (i, b) in bytes.into_iter().enumerate() {
+                    arr.set(i, b as i32)?;
+                }
+                Ok(arr.into_value())
+            })?,
+        )?;
+    }
+    Ok(())
+}
 
 /// Execution loop inside the dedicated background worker OS thread.
 fn run_worker_thread(
@@ -336,9 +574,9 @@ fn run_worker_thread(
     script_url: String,
     base_url: String,
     rx: Receiver<WorkerInboundMsg>,
-    blobs: Arc<Mutex<HashMap<String, String>>>,
+    blobs: BlobRegistry,
     main_tasks: Arc<Mutex<Vec<String>>>,
-    isolate_slot: Arc<Mutex<Option<deno_core::v8::IsolateHandle>>>,
+    interrupt: Arc<AtomicBool>,
     is_running: Arc<AtomicBool>,
 ) {
     let tokio_rt = tokio::runtime::Builder::new_current_thread()
@@ -347,21 +585,45 @@ fn run_worker_thread(
         .ok();
     let _guard = tokio_rt.as_ref().map(|r| r.enter());
 
-    let mut runtime = deno_core::JsRuntime::new(deno_core::RuntimeOptions {
-        extensions: vec![mango_worker_runtime::init()],
-        ..Default::default()
-    });
-    if let Ok(mut slot) = isolate_slot.lock() {
-        *slot = Some(runtime.v8_isolate().thread_safe_handle());
-    }
+    let Ok(rt) = rquickjs::Runtime::new() else {
+        return;
+    };
+    #[cfg(target_pointer_width = "32")]
+    rt.set_memory_limit(64 * 1024 * 1024);
+    #[cfg(not(target_pointer_width = "32"))]
+    rt.set_memory_limit(256 * 1024 * 1024);
+    rt.set_max_stack_size(2 * 1024 * 1024);
+    let interrupt_cb = interrupt.clone();
+    rt.set_interrupt_handler(Some(Box::new(move || interrupt_cb.load(Ordering::Relaxed))));
+    let Ok(ctx) = rquickjs::Context::full(&rt) else {
+        return;
+    };
 
-    runtime.op_state().borrow_mut().put(WorkerState {
+    let op_state = std::rc::Rc::new(std::cell::RefCell::new(OpState::new()));
+    op_state.borrow_mut().put(WorkerState {
         id,
+        script_url: script_url.clone(),
         base_url: base_url.clone(),
         blobs: blobs.clone(),
         main_tasks: main_tasks.clone(),
         is_running: is_running.clone(),
+        timers: Vec::new(),
     });
+
+    let _ = ctx.with(|ctx| install_worker_ops(&ctx, op_state.clone()));
+
+    let exec_worker = |label: &str, code: &str| -> Result<(), String> {
+        use rquickjs::CatchResultExt;
+        ctx.with(|ctx| {
+            let mut opts = rquickjs::context::EvalOptions::default();
+            opts.global = true;
+            opts.strict = false;
+            opts.filename = Some(label.to_string());
+            ctx.eval_with_options::<(), _>(code, opts)
+                .catch(&ctx)
+                .map_err(crate::runtime::quickjs_runtime::format_caught_error)
+        })
+    };
 
     // Install worker global environment shim
     let href_json = serde_json::to_string(&script_url).unwrap_or_else(|_| "\"\"".to_string());
@@ -372,6 +634,33 @@ fn run_worker_thread(
         globalThis.onmessage = null;
         globalThis.onerror = null;
         globalThis._workerListeners = {{}};
+
+        // WorkerGlobalScope / DedicatedWorkerGlobalScope. Feature detection (in
+        // the test harness and in libraries) identifies a dedicated worker by
+        // testing `self instanceof DedicatedWorkerGlobalScope`, so the global
+        // object has to satisfy that.
+        globalThis.WorkerGlobalScope = function WorkerGlobalScope() {{
+            throw new TypeError("Illegal constructor");
+        }};
+        globalThis.DedicatedWorkerGlobalScope = function DedicatedWorkerGlobalScope() {{
+            throw new TypeError("Illegal constructor");
+        }};
+        globalThis.DedicatedWorkerGlobalScope.prototype = Object.create(globalThis.WorkerGlobalScope.prototype, {{
+            constructor: {{ value: globalThis.DedicatedWorkerGlobalScope, writable: true, configurable: true }}
+        }});
+        try {{
+            Object.defineProperty(globalThis.WorkerGlobalScope, Symbol.hasInstance, {{
+                value: function (value) {{ return value === globalThis; }},
+                configurable: true
+            }});
+            Object.defineProperty(globalThis.DedicatedWorkerGlobalScope, Symbol.hasInstance, {{
+                value: function (value) {{ return value === globalThis; }},
+                configurable: true
+            }});
+        }} catch (e) {{}}
+        try {{
+            Object.setPrototypeOf(globalThis, globalThis.DedicatedWorkerGlobalScope.prototype);
+        }} catch (e) {{}}
 
         if (typeof globalThis.console === 'undefined') {{
             globalThis.console = {{
@@ -384,28 +673,64 @@ fn run_worker_thread(
         }}
 
         var _timerId = 1;
-        var _activeTimers = {{}};
+        var _activeTimers = Object.create(null);
+        globalThis._mangoRunWorkerTimer = function(id) {{
+            var entry = _activeTimers[id];
+            if (!entry) return;
+            if (!entry.repeat) {{
+                delete _activeTimers[id];
+            }} else {{
+                _ops.op_worker_schedule_timer(id, entry.delay);
+            }}
+            try {{
+                if (typeof entry.fn === 'function') entry.fn.apply(globalThis, entry.args);
+            }} catch(e) {{
+                if (typeof globalThis._reportException === 'function') globalThis._reportException(e);
+                else if (typeof console !== 'undefined') console.error(e);
+            }}
+        }};
         globalThis.setTimeout = function(fn, delay) {{
             var id = _timerId++;
-            _activeTimers[id] = true;
-            Promise.resolve().then(function() {{
-                if (_activeTimers[id]) {{
-                    delete _activeTimers[id];
-                    if (typeof fn === 'function') {{
-                        try {{ fn(); }} catch(e) {{ if (typeof console !== 'undefined') console.error(e); }}
-                    }}
-                }}
-            }});
+            var args = Array.prototype.slice.call(arguments, 2);
+            var ms = Math.max(0, Number(delay) || 0);
+            _activeTimers[id] = {{ fn: fn, args: args, repeat: false, delay: ms }};
+            _ops.op_worker_schedule_timer(id, ms);
             return id;
         }};
         globalThis.clearTimeout = function(id) {{
-            delete _activeTimers[id];
+            var n = Number(id) || 0;
+            delete _activeTimers[n];
+            _ops.op_worker_cancel_timer(n);
         }};
-        globalThis.setInterval = globalThis.setTimeout;
+        globalThis.setInterval = function(fn, delay) {{
+            var id = _timerId++;
+            var args = Array.prototype.slice.call(arguments, 2);
+            var ms = Math.max(0, Number(delay) || 0);
+            _activeTimers[id] = {{ fn: fn, args: args, repeat: true, delay: ms }};
+            _ops.op_worker_schedule_timer(id, ms);
+            return id;
+        }};
         globalThis.clearInterval = globalThis.clearTimeout;
 
         var _workerHref = {href_json};
-        globalThis.location = {{
+        var _parsedLoc = null;
+        try {{
+            var _lm = /^([a-zA-Z][a-zA-Z0-9+.-]*:)\/\/([^\/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/.exec(_workerHref);
+            if (_lm) {{
+                _parsedLoc = {{
+                    href: _workerHref,
+                    origin: _lm[1] + "//" + _lm[2],
+                    protocol: _lm[1],
+                    host: _lm[2],
+                    hostname: _lm[2].replace(/:\d+$/, ""),
+                    pathname: _lm[3] || "/",
+                    search: _lm[4] || "",
+                    hash: _lm[5] || "",
+                    toString: function() {{ return this.href; }}
+                }};
+            }}
+        }} catch (e) {{}}
+        globalThis.location = _parsedLoc || {{
             href: _workerHref,
             origin: "null",
             protocol: "about:",
@@ -420,20 +745,23 @@ fn run_worker_thread(
         globalThis.crypto = {{
             getRandomValues: function(buf) {{
                 if (buf && buf.length !== undefined) {{
-                    for (var i = 0; i < buf.length; i++) buf[i] = Math.floor(Math.random() * 256);
+                    if (buf.length > 65536) {{
+                        throw new RangeError("Failed to execute 'getRandomValues': The ArrayBufferView's byte length exceeds 65536.");
+                    }}
+                    var bytes = _ops.op_worker_random_bytes(buf.length);
+                    for (var i = 0; i < buf.length; i++) buf[i] = bytes[i];
                 }}
                 return buf;
             }},
             randomUUID: function() {{
-                var s = [];
-                var hexDigits = "0123456789abcdef";
-                for (var i = 0; i < 36; i++) {{
-                    s[i] = hexDigits.substr(Math.floor(Math.random() * 0x10), 1);
+                var bytes = _ops.op_worker_random_bytes(16);
+                bytes[6] = (bytes[6] & 0x0f) | 0x40;
+                bytes[8] = (bytes[8] & 0x3f) | 0x80;
+                var hex = [];
+                for (var i = 0; i < 16; i++) {{
+                    hex.push((bytes[i] + 0x100).toString(16).slice(1));
                 }}
-                s[14] = "4";
-                s[19] = hexDigits.substr((s[19] & 0x3) | 0x8, 1);
-                s[8] = s[13] = s[18] = s[23] = "-";
-                return s.join("");
+                return hex.slice(0, 4).join("") + "-" + hex.slice(4, 6).join("") + "-" + hex.slice(6, 8).join("") + "-" + hex.slice(8, 10).join("") + "-" + hex.slice(10, 16).join("");
             }}
         }};
 
@@ -486,19 +814,34 @@ fn run_worker_thread(
         globalThis._handleIncomingMessage = function(jsonStr) {{
             var data;
             try {{ data = JSON.parse(jsonStr); }} catch(e) {{ data = jsonStr; }}
-            var evt = {{ type: 'message', data: data }};
+            var evt = (typeof globalThis.MessageEvent === 'function')
+                ? new globalThis.MessageEvent('message', {{ data: data }})
+                : {{ type: 'message', data: data }};
+            // Dispatched by the platform, not by script.
+            try {{ evt._trusted = true; }} catch(e) {{}}
             globalThis.dispatchEvent(evt);
         }};
     "#
     );
-    let _ = runtime.execute_script("<worker_init>", init_shim);
+    let _ = exec_worker("<worker_init>", &init_shim);
+    if let Err(e) = exec_worker("<worker_platform>", crate::web_apis::WORKER_WEB_APIS_SHIM) {
+        eprintln!("worker platform shim failed to install: {e}");
+    }
+
+    let pump_worker_jobs = || {
+        if rt.is_job_pending() && !interrupt.load(Ordering::Relaxed) {
+            ctx.with(|ctx| {
+                let _ = ctx.drain_jobs();
+            });
+        }
+    };
 
     // Resolve and execute initial worker script
     let initial_code = resolve_script_content(&script_url, &base_url, &blobs);
     match initial_code {
         _ if !is_running.load(Ordering::Relaxed) => {}
         Ok(code) => {
-            if let Err(e) = runtime.execute_script("<worker_script>", code) {
+            if let Err(e) = exec_worker("<worker_script>", &code) {
                 let err_msg = serde_json::to_string(&format!("Worker script error: {e}"))
                     .unwrap_or_else(|_| "\"Worker script error\"".to_string());
                 let cmd = format!(
@@ -510,8 +853,7 @@ fn run_worker_thread(
                 }
                 mango_core::wake_event_loop();
             } else {
-                deno_core::v8::scope!(scope, runtime.v8_isolate());
-                scope.perform_microtask_checkpoint();
+                pump_worker_jobs();
             }
         }
         Err(e) => {
@@ -528,20 +870,67 @@ fn run_worker_thread(
         }
     }
 
-    // Message loop: drain incoming messages from main thread
+    pump_worker_jobs();
+
+    // Message & timer loop: drain incoming messages and scheduled timers.
     while is_running.load(Ordering::Relaxed) {
-        match rx.recv() {
-            Ok(WorkerInboundMsg::PostMessage(json_data)) => {
+        let mut due_ids: Vec<u64> = Vec::new();
+        let next_wait = {
+            let now = std::time::Instant::now();
+            let mut state = op_state.borrow_mut();
+            if let Some(ws) = state.try_borrow_mut::<WorkerState>() {
+                ws.timers.sort_by_key(|(_, d)| *d);
+                let mut i = 0;
+                while i < ws.timers.len() {
+                    if ws.timers[i].1 <= now {
+                        due_ids.push(ws.timers.remove(i).0);
+                    } else {
+                        i += 1;
+                    }
+                }
+                ws.timers
+                    .iter()
+                    .map(|(_, d)| *d)
+                    .min()
+                    .map(|earliest| earliest.saturating_duration_since(now))
+            } else {
+                None
+            }
+        };
+
+        if !due_ids.is_empty() {
+            for timer_id in due_ids {
+                let code = format!("_mangoRunWorkerTimer({timer_id});");
+                let _ = exec_worker("<worker_timer>", &code);
+                pump_worker_jobs();
+            }
+            continue;
+        }
+
+        let msg_res = match next_wait {
+            Some(dur) => match rx.recv_timeout(dur) {
+                Ok(m) => Ok(Some(m)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(None),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(()),
+            },
+            None => match rx.recv() {
+                Ok(m) => Ok(Some(m)),
+                Err(_) => Err(()),
+            },
+        };
+
+        match msg_res {
+            Ok(Some(WorkerInboundMsg::PostMessage(json_data))) => {
                 let escaped =
                     serde_json::to_string(&json_data).unwrap_or_else(|_| "\"\"".to_string());
                 let code = format!("_handleIncomingMessage({});", escaped);
-                let _ = runtime.execute_script("<worker_message>", code);
-                deno_core::v8::scope!(scope, runtime.v8_isolate());
-                scope.perform_microtask_checkpoint();
+                let _ = exec_worker("<worker_message>", &code);
+                pump_worker_jobs();
             }
-            Ok(WorkerInboundMsg::Terminate) | Err(_) => {
+            Ok(Some(WorkerInboundMsg::Terminate)) | Err(_) => {
                 break;
             }
+            Ok(None) => {}
         }
     }
 }

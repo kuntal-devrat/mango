@@ -6,15 +6,61 @@ use smallvec::SmallVec;
 use crate::box_model::BoxType;
 use crate::box_tree::LayoutBox;
 
+use std::sync::Arc;
+
 use super::builder::render_layout_box;
 use super::paint_layer::{creates_stacking_context, paint_layer_of};
 use super::scrollbars::paint_container_scrollbars;
+use super::text::{ClipTextPaint, extract_clip_text_paint};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct StickyContainingBlock {
     pub rect: Rect,
     pub scroll_right: Option<f32>,
     pub scroll_bottom: Option<f32>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct StickyScrollViewports {
+    pub x: Option<Rect>,
+    pub y: Option<Rect>,
+}
+
+pub(crate) fn update_sticky_scroll_viewports(
+    node: &LayoutBox,
+    offset_x: f32,
+    offset_y: f32,
+    current: StickyScrollViewports,
+) -> StickyScrollViewports {
+    if matches!(node.tag_name.as_deref(), Some("html") | Some("body")) {
+        return current;
+    }
+    let Some(s) = &node.style else {
+        return current;
+    };
+    let is_scroll = |ov: mango_css::values::Overflow| {
+        matches!(
+            ov,
+            mango_css::values::Overflow::Hidden
+                | mango_css::values::Overflow::Scroll
+                | mango_css::values::Overflow::Auto
+        )
+    };
+    let sx = is_scroll(s.overflow_x);
+    let sy = is_scroll(s.overflow_y);
+    if !sx && !sy {
+        return current;
+    }
+    let content_rect = Rect::new(
+        node.dimensions.content.x() + offset_x,
+        node.dimensions.content.y() + offset_y,
+        node.dimensions.content.width(),
+        node.dimensions.content.height(),
+    );
+    StickyScrollViewports {
+        x: if sx { Some(content_rect) } else { current.x },
+        y: if sy { Some(content_rect) } else { current.y },
+    }
 }
 
 fn sticky_axis_target(
@@ -133,7 +179,7 @@ pub(crate) fn sticky_shift(
     child: &LayoutBox,
     cs: &ComputedStyle,
     pad_box: Rect,
-    active_viewport: Option<Rect>,
+    active_viewport: StickyScrollViewports,
     active_table: Option<Rect>,
     child_offset_x: f32,
     child_offset_y: f32,
@@ -143,12 +189,14 @@ pub(crate) fn sticky_shift(
     escaped_scroll_y: f32,
     sticky_cb: Option<StickyContainingBlock>,
 ) -> (f32, f32) {
-    let (viewport_x, viewport_y, viewport_w, viewport_h) = match active_viewport {
-        Some(vp) => (vp.x(), vp.y(), vp.width(), vp.height()),
-        None => {
-            let (vw, vh) = mango_css::values::get_current_viewport();
-            (scroll_x, scroll_y, vw, vh)
-        }
+    let (vw_fallback, vh_fallback) = mango_css::values::get_current_viewport();
+    let (viewport_x, viewport_w) = match active_viewport.x {
+        Some(vp) => (vp.x(), vp.width()),
+        None => (scroll_x, vw_fallback),
+    };
+    let (viewport_y, viewport_h) = match active_viewport.y {
+        Some(vp) => (vp.y(), vp.height()),
+        None => (scroll_y, vh_fallback),
     };
 
     // Recover the effective scrollport coordinate: subtract the scroll
@@ -162,7 +210,17 @@ pub(crate) fn sticky_shift(
     let is_table_part = matches!(
         parent.tag_name.as_deref(),
         Some("tr" | "tbody" | "thead" | "tfoot" | "table")
-    );
+    ) || parent.style.as_ref().is_some_and(|s| {
+        matches!(
+            s.display,
+            mango_css::values::Display::Table
+                | mango_css::values::Display::InlineTable
+                | mango_css::values::Display::TableRow
+                | mango_css::values::Display::TableRowGroup
+                | mango_css::values::Display::TableHeaderGroup
+                | mango_css::values::Display::TableFooterGroup
+        )
+    });
     let parent_is_inline = matches!(parent.box_type, BoxType::InlineNode | BoxType::TextNode(_))
         || parent
             .style
@@ -171,7 +229,9 @@ pub(crate) fn sticky_shift(
     let (cb_top, cb_bottom, cb_left, cb_right, containing_scroll_right, containing_scroll_bottom) =
         if is_table_part && let Some(tb) = active_table {
             (tb.y(), tb.bottom(), tb.x(), tb.right(), None, None)
-        } else if (parent_is_inline || parent.is_anonymous()) && let Some(scb) = sticky_cb {
+        } else if (parent_is_inline || parent.is_anonymous())
+            && let Some(scb) = sticky_cb
+        {
             (
                 scb.rect.y() + parent.dimensions.padding.top,
                 scb.rect.bottom() - parent.dimensions.padding.bottom,
@@ -296,21 +356,47 @@ struct PaintItem<'a> {
     orig_idx: usize,
     offset_x: f32,
     offset_y: f32,
+    clip_text: Option<Arc<ClipTextPaint>>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_hoisted_stacking_contexts<'a>(
     parent: &'a LayoutBox,
     offset_x: f32,
     offset_y: f32,
+    parent_opacity: f32,
+    skip_html_bg: bool,
+    skip_body_bg: bool,
+    inherited_clip_text: Option<&Arc<ClipTextPaint>>,
     out: &mut SmallVec<[PaintItem<'a>; 8]>,
     orig_idx_counter: &mut usize,
 ) {
-    if matches!(
-        parent.tag_name.as_deref(),
-        Some("table" | "thead" | "tbody" | "tfoot" | "tr")
-    ) {
-        return;
-    }
+    let parent_style = parent.style.as_deref();
+    let parent_is_visible = parent_style.is_none_or(|s| s.is_visible());
+    let is_html = parent
+        .tag_name
+        .as_deref()
+        .is_some_and(|t| t.eq_ignore_ascii_case("html"));
+    let is_body = parent
+        .tag_name
+        .as_deref()
+        .is_some_and(|t| t.eq_ignore_ascii_case("body"));
+    let skip_this_bg = (skip_html_bg && is_html) || (skip_body_bg && is_body);
+    let orig_bb = parent.dimensions.border_box();
+    let border_box = Rect::new(
+        orig_bb.x() + offset_x,
+        orig_bb.y() + offset_y,
+        orig_bb.width(),
+        orig_bb.height(),
+    );
+    let own_clip = if parent_is_visible && !skip_this_bg {
+        parent_style
+            .and_then(|s| extract_clip_text_paint(s, border_box, parent_opacity))
+            .map(Arc::new)
+    } else {
+        None
+    };
+    let active_clip = own_clip.as_ref().or(inherited_clip_text);
     let parent_is_fg = parent.style.as_ref().is_some_and(|s| {
         matches!(
             s.display,
@@ -318,6 +404,8 @@ fn collect_hoisted_stacking_contexts<'a>(
                 | mango_css::values::Display::InlineFlex
                 | mango_css::values::Display::Grid
                 | mango_css::values::Display::InlineGrid
+                | mango_css::values::Display::GridLanes
+                | mango_css::values::Display::InlineGridLanes
         )
     });
     let mut child_offset_x = offset_x;
@@ -329,6 +417,11 @@ fn collect_hoisted_stacking_contexts<'a>(
     for child in &parent.children {
         let is_item = parent_is_fg && !child.is_out_of_flow();
         let is_sc = creates_stacking_context(child, is_item);
+        let child_clip = if child.is_out_of_flow() {
+            None
+        } else {
+            active_clip.cloned()
+        };
         if is_sc {
             *orig_idx_counter += 1;
             out.push(PaintItem {
@@ -338,12 +431,17 @@ fn collect_hoisted_stacking_contexts<'a>(
                 orig_idx: *orig_idx_counter,
                 offset_x: child_offset_x,
                 offset_y: child_offset_y,
+                clip_text: child_clip,
             });
         } else {
             collect_hoisted_stacking_contexts(
                 child,
                 child_offset_x,
                 child_offset_y,
+                parent_opacity,
+                skip_html_bg,
+                skip_body_bg,
+                child_clip.as_ref(),
                 out,
                 orig_idx_counter,
             );
@@ -351,6 +449,7 @@ fn collect_hoisted_stacking_contexts<'a>(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_children_and_scrollbars(
     box_node: &LayoutBox,
     style: Option<&ComputedStyle>,
@@ -361,7 +460,7 @@ pub(crate) fn paint_children_and_scrollbars(
     scroll_y: f32,
     opacity: f32,
     list: &mut DisplayList,
-    scroll_viewport: Option<Rect>,
+    scroll_viewport: StickyScrollViewports,
     table_rect: Option<Rect>,
     escaped_scroll_x: f32,
     escaped_scroll_y: f32,
@@ -369,6 +468,7 @@ pub(crate) fn paint_children_and_scrollbars(
     skip_html_bg: bool,
     skip_body_bg: bool,
     is_stacking_context: bool,
+    active_clip_text: Option<&Arc<ClipTextPaint>>,
 ) {
     if box_node.children.is_empty() && !box_node.is_scroll_container() {
         let has_column_rules = style.is_some_and(|s| {
@@ -381,11 +481,8 @@ pub(crate) fn paint_children_and_scrollbars(
         }
     }
 
-    let active_viewport = if box_node.is_scroll_container() {
-        Some(pad_box)
-    } else {
-        scroll_viewport
-    };
+    let active_viewport =
+        update_sticky_scroll_viewports(box_node, offset_x, offset_y, scroll_viewport);
     let active_table = if box_node.tag_name.as_deref() == Some("table") {
         Some(pad_box)
     } else {
@@ -398,6 +495,8 @@ pub(crate) fn paint_children_and_scrollbars(
                 | mango_css::values::Display::InlineFlex
                 | mango_css::values::Display::Grid
                 | mango_css::values::Display::InlineGrid
+                | mango_css::values::Display::GridLanes
+                | mango_css::values::Display::InlineGridLanes
         )
     });
     let mut items: SmallVec<[PaintItem; 8]> = SmallVec::new();
@@ -407,6 +506,11 @@ pub(crate) fn paint_children_and_scrollbars(
         for (idx, child) in box_node.children.iter().enumerate() {
             let is_item = is_flex_or_grid && !child.is_out_of_flow();
             let is_sc = creates_stacking_context(child, is_item);
+            let child_clip = if child.is_out_of_flow() {
+                None
+            } else {
+                active_clip_text.cloned()
+            };
             if is_sc {
                 items.push(PaintItem {
                     child,
@@ -415,6 +519,7 @@ pub(crate) fn paint_children_and_scrollbars(
                     orig_idx: idx,
                     offset_x,
                     offset_y,
+                    clip_text: child_clip,
                 });
             } else {
                 items.push(PaintItem {
@@ -424,6 +529,7 @@ pub(crate) fn paint_children_and_scrollbars(
                     orig_idx: idx,
                     offset_x,
                     offset_y,
+                    clip_text: child_clip.clone(),
                 });
                 let mut child_off_x = offset_x;
                 let mut child_off_y = offset_y;
@@ -435,6 +541,10 @@ pub(crate) fn paint_children_and_scrollbars(
                     child,
                     child_off_x,
                     child_off_y,
+                    opacity,
+                    skip_html_bg,
+                    skip_body_bg,
+                    child_clip.as_ref(),
                     &mut items,
                     &mut orig_idx_counter,
                 );
@@ -447,6 +557,11 @@ pub(crate) fn paint_children_and_scrollbars(
             if is_sc {
                 continue;
             }
+            let child_clip = if child.is_out_of_flow() {
+                None
+            } else {
+                active_clip_text.cloned()
+            };
             items.push(PaintItem {
                 child,
                 is_flex_or_grid_item: is_item,
@@ -454,6 +569,7 @@ pub(crate) fn paint_children_and_scrollbars(
                 orig_idx: idx,
                 offset_x,
                 offset_y,
+                clip_text: child_clip,
             });
         }
     }
@@ -499,10 +615,11 @@ pub(crate) fn paint_children_and_scrollbars(
             mango_css::values::Overflow::Hidden
                 | mango_css::values::Overflow::Scroll
                 | mango_css::values::Overflow::Auto
+                | mango_css::values::Overflow::Clip
         )
     } else {
         false
-    };
+    } || matches!(box_node.box_type, BoxType::IFrame { .. });
 
     let clips_y = if let Some(s) = style {
         matches!(
@@ -510,6 +627,7 @@ pub(crate) fn paint_children_and_scrollbars(
             mango_css::values::Overflow::Hidden
                 | mango_css::values::Overflow::Scroll
                 | mango_css::values::Overflow::Auto
+                | mango_css::values::Overflow::Clip
         )
     } else {
         false
@@ -553,11 +671,7 @@ pub(crate) fn paint_children_and_scrollbars(
     };
 
     // Skip painting children if content-visibility: hidden
-    let is_content_hidden = if let Some(s) = style {
-        s.content_visibility() == mango_css::values::ContentVisibility::Hidden
-    } else {
-        false
-    };
+    let is_content_hidden = crate::containment::is_skipping_contents(box_node);
     if is_content_hidden {
         if clips_children && pad_box.width() > 0.0 {
             list.push(DisplayCommand::PopClip);
@@ -626,11 +740,6 @@ pub(crate) fn paint_children_and_scrollbars(
         None;
 
     if has_sticky {
-        let (_max_scroll_x, _max_scroll_y) = if box_node.is_scroll_container() {
-            box_node.max_scroll()
-        } else {
-            (0.0, 0.0)
-        };
         let base_child_offset_x = if box_node.is_scroll_container() {
             offset_x - box_node.scroll_offset_x
         } else {
@@ -704,16 +813,18 @@ pub(crate) fn paint_children_and_scrollbars(
         normal_children = items;
     }
 
+    let mut cached_max_scroll: Option<(f32, f32)> = None;
     for item in normal_children {
         let child = item.child;
         let mut child_offset_x = item.offset_x;
         let mut child_offset_y = item.offset_y;
 
         if box_node.is_scroll_container()
+            && (box_node.scroll_offset_x != 0.0 || box_node.scroll_offset_y != 0.0)
             && (item.offset_x - offset_x).abs() < 1e-4
             && (item.offset_y - offset_y).abs() < 1e-4
         {
-            let (max_x, max_y) = box_node.max_scroll();
+            let (max_x, max_y) = *cached_max_scroll.get_or_insert_with(|| box_node.max_scroll());
             let is_rtl_x = box_node.style.as_ref().is_some_and(|s| {
                 s.writing_mode == mango_css::values::WritingMode::VerticalRl
                     || s.direction == mango_css::values::Direction::Rtl
@@ -778,11 +889,13 @@ pub(crate) fn paint_children_and_scrollbars(
             {
                 let is_sticky_y = child.style.as_ref().is_some_and(|s| {
                     s.position == mango_css::values::Position::Sticky
-                        && (s.top != mango_css::values::Length::Auto || s.bottom != mango_css::values::Length::Auto)
+                        && (s.top != mango_css::values::Length::Auto
+                            || s.bottom != mango_css::values::Length::Auto)
                 });
                 let is_sticky_x = child.style.as_ref().is_some_and(|s| {
                     s.position == mango_css::values::Position::Sticky
-                        && (s.left != mango_css::values::Length::Auto || s.right != mango_css::values::Length::Auto)
+                        && (s.left != mango_css::values::Length::Auto
+                            || s.right != mango_css::values::Length::Auto)
                 });
                 if !is_sticky_x {
                     child_offset_x += idx;
@@ -809,6 +922,7 @@ pub(crate) fn paint_children_and_scrollbars(
             skip_html_bg,
             skip_body_bg,
             item.is_sc,
+            item.clip_text.as_ref(),
         );
     }
 
@@ -841,11 +955,13 @@ pub(crate) fn paint_children_and_scrollbars(
             {
                 let is_sticky_y = child.style.as_ref().is_some_and(|s| {
                     s.position == mango_css::values::Position::Sticky
-                        && (s.top != mango_css::values::Length::Auto || s.bottom != mango_css::values::Length::Auto)
+                        && (s.top != mango_css::values::Length::Auto
+                            || s.bottom != mango_css::values::Length::Auto)
                 });
                 let is_sticky_x = child.style.as_ref().is_some_and(|s| {
                     s.position == mango_css::values::Position::Sticky
-                        && (s.left != mango_css::values::Length::Auto || s.right != mango_css::values::Length::Auto)
+                        && (s.left != mango_css::values::Length::Auto
+                            || s.right != mango_css::values::Length::Auto)
                 });
                 if !is_sticky_x {
                     child_offset_x += idx;
@@ -874,6 +990,7 @@ pub(crate) fn paint_children_and_scrollbars(
             skip_html_bg,
             skip_body_bg,
             item.is_sc,
+            item.clip_text.as_ref(),
         );
     }
 }

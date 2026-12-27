@@ -7,8 +7,8 @@ use mango_core::Color;
 use mango_css::parse_stylesheet;
 use mango_html::dom::NodeData;
 use mango_html::parse_html;
-use mango_platform::input::{KeyEvent, KeyState, MangoKey, MouseButton};
 use mango_paint::DisplayCommand;
+use mango_platform::input::{KeyEvent, KeyState, MangoKey, MouseButton};
 use mango_render::get_cached_image;
 
 #[test]

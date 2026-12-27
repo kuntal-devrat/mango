@@ -15,22 +15,31 @@
         if (!target) return;
         var tag = target.tagName ? target.tagName.toLowerCase() : '';
         if (tag === 'iframe' || tag === 'object') {
+            // An `iframe` with no `src`/`srcdoc` still gets an about:blank
+            // document and fires `load` once it is inserted; an `object`
+            // without `data` does not load anything.
+            var hasSrc = target.hasAttribute ? (target.hasAttribute('src') || target.hasAttribute('srcdoc') || target.hasAttribute('data')) : (target.src || target.srcdoc || target.data);
+            if (tag !== 'iframe' && !hasSrc) return;
             setTimeout(function() {
-                if (typeof _getIframeContentDocument === 'function') {
-                    _getIframeContentDocument(target);
-                }
-                var evt = (typeof Event === 'function') ? new Event('load') : { type: 'load' };
-                if (typeof target.onload === 'function') {
-                    try { target.onload.call(target, evt); } catch(e) {}
-                }
-                if (typeof target.dispatchEvent === 'function') {
-                    try { target.dispatchEvent(evt); } catch(e) {}
+                if (typeof _triggerFrameLoad === 'function') {
+                    _triggerFrameLoad(target);
+                } else if (typeof globalThis._triggerFrameLoad === 'function') {
+                    globalThis._triggerFrameLoad(target);
+                } else if (typeof target.dispatchEvent === 'function') {
+                    target.dispatchEvent(new Event('load'));
                 }
             }, 0);
+            return;
         }
-        var kids = target.children || target.childNodes || [];
-        for (var ki = 0; ki < kids.length; ki++) {
-            _scheduleFrameLoads(kids[ki]);
+        if (target.getElementsByTagName) {
+            var frames = target.getElementsByTagName('iframe');
+            for (var fi = 0; fi < frames.length; fi++) {
+                _scheduleFrameLoads(frames[fi]);
+            }
+            var objs = target.getElementsByTagName('object');
+            for (var oi = 0; oi < objs.length; oi++) {
+                _scheduleFrameLoads(objs[oi]);
+            }
         }
     }
 
@@ -38,7 +47,6 @@
         if (!node || !parent) return false;
         if (node === parent) return true;
         if (node._nodeId !== undefined && parent._nodeId !== undefined && node._nodeId === parent._nodeId) return true;
-        if (node.contains && node.contains(parent)) return true;
         var cur = parent;
         var depth = 0;
         while (cur && depth++ < 1000) {
@@ -106,10 +114,8 @@
             var hasDocElement = false, hasDocType = false;
             for (var di = 0; di < docKids.length; di++) {
                 var dk = docKids[di];
-                if (dk !== node && (node._nodeId === undefined || dk._nodeId !== node._nodeId)) {
-                    if (dk.nodeType === 1) hasDocElement = true;
-                    if (dk.nodeType === 10) hasDocType = true;
-                }
+                if (dk.nodeType === 1) hasDocElement = true;
+                if (dk.nodeType === 10) hasDocType = true;
             }
             if (cNt === 11) {
                 var elemCount = 0, hasText = false;
@@ -176,17 +182,10 @@
                 item._parentNode = node;
                 item.parentNode = node;
                 var owner = (node.nodeType === 9) ? node : (node.ownerDocument || (typeof document !== 'undefined' ? document : null));
-                if (owner) {
+                if (owner && item.ownerDocument !== owner) {
                     if (typeof _adoptSubtree === 'function') _adoptSubtree(item, owner);
                     else { item.ownerDocument = owner; item._ownerDocument = owner; }
                 }
-            }
-        }
-        if (child && typeof child === 'object') {
-            var owner = (node.nodeType === 9) ? node : (node.ownerDocument || (typeof document !== 'undefined' ? document : null));
-            if (owner) {
-                if (typeof _adoptSubtree === 'function') _adoptSubtree(child, owner);
-                else { child.ownerDocument = owner; child._ownerDocument = owner; }
             }
         }
         if (node._nodeId === undefined) {
@@ -194,8 +193,14 @@
             for (var k = 0; k < insertList.length; k++) {
                 node._childNodes.push(insertList[k]);
                 if (node.nodeType === 9) {
-                    if (insertList[k].nodeType === 1 && !node.documentElement) { node.documentElement = insertList[k]; node._documentElement = insertList[k]; }
-                    if (insertList[k].nodeType === 10 && !node.doctype) { node.doctype = insertList[k]; node._doctype = insertList[k]; }
+                    if (insertList[k].nodeType === 1) {
+                        if (!node._documentElement) node._documentElement = insertList[k];
+                        try { delete node.documentElement; } catch(e) {}
+                    }
+                    if (insertList[k].nodeType === 10) {
+                        if (!node._doctype) node._doctype = insertList[k];
+                        try { delete node.doctype; } catch(e) {}
+                    }
                 }
             }
             if (isFrag && childObj._childNodes) childObj._childNodes = [];
@@ -262,7 +267,8 @@
         if (node._childNodes) {
             removeIdx = node._childNodes.indexOf(child);
         }
-        var hasActiveRanges = typeof globalThis !== 'undefined' && globalThis._liveRanges && globalThis._liveRanges.size > 0;
+        var nodeRoot = (typeof _getRoot === 'function') ? _getRoot(node) : null;
+        var hasActiveRanges = !!(nodeRoot && nodeRoot._liveRanges && nodeRoot._liveRanges.size > 0);
         if (removeIdx === -1 && hasActiveRanges && typeof _getNodeIndex === 'function') {
             removeIdx = _getNodeIndex(child);
         }
@@ -271,28 +277,37 @@
         }
         child._parentNode = null;
         child.parentNode = null;
-        if (node._nodeId === undefined) {
-            if (node._childNodes && removeIdx !== -1) node._childNodes.splice(removeIdx, 1);
-            if (node.nodeType === 9) {
-                if (node._documentElement === child || node.documentElement === child) {
-                    node._documentElement = null; node.documentElement = null;
-                }
-                if (node._doctype === child || node.doctype === child) {
-                    node._doctype = null; node.doctype = null;
-                }
+        if (hasId && typeof _removeChild === 'function') {
+            try { _removeChild(node._nodeId !== undefined ? node._nodeId : 0, childId); } catch(e) {}
+        }
+        if (node._childNodes && removeIdx !== -1) {
+            node._childNodes.splice(removeIdx, 1);
+        }
+        if (node._nodeId === undefined && node.nodeType === 9) {
+            if (node._documentElement === child || node.documentElement === child) {
+                node._documentElement = null;
+                try { delete node.documentElement; } catch(e) {}
             }
-        } else {
-            if (hasId) {
-                _removeChild(node._nodeId, childId);
-            }
-            if (node._childNodes && removeIdx !== -1) {
-                node._childNodes.splice(removeIdx, 1);
+            if (node._doctype === child || node.doctype === child) {
+                node._doctype = null;
+                try { delete node.doctype; } catch(e) {}
             }
         }
         if (removeIdx !== -1 && typeof globalThis !== 'undefined' && typeof globalThis._notifyRangeNodeRemoved === 'function') {
             globalThis._notifyRangeNodeRemoved(node, child, removeIdx);
         }
+        _cleanupRemovedSubtreeState(childObj || child);
+        if (typeof document !== 'undefined' && document.activeElement) {
+            var activeAfterRm = document.activeElement;
+            if (activeAfterRm === (childObj || child) || ((childObj || child).contains && (childObj || child).contains(activeAfterRm))) {
+                if (globalThis._setFocusState && activeAfterRm._nodeId !== undefined) {
+                    try { globalThis._setFocusState(activeAfterRm._nodeId, false); } catch(e) {}
+                }
+                document.activeElement = document.body || document.documentElement || null;
+            }
+        }
         if (childObj) _invokeDisconnectedCallback(childObj);
+        _scheduleSlotChangeForContainer(node);
         if (node && node._sheet) {
             node._sheet._hasManualRules = false;
         }
@@ -329,7 +344,7 @@
                 }
                 item._parentNode = node; item.parentNode = node;
                 var owner = (node.nodeType === 9) ? node : (node.ownerDocument || (typeof document !== 'undefined' ? document : null));
-                if (owner) {
+                if (owner && item.ownerDocument !== owner) {
                     if (typeof _adoptSubtree === 'function') _adoptSubtree(item, owner);
                     else { item.ownerDocument = owner; item._ownerDocument = owner; }
                 }
@@ -342,16 +357,28 @@
                 for (var k = 0; k < insertList.length; k++) {
                     node._childNodes.push(insertList[k]);
                     if (node.nodeType === 9) {
-                        if (insertList[k].nodeType === 1 && !node.documentElement) { node.documentElement = insertList[k]; node._documentElement = insertList[k]; }
-                        if (insertList[k].nodeType === 10 && !node.doctype) { node.doctype = insertList[k]; node._doctype = insertList[k]; }
+                        if (insertList[k].nodeType === 1) {
+                            if (!node._documentElement) node._documentElement = insertList[k];
+                            try { delete node.documentElement; } catch(e) {}
+                        }
+                        if (insertList[k].nodeType === 10) {
+                            if (!node._doctype) node._doctype = insertList[k];
+                            try { delete node.doctype; } catch(e) {}
+                        }
                     }
                 }
             } else {
                 for (var k = 0; k < insertList.length; k++) {
                     node._childNodes.splice(refIdx + k, 0, insertList[k]);
                     if (node.nodeType === 9) {
-                        if (insertList[k].nodeType === 1 && !node.documentElement) { node.documentElement = insertList[k]; node._documentElement = insertList[k]; }
-                        if (insertList[k].nodeType === 10 && !node.doctype) { node.doctype = insertList[k]; node._doctype = insertList[k]; }
+                        if (insertList[k].nodeType === 1) {
+                            if (!node._documentElement) node._documentElement = insertList[k];
+                            try { delete node.documentElement; } catch(e) {}
+                        }
+                        if (insertList[k].nodeType === 10) {
+                            if (!node._doctype) node._doctype = insertList[k];
+                            try { delete node.doctype; } catch(e) {}
+                        }
                     }
                 }
             }
@@ -372,6 +399,7 @@
             if (typeof globalThis !== 'undefined' && globalThis._upgradeTree) globalThis._upgradeTree(newObj, null, null);
             _invokeConnectedCallback(newObj);
         }
+        _scheduleSlotChangeForContainer(node);
         if (node && node._sheet) {
             node._sheet._hasManualRules = false;
         }
@@ -486,11 +514,11 @@
             if (node.nodeType === 9) {
                 if (node._documentElement === oldChild || node.documentElement === oldChild) {
                     node._documentElement = (newObj.nodeType === 1) ? newObj : null;
-                    node.documentElement = node._documentElement;
+                    try { delete node.documentElement; } catch(e) {}
                 }
                 if (node._doctype === oldChild || node.doctype === oldChild) {
                     node._doctype = (newObj.nodeType === 10) ? newObj : null;
-                    node.doctype = node._doctype;
+                    try { delete node.doctype; } catch(e) {}
                 }
             }
             oldChild.parentNode = null; oldChild._parentNode = null;
@@ -512,6 +540,7 @@
             if (typeof globalThis !== 'undefined' && globalThis._upgradeTree) globalThis._upgradeTree(newObj, null, null);
             _invokeConnectedCallback(newObj);
         }
+        _scheduleSlotChangeForContainer(node);
         if (node && node._sheet) {
             node._sheet._hasManualRules = false;
         }
@@ -636,6 +665,97 @@
     globalThis._defaultAppendChild = _defaultAppendChild; globalThis._defaultRemoveChild = _defaultRemoveChild;
     globalThis._defaultInsertBefore = _defaultInsertBefore; globalThis._defaultReplaceChild = _defaultReplaceChild;
     globalThis._defaultGetTextContent = _defaultGetTextContent; globalThis._defaultSetTextContent = _defaultSetTextContent;
+    function _cleanupRemovedSubtreeState(root) {
+        if (!root || typeof root !== 'object') return;
+        if (globalThis._pointerCaptures && typeof globalThis._releasePointerCapture === 'function') {
+            var caps = [];
+            globalThis._pointerCaptures.forEach(function(el, pid) {
+                if (el === root || (root.contains && root.contains(el))) caps.push([el, pid]);
+            });
+            for (var i = 0; i < caps.length; i++) {
+                try { globalThis._releasePointerCapture(caps[i][0], caps[i][1]); } catch(e) {}
+            }
+        }
+        if (root.nodeType === 1 && root.tagName && root.tagName.toLowerCase() === 'dialog' && root.hasAttribute && root.hasAttribute('data-mango-modal')) {
+            try { root.removeAttribute('data-mango-modal'); } catch(e) {}
+            try { root.removeAttribute('open'); } catch(e) {}
+        }
+        if (root.querySelectorAll && root.nodeType === 1) {
+            try {
+                var dlgs = root.querySelectorAll('dialog[data-mango-modal]');
+                for (var j = 0; j < dlgs.length; j++) {
+                    dlgs[j].removeAttribute('data-mango-modal');
+                    dlgs[j].removeAttribute('open');
+                }
+            } catch(e) {}
+        }
+    }
+
+    var _pendingSlotChanges = [];
+    var _slotChangeFlushScheduled = false;
+    function _flushSlotChanges() {
+        _slotChangeFlushScheduled = false;
+        var list = _pendingSlotChanges.slice();
+        _pendingSlotChanges.length = 0;
+        for (var i = 0; i < list.length; i++) {
+            var s = list[i];
+            if (!s || typeof s.dispatchEvent !== 'function') continue;
+            try {
+                var ev = new Event('slotchange', { bubbles: true, cancelable: false });
+                ev._isTrusted = true;
+                s.dispatchEvent(ev);
+            } catch(e) {}
+        }
+    }
+    function _queueSlotChange(slot) {
+        if (!slot) return;
+        if (_pendingSlotChanges.indexOf(slot) === -1) {
+            _pendingSlotChanges.push(slot);
+        }
+        if (!_slotChangeFlushScheduled && typeof queueMicrotask === 'function') {
+            _slotChangeFlushScheduled = true;
+            queueMicrotask(_flushSlotChanges);
+        }
+    }
+    function _scheduleSlotChangeForContainer(container, movedNode) {
+        if (movedNode && movedNode.nodeType === 1 && movedNode.tagName && movedNode.tagName.toLowerCase() === 'slot') {
+            _queueSlotChange(movedNode);
+        }
+        if (!container || typeof container !== 'object') return;
+        var sr = container._shadowRootInstance || container.shadowRoot;
+        if (sr && sr.querySelectorAll) {
+            try {
+                var slots = sr.querySelectorAll('slot');
+                for (var i = 0; i < slots.length; i++) _queueSlotChange(slots[i]);
+            } catch(e) {}
+        }
+        var cur = container;
+        while (cur && cur.nodeType === 1) {
+            if (cur.tagName && cur.tagName.toLowerCase() === 'slot') {
+                _queueSlotChange(cur);
+            }
+            cur = cur.parentNode || cur._parentNode;
+        }
+    }
+
+    function _isFocusableInTree(el) {
+        if (!el || !el.isConnected) return false;
+        var cur = el;
+        while (cur && cur.nodeType === 1) {
+            if (cur.inert || cur.hidden || (cur.hasAttribute && (cur.hasAttribute('inert') || cur.hasAttribute('hidden') || cur.hasAttribute('disabled')))) return false;
+            if (cur.disabled) return false;
+            if (cur.style && (cur.style.display === 'none' || cur.style.visibility === 'hidden')) return false;
+            if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+                try {
+                    var cs = window.getComputedStyle(cur);
+                    if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+                } catch(e) {}
+            }
+            cur = cur.parentNode || cur._parentNode || cur.host;
+        }
+        return true;
+    }
+
     function _moveBefore(node, child) {
         if (arguments.length < 2) {
             throw new TypeError("Failed to execute 'moveBefore': 2 arguments required, but only " + arguments.length + " present.");
@@ -685,18 +805,112 @@
             }
         }
 
+        var oldParent = node.parentNode || node._parentNode || null;
         if (child === node) {
             return;
         }
+        if (oldParent === parent && ((child === null && !node.nextSibling) || (child !== null && node.nextSibling === child))) {
+            return;
+        }
 
+        var oldIdx = (oldParent && typeof _getNodeIndex === 'function') ? _getNodeIndex(node) : -1;
+        var wasConnected = Boolean(node.isConnected);
         var preservedAnimations = node._animations;
         var preservedTransitions = node._activeTransitions;
         var preservedPseudo = node._pseudoActiveTransitions;
-        _ensurePreInsertionValidity(parent, node, child);
-        _defaultInsertBefore(parent, node, child);
+
+        if (typeof globalThis !== 'undefined' && typeof globalThis._notifyNodeIteratorsPreRemove === 'function') {
+            globalThis._notifyNodeIteratorsPreRemove(node);
+        }
+        if (oldParent && oldIdx !== -1 && typeof globalThis !== 'undefined' && typeof globalThis._notifyRangeNodeRemoved === 'function') {
+            globalThis._notifyRangeNodeRemoved(oldParent, node, oldIdx);
+        }
+
+        node._parentNode = parent;
+        node.parentNode = parent;
+        var owner = (pNt === 9) ? parent : (parent.ownerDocument || (typeof document !== 'undefined' ? document : null));
+        if (owner && node.ownerDocument !== owner) {
+            if (typeof _adoptSubtree === 'function') _adoptSubtree(node, owner);
+            else { node.ownerDocument = owner; node._ownerDocument = owner; }
+        }
+
+        var childId = (child && child._nodeId !== undefined) ? child._nodeId : 0;
+        if (parent._nodeId !== undefined && node._nodeId !== undefined && typeof globalThis._moveBeforeOp === 'function') {
+            globalThis._moveBeforeOp(parent._nodeId, node._nodeId, childId);
+        } else {
+            if (oldParent && oldParent._nodeId !== undefined && node._nodeId !== undefined && typeof _removeChild === 'function') {
+                try { _removeChild(oldParent._nodeId, node._nodeId); } catch(e) {}
+            }
+            if (oldParent && oldParent._childNodes) {
+                var oi = oldParent._childNodes.indexOf(node);
+                if (oi !== -1) oldParent._childNodes.splice(oi, 1);
+            }
+            if (!parent._childNodes) parent._childNodes = [];
+            var ni = child ? parent._childNodes.indexOf(child) : -1;
+            if (ni === -1) parent._childNodes.push(node);
+            else parent._childNodes.splice(ni, 0, node);
+        }
+
         if (preservedAnimations) node._animations = preservedAnimations;
         if (preservedTransitions) node._activeTransitions = preservedTransitions;
         if (preservedPseudo) node._pseudoActiveTransitions = preservedPseudo;
+
+        if (typeof document !== 'undefined') {
+            var _runFocusFixup = function() {
+                var active = document.activeElement;
+                if (active && active !== document.body && active !== document.documentElement && !_isFocusableInTree(active)) {
+                    if (typeof active.blur === 'function') {
+                        try { active.blur(); } catch(e) {}
+                    } else {
+                        if (globalThis._setFocusState && active._nodeId !== undefined) {
+                            try { globalThis._setFocusState(active._nodeId, false); } catch(e) {}
+                        }
+                        document.activeElement = document.body || document.documentElement || null;
+                    }
+                }
+            };
+            if (typeof globalThis.requestAnimationFrame === 'function') {
+                globalThis.requestAnimationFrame(_runFocusFixup);
+            } else if (typeof setTimeout === 'function') {
+                setTimeout(_runFocusFixup, 0);
+            }
+            if (globalThis._lastPointerPos && typeof document.elementFromPoint === 'function' && typeof globalThis._setHoverState === 'function') {
+                try {
+                    var hit = document.elementFromPoint(globalThis._lastPointerPos.x, globalThis._lastPointerPos.y);
+                    globalThis._setHoverState(hit && hit._nodeId !== undefined ? hit._nodeId : 0, Boolean(hit && hit._nodeId !== undefined));
+                } catch(e) {}
+            }
+            if (typeof globalThis._syncWindowNamedProperties === 'function') {
+                globalThis._syncWindowNamedProperties();
+            }
+        }
+
+        if (typeof globalThis._invokeMoveCallback === 'function') {
+            globalThis._invokeMoveCallback(node, wasConnected);
+        }
+
+        if (oldParent && oldParent !== parent) _scheduleSlotChangeForContainer(oldParent, node);
+        _scheduleSlotChangeForContainer(parent, node);
+
+        if (parent && parent._sheet) parent._sheet._hasManualRules = false;
+        if (typeof globalThis !== 'undefined' && globalThis._reportDOMMutation) {
+            var refObj = (child && child._nodeId !== undefined) ? _wrapElement(child._nodeId) : child;
+            if (oldParent && oldParent !== parent) {
+                globalThis._reportDOMMutation({
+                    type: 'childList',
+                    target: oldParent,
+                    addedNodes: [],
+                    removedNodes: [node]
+                });
+            }
+            globalThis._reportDOMMutation({
+                type: 'childList',
+                target: parent,
+                addedNodes: [node],
+                removedNodes: (oldParent === parent) ? [node] : [],
+                nextSibling: refObj || null
+            });
+        }
         return;
     }
     globalThis._moveBefore = _moveBefore;
@@ -716,6 +930,12 @@
             return _defaultReplaceChild(this, newChild, oldChild);
         };
         globalThis.Node.prototype.cloneNode = function(deep) {
+            if (this && this.nodeType === 4 && typeof globalThis._makeCDATASectionNode === 'function') {
+                var cdataDoc = this.ownerDocument || (typeof document !== 'undefined' ? document : null);
+                if (cdataDoc) {
+                    return globalThis._makeCDATASectionNode(cdataDoc, (this.data !== undefined ? this.data : this.nodeValue) || '');
+                }
+            }
             var markClonedScripts = function(root) {
                 if (!root) return;
                 var tag = (root.tagName || '').toLowerCase();
@@ -724,20 +944,18 @@
                     root._parserInserted = false;
                     root._alreadyStarted = false;
                 }
-                if (root.querySelectorAll) {
-                    var scs = root.querySelectorAll('script');
-                    for (var i = 0; i < scs.length; i++) {
-                        scs[i]._dynamicallyInserted = true;
-                        scs[i]._parserInserted = false;
-                        scs[i]._alreadyStarted = false;
-                    }
-                }
             };
             if (this && this._nodeId !== undefined && this._nodeId > 0 && typeof _cloneNode === 'function') {
                 var cloneId = _cloneNode(this._nodeId, !!deep);
                 var wrapper = cloneId ? _wrapElement(cloneId) : null;
                 if (wrapper) {
                     markClonedScripts(wrapper);
+                    if (deep && wrapper.querySelector && wrapper.querySelector('script')) {
+                        var scs = wrapper.querySelectorAll('script');
+                        for (var i = 0; i < scs.length; i++) {
+                            markClonedScripts(scs[i]);
+                        }
+                    }
                     if (this._prefix !== undefined) { wrapper._prefix = this._prefix; wrapper.prefix = this._prefix; }
                     var curNs = this.namespaceURI || this._namespaceURI;
                     if (curNs) { wrapper._namespaceURI = curNs; wrapper.namespaceURI = curNs; }
@@ -759,6 +977,12 @@
             var copy = Object.create(Object.getPrototypeOf(this));
             var descs = Object.getOwnPropertyDescriptors(this);
             for (var name in descs) {
+                if (name === '_childNodes' || name === '_parentNode' || name === 'parentNode' ||
+                    name === '_previousSibling' || name === '_nextSibling' ||
+                    name === 'previousSibling' || name === 'nextSibling' ||
+                    name === '_cachedChildNodes' || name === '_listeners') {
+                    continue;
+                }
                 Object.defineProperty(copy, name, descs[name]);
             }
             copy._parentNode = null; copy.parentNode = null;
@@ -767,7 +991,6 @@
                 copy._childNodes = deep ? (this._childNodes || []).map(function(c) {
                     var cl = c && c.cloneNode ? c.cloneNode(true) : c;
                     if (cl) {
-                        markClonedScripts(cl);
                         cl._parentNode = copy;
                         cl.parentNode = copy;
                         var cloneDoc = (copy.nodeType === 9) ? copy : (copy.ownerDocument || copy._ownerDocument || (typeof document !== 'undefined' ? document : null));
@@ -777,14 +1000,18 @@
                     return cl;
                 }) : [];
                 if (!deep && copy.nodeType === 9) {
-                    copy._documentElement = null; copy.documentElement = null;
-                    copy._doctype = null; copy.doctype = null;
+                    copy._documentElement = null;
+                    copy._doctype = null;
+                    try { delete copy.documentElement; } catch(e) {}
+                    try { delete copy.doctype; } catch(e) {}
                     copy.title = ""; copy._title = "";
                 } else if (deep && copy.nodeType === 9) {
+                    try { delete copy.documentElement; } catch(e) {}
+                    try { delete copy.doctype; } catch(e) {}
                     for (var ci = 0; ci < copy._childNodes.length; ci++) {
                         var ch = copy._childNodes[ci];
-                        if (ch.nodeType === 1 && !copy._documentElement) { copy._documentElement = ch; copy.documentElement = ch; }
-                        else if (ch.nodeType === 10 && !copy._doctype) { copy._doctype = ch; copy.doctype = ch; }
+                        if (ch.nodeType === 1 && !copy._documentElement) { copy._documentElement = ch; }
+                        else if (ch.nodeType === 10 && !copy._doctype) { copy._doctype = ch; }
                     }
                 }
             }

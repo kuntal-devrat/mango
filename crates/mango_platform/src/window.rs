@@ -84,6 +84,7 @@ impl PixelBuffer {
 /// Unified presentation surface that manages either hardware GPU compositing via `wgpu`
 /// or high-speed software compositing via `softbuffer`.
 pub enum WindowSurface {
+    #[cfg(feature = "gpu")]
     Gpu {
         compositor: Box<crate::gpu::GpuCompositor>,
         window: Arc<Window>,
@@ -97,34 +98,38 @@ pub enum WindowSurface {
 
 impl WindowSurface {
     /// Creates a new window surface, attempting hardware GPU initialization first
-    /// and cleanly falling back to software tile compositing if unsupported.
+    /// when the `gpu` feature is enabled, and cleanly falling back to software tile compositing.
     pub fn new(window: Arc<Window>) -> Self {
-        match crate::gpu::GpuCompositor::new(window.clone()) {
-            Ok(gpu) => {
-                log::info!("Hardware GPU Compositor active (wgpu) 🚀");
-                Self::Gpu {
-                    compositor: Box::new(gpu),
-                    window,
+        #[cfg(feature = "gpu")]
+        {
+            match crate::gpu::GpuCompositor::new(window.clone()) {
+                Ok(gpu) => {
+                    log::info!("Hardware GPU Compositor active (wgpu) 🚀");
+                    return Self::Gpu {
+                        compositor: Box::new(gpu),
+                        window,
+                    };
+                }
+                Err(err) => {
+                    log::info!(
+                        "GPU Compositor unavailable ({}), using software compositor",
+                        err
+                    );
                 }
             }
-            Err(err) => {
-                log::info!(
-                    "GPU Compositor unavailable ({}), using software compositor",
-                    err
-                );
-                let pixel_buffer = PixelBuffer::new(window);
-                let compositor = mango_render::SoftwareCompositor::new();
-                Self::Software {
-                    pixel_buffer,
-                    compositor,
-                }
-            }
+        }
+        let pixel_buffer = PixelBuffer::new(window);
+        let compositor = mango_render::SoftwareCompositor::new();
+        Self::Software {
+            pixel_buffer,
+            compositor,
         }
     }
 
     /// Resizes the surface when the window changes size.
     pub fn resize(&mut self, width: u32, height: u32) {
         match self {
+            #[cfg(feature = "gpu")]
             Self::Gpu { compositor, .. } => compositor.resize(width, height),
             Self::Software { pixel_buffer, .. } => pixel_buffer.resize(width, height),
             Self::Transitioning => {}
@@ -134,6 +139,7 @@ impl WindowSurface {
     /// Returns the current surface dimensions in pixels.
     pub fn size(&self) -> (u32, u32) {
         match self {
+            #[cfg(feature = "gpu")]
             Self::Gpu { compositor, .. } => (compositor.width, compositor.height),
             Self::Software { pixel_buffer, .. } => pixel_buffer.size(),
             Self::Transitioning => (0, 0),
@@ -142,7 +148,14 @@ impl WindowSurface {
 
     /// Returns `true` if this surface is backed by a hardware GPU device.
     pub fn is_gpu(&self) -> bool {
-        matches!(self, Self::Gpu { .. })
+        #[cfg(feature = "gpu")]
+        {
+            matches!(self, Self::Gpu { .. })
+        }
+        #[cfg(not(feature = "gpu"))]
+        {
+            false
+        }
     }
 
     /// Composites the entire layer tree and presents the frame.
@@ -152,6 +165,7 @@ impl WindowSurface {
         bg_color: Color,
     ) -> Result<(), String> {
         match self {
+            #[cfg(feature = "gpu")]
             Self::Gpu { compositor, window } => {
                 if let Err(err) = compositor.render(layers, bg_color) {
                     log::warn!("GPU compositor failed; switching to software presentation: {err}");
@@ -193,6 +207,7 @@ impl WindowSurface {
         bg_color: Color,
     ) -> Result<(), String> {
         match self {
+            #[cfg(feature = "gpu")]
             Self::Gpu { compositor, window } => {
                 if let Err(err) = compositor.render_display_list(dl, bg_color) {
                     log::warn!(

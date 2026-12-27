@@ -150,6 +150,65 @@ pub fn element_is_valid(node_id: NodeId, el: &ElementData) -> bool {
     element_is_valid_with_doc(node_id, el, None)
 }
 
+fn is_control_checked(el: &ElementData) -> bool {
+    match el.get_attribute("data-mango-checked") {
+        Some("true") => true,
+        Some("false") => false,
+        _ => el.get_attribute("checked").is_some(),
+    }
+}
+
+fn find_tree_root_and_form(mut id: NodeId, doc: &Document) -> (NodeId, Option<NodeId>) {
+    let mut form_owner = None;
+    let mut root = id;
+    while let Some(node) = doc.get(id) {
+        if form_owner.is_none()
+            && let NodeData::Element(el) = &node.data
+            && el.tag_name.eq_ignore_ascii_case("form")
+        {
+            form_owner = Some(id);
+        }
+        match node.parent {
+            Some(p) => {
+                root = p;
+                id = p;
+            }
+            None => break,
+        }
+    }
+    (root, form_owner)
+}
+
+fn radio_group_has_checked(node_id: NodeId, el: &ElementData, doc: &Document) -> bool {
+    if is_control_checked(el) {
+        return true;
+    }
+    let Some(name) = el.get_attribute("name").filter(|n| !n.is_empty()) else {
+        return false;
+    };
+    let (tree_root, target_form) = find_tree_root_and_form(node_id, doc);
+    let mut stack = vec![tree_root];
+    while let Some(curr) = stack.pop() {
+        for child in doc.children(curr) {
+            if let NodeData::Element(cand_el) = &child.data
+                && cand_el.tag_name.eq_ignore_ascii_case("input")
+                && cand_el
+                    .get_attribute("type")
+                    .is_some_and(|t| t.eq_ignore_ascii_case("radio"))
+                && cand_el.get_attribute("name") == Some(name)
+                && is_control_checked(cand_el)
+            {
+                let (_, cand_form) = find_tree_root_and_form(child.id, doc);
+                if cand_form == target_form {
+                    return true;
+                }
+            }
+            stack.push(child.id);
+        }
+    }
+    false
+}
+
 pub fn element_is_valid_with_doc(
     node_id: NodeId,
     el: &ElementData,
@@ -213,8 +272,17 @@ pub fn element_is_valid_with_doc(
     };
 
     if el.get_attribute("required").is_some() {
-        if matches!(input_type.as_str(), "checkbox" | "radio") {
-            if el.get_attribute("checked").is_none() {
+        if input_type == "checkbox" {
+            if !is_control_checked(el) {
+                return false;
+            }
+        } else if input_type == "radio" {
+            let checked = if let Some(doc) = doc {
+                radio_group_has_checked(node_id, el, doc)
+            } else {
+                is_control_checked(el)
+            };
+            if !checked {
                 return false;
             }
         } else if value.trim().is_empty() {

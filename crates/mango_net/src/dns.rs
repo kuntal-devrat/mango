@@ -421,7 +421,17 @@ impl DnsCache {
         };
 
         if !is_leader {
+            // Re-check cache before awaiting notification so a leader that finished
+            // between dropping the `inflight` lock and creating `notified()` cannot cause a hang.
+            if let Some(addrs) = self.get_cached(&cache_key) {
+                return Ok(addrs);
+            }
             let wait_fut = signal.async_notify.notified();
+            tokio::pin!(wait_fut);
+            wait_fut.as_mut().enable();
+            if let Some(addrs) = self.get_cached(&cache_key) {
+                return Ok(addrs);
+            }
             tokio::time::timeout(timeout, wait_fut).await.map_err(|_| {
                 format!(
                     "DNS singleflight wait timed out after {:?} for '{host}'",

@@ -9,8 +9,8 @@ use mango_core::Color;
 use tiny_skia::{Color as SkiaColor, Pixmap, Transform};
 use usvg::{Options, Tree};
 
-use mango_text::font_manager;
 use crate::image_decode::DecodedImage;
+use mango_text::font_manager;
 
 static RESVG_FONTDB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
 
@@ -256,8 +256,10 @@ pub fn render_svg_resvg(
         return None;
     }
 
-    let mut opt = Options::default();
-    opt.dpi = 96.0;
+    let mut opt = Options {
+        dpi: 96.0,
+        ..Default::default()
+    };
     if svg_xml.contains("<text") || svg_xml.contains("<tspan") {
         opt.fontdb = get_resvg_fontdb();
         opt.font_family = "Liberation Sans".to_string();
@@ -299,17 +301,7 @@ pub fn render_svg_resvg(
 
     resvg::render(&tree, transform, &mut pixmap.as_mut());
 
-    let pixels: std::sync::Arc<[u32]> = pixmap
-        .data()
-        .as_chunks::<4>().0.iter()
-        .map(|c| ((c[3] as u32) << 24) | ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | (c[2] as u32))
-        .collect();
-
-    Some(DecodedImage {
-        width: target_w,
-        height: target_h,
-        pixels,
-    })
+    Some(super::cache::pixmap_to_decoded_image(&pixmap))
 }
 
 #[cfg(test)]

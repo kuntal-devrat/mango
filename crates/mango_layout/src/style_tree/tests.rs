@@ -307,9 +307,11 @@ fn test_try_invalidate_and_update_with_index() {
     let embedded = extract_style_elements(&doc);
     let refs: Vec<&mango_css::Stylesheet> = embedded.iter().collect();
     let mut order = 1000;
-    let rule_index = mango_css::RuleIndex::from_stylesheets(&refs, mango_css::Origin::Author, &mut order);
+    let rule_index =
+        mango_css::RuleIndex::from_stylesheets(&refs, mango_css::Origin::Author, &mut order);
     let env = mango_css::MediaEnvironment::default();
-    let mut style_tree = build_style_tree_with_cached_index(&doc, &rule_index, &env).expect("styled root");
+    let mut style_tree =
+        build_style_tree_with_cached_index(&doc, &rule_index, &env).expect("styled root");
 
     let item1_id = doc.find_element_by_id(doc.root(), "item1").expect("item1");
     let item2_id = doc.find_element_by_id(doc.root(), "item2").expect("item2");
@@ -328,8 +330,12 @@ fn test_try_invalidate_and_update_with_index() {
     doc.add_class(item2_id, "hidden");
     let mut invalidator2 = StyleInvalidator::new();
     invalidator2.mark_all_dirty(doc.take_dirty_nodes());
-    let res2 = invalidator2.try_invalidate_and_update_with_index(&mut style_tree, &doc, &rule_index);
-    assert!(res2.is_none(), "Structural change must return None to trigger full restyle");
+    let res2 =
+        invalidator2.try_invalidate_and_update_with_index(&mut style_tree, &doc, &rule_index);
+    assert!(
+        res2.is_none(),
+        "Structural change must return None to trigger full restyle"
+    );
 
     // 3. Root/Body mutation case: modifying <html> or <body> class (e.g. Modernizr adding .js)
     // must return None to trigger a full restyle because descendant rules (like .js #nojs) affect subtrees.
@@ -341,8 +347,12 @@ fn test_try_invalidate_and_update_with_index() {
     doc.add_class(html_node_id, "js");
     let mut invalidator3 = StyleInvalidator::new();
     invalidator3.mark_all_dirty(doc.take_dirty_nodes());
-    let res3 = invalidator3.try_invalidate_and_update_with_index(&mut style_tree, &doc, &rule_index);
-    assert!(res3.is_none(), "html/body class mutation must return None to trigger full restyle for descendant rules");
+    let res3 =
+        invalidator3.try_invalidate_and_update_with_index(&mut style_tree, &doc, &rule_index);
+    assert!(
+        res3.is_none(),
+        "html/body class mutation must return None to trigger full restyle for descendant rules"
+    );
 }
 
 #[test]

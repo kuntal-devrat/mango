@@ -27,7 +27,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.36"
+version = "0.2.0"
 edition = "2024"
 authors = ["Mango Contributors"]
 license = "MIT"
@@ -76,7 +76,7 @@ pollster = "1.0"
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 rayon = "1.10"
-deno_core = "0.412.0"
+rquickjs = { version = "0.15.0", features = ["bindgen", "loader", "array-buffer"] }
 getrandom = "0.2"
 encoding_rs = "0.8.44"
 rustybuzz = "0.20"
@@ -94,7 +94,6 @@ webrender = { version = "0.70.1", default-features = false, features = ["sw_comp
 webrender_api = "0.70.0"
 swgl = "0.70.0"
 gleam = "0.15"
-euclid = "0.22"
 quick_cache = "0.6.9"
 bumpalo = "3.16"
 bytes = "1.10"
@@ -103,7 +102,6 @@ smallvec = "1.13"
 unicode-segmentation = "1.13"
 kurbo = "0.13"
 smol_str = "0.2"
-tendril = "0.5"
 lightningcss = { version = "1.0.0-alpha.72", default-features = false }
 im = { version = "15", default-features = false }
 precomputed-hash = "0.1"
@@ -164,17 +162,19 @@ serde_json.workspace = true
 unicode-segmentation.workspace = true
 
 [features]
-default = ["webrender"]
+default = ["webrender", "gpu", "mimalloc"]
 webrender = ["mango_render/webrender"]
+gpu = ["mango_platform/gpu"]
+mimalloc = ["dep:mimalloc"]
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(not(target_env = "msvc"))'.dependencies]
-mimalloc = { workspace = true }
+mimalloc = { workspace = true, optional = true }
 
 [profile.release]
 opt-level = 2
-lto = false          # Completely disabled: LTO with rusty_v8/deno_core exhausts RAM and freezes laptop
+lto = false          # Keep disabled for fast, low-memory release builds
 codegen-units = 16   # Low-memory codegen units
 strip = true         # Strip symbols
 panic = "unwind"     # Safe panic recovery without process abort

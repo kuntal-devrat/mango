@@ -88,6 +88,29 @@ pub fn resolve_cascade_declarations<'a>(
     parent_wm: Option<WritingMode>,
     parent_dir: Option<Direction>,
 ) -> CascadedDeclarations<'a> {
+    resolve_cascade_declarations_with_filter(
+        node_id,
+        doc,
+        author_index,
+        shadow_index,
+        part_indexes,
+        parent_wm,
+        parent_dir,
+        None,
+    )
+}
+
+/// Resolves cascade declarations using an explicit stack-managed AncestorFilter (O(1) ancestor checks).
+pub fn resolve_cascade_declarations_with_filter<'a>(
+    node_id: NodeId,
+    doc: &Document,
+    author_index: &'a RuleIndex<'a>,
+    shadow_index: Option<&'a RuleIndex<'a>>,
+    part_indexes: &[&'a RuleIndex<'a>],
+    parent_wm: Option<WritingMode>,
+    parent_dir: Option<Direction>,
+    ancestor_filter: Option<&crate::cascade::AncestorFilter>,
+) -> CascadedDeclarations<'a> {
     let mut matched_decls: smallvec::SmallVec<[MatchedDeclaration<'a>; 32]> =
         smallvec::SmallVec::new();
     let mut source_order = 0;
@@ -97,27 +120,21 @@ pub fn resolve_cascade_declarations<'a>(
     };
 
     if let NodeData::Element(elem) = &node.data {
-        // Fast BloomFilter of ancestors for O(1) early rejection of ancestor selectors.
-        // Computed ONCE per element and shared across UA, shadow, and author rule indices.
-        let mut bloom = selectors::bloom::BloomFilter::default();
-        let mut cur = doc.get(node_id).and_then(|n| n.parent);
-        while let Some(pid) = cur {
-            let p_elem = crate::selectors::servo::MangoElement { node_id: pid, doc };
-            selectors::Element::add_element_unique_hashes(&p_elem, &mut bloom);
-            cur = doc
-                .get(pid)
-                .and_then(|n| n.parent)
-                .or_else(|| doc.get_host_for_shadow_root(pid));
-        }
-        let filter = Some(&bloom);
+        let local_af;
+        let af_ref = if let Some(af) = ancestor_filter {
+            af
+        } else {
+            local_af = crate::cascade::AncestorFilter::from_ancestors(doc, node_id);
+            &local_af
+        };
 
         // 1. User Agent Stylesheet (via cached UA index)
-        user_agent_rule_index().collect_matches_for_node_with_filter(
+        user_agent_rule_index().collect_matches_for_node_with_ancestor_filter(
             node_id,
             doc,
             elem,
             &mut source_order,
-            filter,
+            Some(af_ref),
             &mut matched_decls,
         );
 
@@ -134,24 +151,24 @@ pub fn resolve_cascade_declarations<'a>(
                 node.parent
             };
             crate::selectors::set_current_host_element(host_id);
-            s_index.collect_matches_for_node_with_filter(
+            s_index.collect_matches_for_node_with_ancestor_filter(
                 node_id,
                 doc,
                 elem,
                 &mut source_order,
-                filter,
+                Some(af_ref),
                 &mut matched_decls,
             );
             crate::selectors::set_current_host_element(None);
         }
 
         // 2. Author Stylesheets (via author index)
-        author_index.collect_matches_for_node_with_filter(
+        author_index.collect_matches_for_node_with_ancestor_filter(
             node_id,
             doc,
             elem,
             &mut source_order,
-            filter,
+            Some(af_ref),
             &mut matched_decls,
         );
 
@@ -480,6 +497,20 @@ fn canonical_property_name(name: &str, wm: WritingMode, dir: Direction) -> &str 
                 "max-width"
             }
         }
+        "contain-intrinsic-block-size" => {
+            if wm.is_vertical() {
+                "contain-intrinsic-width"
+            } else {
+                "contain-intrinsic-height"
+            }
+        }
+        "contain-intrinsic-inline-size" => {
+            if wm.is_vertical() {
+                "contain-intrinsic-height"
+            } else {
+                "contain-intrinsic-width"
+            }
+        }
         other => other,
     }
 }
@@ -516,6 +547,9 @@ fn resolve_matched_declarations_into_cascaded<'a>(
             if matched.declaration.important {
                 cascaded.important.push(prop_smol.clone());
             }
+            if matched.origin == Origin::PresentationalHint {
+                cascaded.preshint.push(prop_smol.clone());
+            }
             let val = match &matched.declaration {
                 std::borrow::Cow::Borrowed(d) => std::borrow::Cow::Borrowed(&d.value),
                 std::borrow::Cow::Owned(d) => std::borrow::Cow::Owned(d.value.clone()),
@@ -526,13 +560,19 @@ fn resolve_matched_declarations_into_cascaded<'a>(
         return cascaded;
     }
 
-    let (map, imp) = resolve_matched_declarations_with_importance(&matched_decls, wm, dir);
+    let (map, imp, preshint) =
+        resolve_matched_declarations_with_importance(&matched_decls, wm, dir);
     let mut cascaded = CascadedDeclarations::new();
     for (k, v) in map {
-        cascaded.entries.push((smol_str::SmolStr::new(&k), std::borrow::Cow::Owned(v)));
+        cascaded
+            .entries
+            .push((smol_str::SmolStr::new(&k), std::borrow::Cow::Owned(v)));
     }
     for k in imp {
         cascaded.important.push(smol_str::SmolStr::new(&k));
+    }
+    for k in preshint {
+        cascaded.preshint.push(smol_str::SmolStr::new(&k));
     }
     cascaded
 }
@@ -541,9 +581,17 @@ fn resolve_matched_declarations_with_importance(
     matched_decls: &[MatchedDeclaration],
     wm: WritingMode,
     dir: Direction,
-) -> (HashMap<String, Value>, std::collections::HashSet<String>) {
+) -> (
+    HashMap<String, Value>,
+    std::collections::HashSet<String>,
+    std::collections::HashSet<String>,
+) {
     if matched_decls.is_empty() {
-        return (HashMap::new(), std::collections::HashSet::new());
+        return (
+            HashMap::new(),
+            std::collections::HashSet::new(),
+            std::collections::HashSet::new(),
+        );
     }
 
     let has_revert = matched_decls.iter().any(|m| match &m.declaration.value {
@@ -558,6 +606,7 @@ fn resolve_matched_declarations_with_importance(
     if !has_revert {
         let mut resolved = HashMap::with_capacity(matched_decls.len().min(32));
         let mut important_props = std::collections::HashSet::new();
+        let mut preshint_props = std::collections::HashSet::new();
         let mut seen = smallvec::SmallVec::<[&str; 32]>::new();
 
         for matched in matched_decls.iter().rev() {
@@ -569,10 +618,13 @@ fn resolve_matched_declarations_with_importance(
             if matched.declaration.important {
                 important_props.insert(prop.to_string());
             }
+            if matched.origin == Origin::PresentationalHint {
+                preshint_props.insert(prop.to_string());
+            }
             resolved.insert(prop.to_string(), matched.declaration.value.clone());
         }
 
-        return (resolved, important_props);
+        return (resolved, important_props, preshint_props);
     }
 
     let mut decls_by_prop: HashMap<&str, smallvec::SmallVec<[&MatchedDeclaration; 2]>> =
@@ -584,9 +636,11 @@ fn resolve_matched_declarations_with_importance(
 
     let mut resolved = HashMap::with_capacity(decls_by_prop.len());
     let mut important_props = std::collections::HashSet::new();
+    let mut preshint_props = std::collections::HashSet::new();
     for (prop_name, decls) in decls_by_prop {
         let mut chosen_val = None;
         let mut is_important = false;
+        let mut chosen_origin = Origin::Author;
         let mut idx = decls.len();
         let mut skipping_origins: u8 = 0;
         let mut skipping_layers: smallvec::SmallVec<[(Origin, std::sync::Arc<[u32]>); 2]> =
@@ -639,7 +693,8 @@ fn resolve_matched_declarations_with_importance(
                                     == std::cmp::Ordering::Less
                         });
                         if has_earlier_layer {
-                            skipping_layers.push((decl.origin, Arc::from(decl.layer_path.as_ref())));
+                            skipping_layers
+                                .push((decl.origin, Arc::from(decl.layer_path.as_ref())));
                         } else {
                             skipping_origins |= 1u8 << (decl.origin as u8);
                         }
@@ -651,12 +706,14 @@ fn resolve_matched_declarations_with_importance(
                 Value::Keyword(k) if k.eq_ignore_ascii_case("revert") => {
                     skipping_origins |= (1u8 << (Origin::Inline as u8))
                         | (1u8 << (Origin::Author as u8))
-                        | (1u8 << (Origin::Shadow as u8));
+                        | (1u8 << (Origin::Shadow as u8))
+                        | (1u8 << (Origin::PresentationalHint as u8));
                     continue;
                 }
                 val => {
                     chosen_val = Some(val.clone());
                     is_important = decl.declaration.important;
+                    chosen_origin = decl.origin;
                     break;
                 }
             }
@@ -666,10 +723,13 @@ fn resolve_matched_declarations_with_importance(
             if is_important {
                 important_props.insert(prop_name.to_string());
             }
+            if chosen_origin == Origin::PresentationalHint {
+                preshint_props.insert(prop_name.to_string());
+            }
             resolved.insert(prop_name.to_string(), val);
         }
     }
-    (resolved, important_props)
+    (resolved, important_props, preshint_props)
 }
 
 /// Resolves all specified property values for a given DOM node by applying

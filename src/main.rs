@@ -7,7 +7,7 @@ use mango_browser::app::MangoApp;
 use mango_browser::cdp::CdpServer;
 use winit::event_loop::EventLoop;
 
-#[cfg(not(target_env = "msvc"))]
+#[cfg(all(feature = "mimalloc", not(target_env = "msvc")))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

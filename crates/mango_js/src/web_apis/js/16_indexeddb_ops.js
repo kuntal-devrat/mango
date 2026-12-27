@@ -330,15 +330,51 @@
     };
     globalThis.IDBIndex = IDBIndex;
 
+    var _dirtyIdbMap = Object.create(null);
+    var _idbFlushScheduled = false;
+    function _flushDirtyIdb(name) {
+        if (name !== undefined) {
+            var db = _dirtyIdbMap[name];
+            if (db && db._dirty) {
+                db._dirty = false;
+                delete _dirtyIdbMap[name];
+                _mangoIdbSave(db.name, JSON.stringify(db._data));
+            }
+            return;
+        }
+        var keys = Object.keys(_dirtyIdbMap);
+        for (var i = 0; i < keys.length; i++) {
+            var k = keys[i];
+            var dbObj = _dirtyIdbMap[k];
+            delete _dirtyIdbMap[k];
+            if (dbObj && dbObj._dirty) {
+                dbObj._dirty = false;
+                _mangoIdbSave(dbObj.name, JSON.stringify(dbObj._data));
+            }
+        }
+    }
+
     function IDBDatabase(name, version, data) {
         this.name = name;
         this.version = version;
         this._data = data;
+        this._dirty = false;
         this.objectStoreNames = new DOMStringList(Object.keys(data.stores));
         this._listeners = {};
     }
     IDBDatabase.prototype._persist = function() {
-        _mangoIdbSave(this.name, JSON.stringify(this._data));
+        this._dirty = true;
+        _dirtyIdbMap[this.name] = this;
+        if (!_idbFlushScheduled) {
+            _idbFlushScheduled = true;
+            var flush = function() {
+                _idbFlushScheduled = false;
+                _flushDirtyIdb();
+            };
+            if (typeof queueMicrotask === 'function') queueMicrotask(flush);
+            else if (typeof Promise !== 'undefined') Promise.resolve().then(flush);
+            else flush();
+        }
     };
     IDBDatabase.prototype.createObjectStore = function(name, options) {
         if (this._data.stores[name]) {
@@ -367,7 +403,9 @@
     IDBDatabase.prototype.transaction = function(storeNames, mode) {
         return new IDBTransaction(this, storeNames, mode);
     };
-    IDBDatabase.prototype.close = function() {};
+    IDBDatabase.prototype.close = function() {
+        _flushDirtyIdb(this.name);
+    };
     IDBDatabase.prototype.addEventListener = IDBRequest.prototype.addEventListener;
     IDBDatabase.prototype.removeEventListener = IDBRequest.prototype.removeEventListener;
     IDBDatabase.prototype.dispatchEvent = IDBRequest.prototype.dispatchEvent;
@@ -375,6 +413,7 @@
 
     function IDBFactory() {}
     IDBFactory.prototype.open = function(name, version) {
+        _flushDirtyIdb(name);
         var req = new IDBOpenDBRequest();
         var raw = _mangoIdbLoad(name);
         var dbData = null;
@@ -413,6 +452,10 @@
         return req;
     };
     IDBFactory.prototype.deleteDatabase = function(name) {
+        if (_dirtyIdbMap[name]) {
+            _dirtyIdbMap[name]._dirty = false;
+            delete _dirtyIdbMap[name];
+        }
         var req = new IDBOpenDBRequest();
         _mangoIdbDelete(name);
         req.result = undefined;
@@ -420,6 +463,7 @@
         return req;
     };
     IDBFactory.prototype.databases = function() {
+        _flushDirtyIdb();
         var list = _mangoIdbList() || [];
         var res = [];
         for (var i = 0; i < list.length; i++) {

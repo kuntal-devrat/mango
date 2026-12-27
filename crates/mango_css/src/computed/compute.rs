@@ -59,7 +59,28 @@ pub fn compute_style_with_shadow_and_part_indexes(
     part_indexes: &[&crate::cascade::RuleIndex],
     parent_style: Option<&ComputedStyle>,
 ) -> ComputedStyle {
-    let cascaded = crate::cascade::resolve_cascade_declarations(
+    compute_style_with_filter(
+        node_id,
+        doc,
+        author_index,
+        shadow_index,
+        part_indexes,
+        parent_style,
+        None,
+    )
+}
+
+/// Computes the style for a node with an optional stack-managed AncestorFilter for accelerated selector matching.
+pub fn compute_style_with_filter(
+    node_id: NodeId,
+    doc: &Document,
+    author_index: &crate::cascade::RuleIndex,
+    shadow_index: Option<&crate::cascade::RuleIndex>,
+    part_indexes: &[&crate::cascade::RuleIndex],
+    parent_style: Option<&ComputedStyle>,
+    ancestor_filter: Option<&crate::cascade::AncestorFilter>,
+) -> ComputedStyle {
+    let cascaded = crate::cascade::resolve_cascade_declarations_with_filter(
         node_id,
         doc,
         author_index,
@@ -67,6 +88,7 @@ pub fn compute_style_with_shadow_and_part_indexes(
         part_indexes,
         parent_style.map(|p| p.writing_mode),
         parent_style.map(|p| p.direction),
+        ancestor_filter,
     );
     let mut style = ComputedStyle::default();
 
@@ -257,6 +279,27 @@ pub fn compute_style_with_shadow_and_part_indexes(
     // Apply keyframe animation styles
     // Per CSS Cascade 4 § 3, animation declarations are overridden by !important author declarations.
     let animations = style.animations().to_vec();
+    if !animations.is_empty() && resolved_cascaded_opt.is_none() {
+        let mut map = HashMap::with_capacity(cascaded.len());
+        for (prop, val) in cascaded.iter() {
+            map.insert(prop.to_string(), val.clone());
+        }
+        resolved_cascaded_opt = Some(map);
+    }
+    let build_underlying_for_kf =
+        |kf: &crate::parser::KeyframesRule| -> Option<HashMap<String, Value>> {
+            let mut base = resolved_cascaded_opt.clone()?;
+            for kfr in &kf.keyframes {
+                for d in &kfr.declarations {
+                    if matches!(&d.value, Value::Keyword(k) if k.eq_ignore_ascii_case("revert"))
+                        && cascaded.is_preshint(&d.name)
+                    {
+                        base.remove(d.name.as_str());
+                    }
+                }
+            }
+            Some(base)
+        };
     let mut animated_custom_props = false;
     for anim in &animations {
         let anim_name = &anim.name;
@@ -271,18 +314,20 @@ pub fn compute_style_with_shadow_and_part_indexes(
         };
         let decls_opt = if let Some(kf_reg) = author_index.keyframe_rules.get(anim_name) {
             let kf = crate::animation::Keyframes::from_rule(&kf_reg.keyframes);
+            let kf_underlying = build_underlying_for_kf(&kf_reg.keyframes);
             Some(kf.sample_with_composition(
                 progress,
-                resolved_cascaded_opt.as_ref(),
+                kf_underlying.as_ref(),
                 anim.composition,
                 parent_style,
             ))
         } else if let Some(shadow) = shadow_index {
             shadow.keyframe_rules.get(anim_name).map(|kf_reg| {
                 let kf = crate::animation::Keyframes::from_rule(&kf_reg.keyframes);
+                let kf_underlying = build_underlying_for_kf(&kf_reg.keyframes);
                 kf.sample_with_composition(
                     progress,
-                    resolved_cascaded_opt.as_ref(),
+                    kf_underlying.as_ref(),
                     anim.composition,
                     parent_style,
                 )
@@ -292,7 +337,21 @@ pub fn compute_style_with_shadow_and_part_indexes(
         };
 
         if let Some(mut decls) = decls_opt {
-            decls.retain(|prop, _| !cascaded.is_important(prop));
+            let mut remove_keys = Vec::new();
+            for (prop, val) in &mut decls {
+                if cascaded.is_important(prop) {
+                    remove_keys.push(prop.clone());
+                } else if matches!(val, Value::Keyword(k) if k.eq_ignore_ascii_case("revert"))
+                    && cascaded.is_preshint(prop)
+                {
+                    // `revert` in `@keyframes` rolls back Author & PresentationalHint to UA defaults;
+                    // replace with `unset` so previously-applied presentational hints are cleared.
+                    *val = Value::Keyword("unset".to_string());
+                }
+            }
+            for k in remove_keys {
+                decls.remove(&k);
+            }
             for (k, v) in &decls {
                 if k.starts_with("--") {
                     animated_custom_props = true;
@@ -333,16 +392,25 @@ pub fn compute_style_with_shadow_and_part_indexes(
     }
 
     // CSS Overflow 3 §3.3:
-    // If one of overflow-x or overflow-y is visible and the other is not visible,
-    // then visible becomes auto.
+    // If one axis is visible and the other is not visible:
+    // - if the other is clip, visible computes to clip;
+    // - otherwise, visible computes to auto.
     if style.overflow_x == crate::values::Overflow::Visible
         && style.overflow_y != crate::values::Overflow::Visible
     {
-        style.overflow_x = crate::values::Overflow::Auto;
+        style.overflow_x = if style.overflow_y == crate::values::Overflow::Clip {
+            crate::values::Overflow::Clip
+        } else {
+            crate::values::Overflow::Auto
+        };
     } else if style.overflow_y == crate::values::Overflow::Visible
         && style.overflow_x != crate::values::Overflow::Visible
     {
-        style.overflow_y = crate::values::Overflow::Auto;
+        style.overflow_y = if style.overflow_x == crate::values::Overflow::Clip {
+            crate::values::Overflow::Clip
+        } else {
+            crate::values::Overflow::Auto
+        };
     }
 
     if parent_style.is_none() {
@@ -513,7 +581,10 @@ fn expand_deferred_shorthands(resolved_cascaded: &mut HashMap<String, Value>) {
     for (prop, val) in shorthand_props {
         let decl = crate::properties::Declaration::new(prop, val, false);
         for expanded in decl.expand_shorthand() {
-            resolved_cascaded.insert(expanded.name.to_string(), expanded.value);
+            // Preserve explicit longhands that already exist in `resolved_cascaded`.
+            resolved_cascaded
+                .entry(expanded.name.to_string())
+                .or_insert(expanded.value);
         }
     }
 }

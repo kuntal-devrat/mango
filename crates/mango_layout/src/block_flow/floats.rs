@@ -65,13 +65,17 @@ pub(crate) fn layout_single_float(
         layout_positioned_children(child, &mut inner_float_ctx);
     } else if matches!(child_disp, Some(Display::Flex) | Some(Display::InlineFlex)) {
         crate::flex_flow::layout_flex(child, container_dims, &mut inner_float_ctx);
-    } else if child_disp == Some(Display::Grid) || child_disp == Some(Display::InlineGrid) {
+    } else if matches!(
+        child_disp,
+        Some(Display::Grid | Display::InlineGrid | Display::GridLanes | Display::InlineGridLanes)
+    ) {
         crate::grid_flow::layout_grid(child, container_dims, &mut inner_float_ctx);
     } else {
-        layout_block_children(child, container_dims, &mut inner_float_ctx);
+        let child_dims = child.dimensions;
+        layout_block_children(child, &child_dims, &mut inner_float_ctx);
         calculate_block_height(child, container_dims);
         center_button_children(child);
-        layout_positioned_children_with_cb(child, container_dims, &mut inner_float_ctx);
+        layout_positioned_children_with_cb(child, &child_dims, &mut inner_float_ctx);
     }
 
     // If final height changed the available horizontal span, adjust child_x

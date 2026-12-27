@@ -179,7 +179,7 @@ fn test_sequential_live_site_memory_cpu_and_scroll_churn() {
             measure(t.elapsed(), 4, &mut totals, &mut maxes);
             pending_after = browser.pending_image_fetch_count();
 
-            if tick % 15 == 0 {
+            if tick.is_multiple_of(15) {
                 if browser.scroll_y() + 900.0 >= browser.scrollable_height() {
                     browser.set_scroll_y_f64(0.0);
                 } else {

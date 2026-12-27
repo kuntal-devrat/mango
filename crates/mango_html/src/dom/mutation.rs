@@ -382,6 +382,122 @@ impl Document {
         Ok(())
     }
 
+    /// Atomically moves `child` into `parent` immediately before `before` (or at the
+    /// end when `before` is `None`) without disconnecting `child` or triggering detach
+    /// candidate tracking.
+    pub fn move_before(
+        &mut self,
+        parent: NodeId,
+        child: NodeId,
+        before: Option<NodeId>,
+    ) -> Result<(), DomError> {
+        let parent = self.arena.get(parent).ok_or(DomError::NotFoundError)?.id;
+        let child = self.arena.get(child).ok_or(DomError::NotFoundError)?.id;
+        let before = match before {
+            Some(b) => Some(self.arena.get(b).ok_or(DomError::NotFoundError)?.id),
+            None => None,
+        };
+
+        if parent == child || self.is_ancestor(child, parent) {
+            return Err(DomError::HierarchyRequestError);
+        }
+
+        let p_data = &self.arena.get(parent).ok_or(DomError::NotFoundError)?.data;
+        if !matches!(
+            p_data,
+            NodeData::Element(_) | NodeData::Document | NodeData::DocumentFragment
+        ) {
+            return Err(DomError::HierarchyRequestError);
+        }
+        let c_data = &self.arena.get(child).ok_or(DomError::NotFoundError)?.data;
+        if matches!(c_data, NodeData::Document | NodeData::DocumentType { .. }) {
+            return Err(DomError::HierarchyRequestError);
+        }
+        if matches!(c_data, NodeData::Text(_)) && matches!(p_data, NodeData::Document) {
+            return Err(DomError::HierarchyRequestError);
+        }
+
+        if let Some(b) = before {
+            let b_parent = self.arena.get(b).and_then(|n| n.parent);
+            if b_parent != Some(parent) {
+                return Err(DomError::NotFoundError);
+            }
+            if b == child {
+                return Ok(());
+            }
+        }
+
+        if !self.can_attach_without_exceeding_depth(parent, child) {
+            return Err(DomError::HierarchyRequestError);
+        }
+
+        let (old_parent, old_prev, old_next) = match self.arena.get(child) {
+            Some(n) => (n.parent, n.prev_sibling, n.next_sibling),
+            None => return Err(DomError::NotFoundError),
+        };
+
+        if old_parent == Some(parent) && old_next == before {
+            return Ok(());
+        }
+
+        // Unlink child from old parent without marking as detached candidate
+        if let Some(op) = old_parent
+            && let Some(op_node) = self.arena.get_mut(op)
+        {
+            if op_node.first_child == Some(child) {
+                op_node.first_child = old_next;
+            }
+            if op_node.last_child == Some(child) {
+                op_node.last_child = old_prev;
+            }
+        }
+        if let Some(prev_id) = old_prev
+            && let Some(prev_node) = self.arena.get_mut(prev_id)
+        {
+            prev_node.next_sibling = old_next;
+        }
+        if let Some(next_id) = old_next
+            && let Some(next_node) = self.arena.get_mut(next_id)
+        {
+            next_node.prev_sibling = old_prev;
+        }
+
+        // Link child into new parent before `before` (or at tail)
+        let new_prev = match before {
+            Some(b) => self.arena.get(b).and_then(|n| n.prev_sibling),
+            None => self.arena.get(parent).and_then(|p| p.last_child),
+        };
+        if let Some(np) = new_prev
+            && let Some(np_node) = self.arena.get_mut(np)
+        {
+            np_node.next_sibling = Some(child);
+        } else if let Some(p_node) = self.arena.get_mut(parent) {
+            p_node.first_child = Some(child);
+        }
+        if let Some(b) = before {
+            if let Some(b_node) = self.arena.get_mut(b) {
+                b_node.prev_sibling = Some(child);
+            }
+        } else if let Some(p_node) = self.arena.get_mut(parent) {
+            p_node.last_child = Some(child);
+        }
+        if let Some(c_node) = self.arena.get_mut(child) {
+            c_node.parent = Some(parent);
+            c_node.prev_sibling = new_prev;
+            c_node.next_sibling = before;
+        }
+        self.detached_candidates.remove(&child);
+
+        if let Some(op) = old_parent {
+            self.mark_structure_dirty(op);
+        }
+        self.mark_structure_dirty(parent);
+        if self.is_style_node(child) {
+            self.style_version = self.style_version.wrapping_add(1);
+        }
+        Ok(())
+    }
+
     /// Replaces an existing child node with a new child node in `parent`.
     ///
     /// Per the DOM spec, if `new_child` is a `DocumentFragment`, its children are inserted
@@ -671,6 +787,7 @@ impl Document {
                 }
             }
         }
+        let freed_set: std::collections::HashSet<NodeId> = to_free.iter().copied().collect();
         for nid in &to_free {
             if let Some(node) = self.arena.get(*nid) {
                 if let NodeData::Element(el) = &node.data {
@@ -683,15 +800,17 @@ impl Document {
                         }
                     }
                 }
+            } else {
+                // Skip stale NodeIds whose generation no longer matches a live slot.
+                continue;
             }
             self.dirty_nodes.remove(nid);
             self.js_wrapper_counts.remove(nid);
             self.detached_candidates.remove(nid);
             self.shadow_hosts.remove(nid);
-            self.shadow_hosts.retain(|_, host| host != nid);
-            self.arena
-                .free_raw_below_generation(nid.raw(), super::js_id::JS_ID_MAX_GENERATION);
+            let _ = self.arena.free(*nid);
         }
+        self.shadow_hosts.retain(|_, host| !freed_set.contains(host));
         to_free
     }
 }

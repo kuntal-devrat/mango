@@ -19,7 +19,17 @@ pub(crate) fn expand_grid_placement_shorthand(
             ]
         }
         single => {
-            vec![Declaration::new(start_name, single.clone(), important)]
+            if matches!(
+                single,
+                Value::GridPlacement(crate::values::GridPlacement::Area(_))
+            ) {
+                vec![
+                    Declaration::new(start_name, single.clone(), important),
+                    Declaration::new(end_name, single.clone(), important),
+                ]
+            } else {
+                vec![Declaration::new(start_name, single.clone(), important)]
+            }
         }
     }
 }
@@ -356,8 +366,8 @@ pub(crate) fn expand_place_shorthand(
 
     let (align, justify) = match items.len() {
         1 => (items[0].clone(), items[0].clone()),
-        2.. => (items[0].clone(), items[1].clone()),
-        _ => return vec![Declaration::new(align_prop, value.clone(), important)],
+        2 => (items[0].clone(), items[1].clone()),
+        _ => return Vec::new(),
     };
 
     vec![

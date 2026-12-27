@@ -4,11 +4,14 @@ use super::box_model::parse_border_style_value;
 use crate::computed::custom_props::is_current_color;
 use crate::computed::style::ComputedStyle;
 use crate::values::{
-    Appearance, BorderCollapse, CaptionSide, Cursor, Length, ListStylePosition, ListStyleType,
-    Overflow, Position, TableLayout, Value, VerticalAlign, Visibility,
+    Appearance, BorderCollapse, CaptionSide, Cursor, FrameSizing, Length, ListStylePosition,
+    ListStyleType, Overflow, Position, TableLayout, Value, VerticalAlign, Visibility,
 };
 
 pub(crate) fn parse_intrinsic_length(val: &Value) -> Option<Length> {
+    if let Some((_, len)) = crate::properties::validation::parse_contain_intrinsic_single(val) {
+        return len;
+    }
     match val {
         Value::Length(l) => Some(*l),
         Value::Keyword(k) | Value::String(k) => {
@@ -36,6 +39,13 @@ pub(crate) fn parse_intrinsic_length(val: &Value) -> Option<Length> {
     }
 }
 
+fn parse_intrinsic_spec(val: &Value) -> (bool, Option<Length>) {
+    if let Some(parsed) = crate::properties::validation::parse_contain_intrinsic_single(val) {
+        return parsed;
+    }
+    (false, parse_intrinsic_length(val))
+}
+
 pub(crate) use super::grid_flex::apply_grid_flex_property;
 
 /// Applies flexbox, grid, table, multi-column, and containment properties.
@@ -51,21 +61,11 @@ pub(crate) fn apply_layout_property(style: &mut ComputedStyle, prop: &str, val: 
                 "none" => style.appearance = Appearance::None,
                 "base" => style.appearance = Appearance::Base,
                 "base-select" => style.appearance = Appearance::BaseSelect,
-                "auto"
-                | "button"
-                | "push-button"
-                | "square-button"
-                | "checkbox"
-                | "radio"
-                | "menulist"
-                | "menulist-button"
-                | "listbox"
-                | "meter"
-                | "progress-bar"
-                | "textarea"
-                | "textfield"
-                | "searchfield"
-                | "slider-horizontal" => style.appearance = Appearance::Auto,
+                "auto" | "button" | "push-button" | "square-button" | "checkbox" | "radio"
+                | "menulist" | "menulist-button" | "listbox" | "meter" | "progress-bar"
+                | "textarea" | "textfield" | "searchfield" | "slider-horizontal" => {
+                    style.appearance = Appearance::Auto
+                }
                 _ => {}
             },
             _ => {}
@@ -296,6 +296,9 @@ pub(crate) fn apply_layout_property(style: &mut ComputedStyle, prop: &str, val: 
                     style.rare_layout_mut().contain = c;
                 }
             }
+            Value::Length(crate::values::Length::Content) => {
+                style.rare_layout_mut().contain = crate::values::Contain::Content;
+            }
             Value::List(items) => {
                 let combined = items
                     .iter()
@@ -312,43 +315,63 @@ pub(crate) fn apply_layout_property(style: &mut ComputedStyle, prop: &str, val: 
             _ => {}
         },
         "contain-intrinsic-width" => {
-            style.rare_layout_mut().contain_intrinsic_width = parse_intrinsic_length(val);
+            let (is_auto, len) = parse_intrinsic_spec(val);
+            let rare = style.rare_layout_mut();
+            rare.contain_intrinsic_width = len;
+            rare.contain_intrinsic_width_auto = is_auto;
         }
         "contain-intrinsic-height" => {
-            style.rare_layout_mut().contain_intrinsic_height = parse_intrinsic_length(val);
+            let (is_auto, len) = parse_intrinsic_spec(val);
+            let rare = style.rare_layout_mut();
+            rare.contain_intrinsic_height = len;
+            rare.contain_intrinsic_height_auto = is_auto;
         }
-        "contain-intrinsic-size" => match val {
-            Value::List(items) if items.len() >= 2 => {
-                let w = parse_intrinsic_length(&items[0]);
-                let h = parse_intrinsic_length(&items[1]);
-                let rare = style.rare_layout_mut();
-                rare.contain_intrinsic_width = w;
-                rare.contain_intrinsic_height = h;
-            }
-            _ => {
-                let len = parse_intrinsic_length(val);
-                let rare = style.rare_layout_mut();
-                rare.contain_intrinsic_width = len;
+        "contain-intrinsic-inline-size" => {
+            let (is_auto, len) = parse_intrinsic_spec(val);
+            let is_vert = style.writing_mode.is_vertical();
+            let rare = style.rare_layout_mut();
+            if is_vert {
                 rare.contain_intrinsic_height = len;
+                rare.contain_intrinsic_height_auto = is_auto;
+            } else {
+                rare.contain_intrinsic_width = len;
+                rare.contain_intrinsic_width_auto = is_auto;
             }
-        },
+        }
+        "contain-intrinsic-block-size" => {
+            let (is_auto, len) = parse_intrinsic_spec(val);
+            let is_vert = style.writing_mode.is_vertical();
+            let rare = style.rare_layout_mut();
+            if is_vert {
+                rare.contain_intrinsic_width = len;
+                rare.contain_intrinsic_width_auto = is_auto;
+            } else {
+                rare.contain_intrinsic_height = len;
+                rare.contain_intrinsic_height_auto = is_auto;
+            }
+        }
+        "contain-intrinsic-size" => {
+            if let Some(((w_auto, w_len), (h_auto, h_len))) =
+                crate::properties::validation::parse_contain_intrinsic_pair(val)
+            {
+                let rare = style.rare_layout_mut();
+                rare.contain_intrinsic_width = w_len;
+                rare.contain_intrinsic_width_auto = w_auto;
+                rare.contain_intrinsic_height = h_len;
+                rare.contain_intrinsic_height_auto = h_auto;
+            }
+        }
         "content-visibility" => match val {
-            Value::Overflow(Overflow::Hidden) => {
+            Value::Overflow(Overflow::Hidden)
+            | Value::Visibility(Visibility::Hidden)
+            | Value::BorderStyle(crate::values::BorderStyle::Hidden) => {
                 style.rare_layout_mut().content_visibility =
                     crate::values::ContentVisibility::Hidden;
             }
-            Value::Overflow(Overflow::Auto) => {
+            Value::Overflow(Overflow::Auto) | Value::Length(Length::Auto) => {
                 style.rare_layout_mut().content_visibility = crate::values::ContentVisibility::Auto;
             }
-            Value::Overflow(Overflow::Visible) => {
-                style.rare_layout_mut().content_visibility =
-                    crate::values::ContentVisibility::Visible;
-            }
-            Value::Visibility(Visibility::Hidden) => {
-                style.rare_layout_mut().content_visibility =
-                    crate::values::ContentVisibility::Hidden;
-            }
-            Value::Visibility(Visibility::Visible) => {
+            Value::Overflow(Overflow::Visible) | Value::Visibility(Visibility::Visible) => {
                 style.rare_layout_mut().content_visibility =
                     crate::values::ContentVisibility::Visible;
             }
@@ -372,12 +395,27 @@ pub(crate) fn apply_layout_property(style: &mut ComputedStyle, prop: &str, val: 
                 };
             }
         }
+        "frame-sizing" => match val {
+            Value::FrameSizing(fs) => style.rare_layout_mut().frame_sizing = *fs,
+            Value::Length(Length::Auto) => style.rare_layout_mut().frame_sizing = FrameSizing::Auto,
+            Value::Keyword(k) | Value::String(k) => {
+                if let Some(fs) = FrameSizing::parse(k) {
+                    style.rare_layout_mut().frame_sizing = fs;
+                }
+            }
+            _ => {}
+        },
         "resize" => {
-            if let Value::Keyword(k) = val {
-                style.rare_layout_mut().resize = match k.to_ascii_lowercase().as_str() {
+            let resize_val = match val {
+                Value::Keyword(k) | Value::String(k) => Some(k.to_ascii_lowercase()),
+                Value::Clear(crate::values::Clear::Both) => Some("both".to_string()),
+                _ => None,
+            };
+            if let Some(r) = resize_val {
+                style.rare_layout_mut().resize = match r.as_str() {
                     "both" => crate::values::Resize::Both,
-                    "horizontal" => crate::values::Resize::Horizontal,
-                    "vertical" => crate::values::Resize::Vertical,
+                    "horizontal" | "inline" => crate::values::Resize::Horizontal,
+                    "vertical" | "block" => crate::values::Resize::Vertical,
                     _ => crate::values::Resize::None,
                 };
             }

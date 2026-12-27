@@ -43,6 +43,10 @@ impl MatchPattern {
         }
 
         let (scheme, rest) = p.split_once("://")?;
+        let scheme_lower = scheme.to_ascii_lowercase();
+        if !matches!(scheme_lower.as_str(), "http" | "https" | "*") {
+            return None;
+        }
         let (host, path) = match rest.split_once('/') {
             Some((h, p)) => (h, p),
             None => (rest, "*"),
@@ -51,7 +55,7 @@ impl MatchPattern {
         Some(Self {
             raw: pattern.to_string(),
             match_all: false,
-            scheme: Some(scheme.to_ascii_lowercase()),
+            scheme: Some(scheme_lower),
             host: Some(host.to_ascii_lowercase()),
             path_prefix: Some(path.to_string()),
         })
@@ -76,17 +80,26 @@ impl MatchPattern {
             return false;
         }
 
-        let (url_host, url_path) = match rest.split_once('/') {
-            Some((h, p)) => (h.to_ascii_lowercase(), format!("/{p}")),
-            None => (rest.to_ascii_lowercase(), "/".to_string()),
+        let (raw_authority, url_path) = match rest.split_once('/') {
+            Some((h, p)) => (h, format!("/{p}")),
+            None => (rest, "/".to_string()),
         };
+        let authority = raw_authority
+            .rsplit_once('@')
+            .map(|(_, hp)| hp)
+            .unwrap_or(raw_authority);
+        let url_host = authority
+            .split_once(':')
+            .map(|(h, _)| h)
+            .unwrap_or(authority)
+            .to_ascii_lowercase();
 
         // Check host
         if let Some(ref target_host) = self.host
             && target_host != "*"
         {
             if let Some(suffix) = target_host.strip_prefix("*.") {
-                if !url_host.ends_with(suffix) && url_host != suffix {
+                if url_host != suffix && !url_host.ends_with(&format!(".{suffix}")) {
                     return false;
                 }
             } else if &url_host != target_host {
@@ -166,9 +179,12 @@ impl ExtensionManifest {
 /// Wraps content script code in an isolated world IIFE so it doesn't pollute
 /// the page's global variables and provides an isolated `chrome` / `browser` namespace.
 pub fn wrap_isolated_script(js_code: &str, ext_id: &str) -> String {
+    let id_json = serde_json::to_string(ext_id).unwrap_or_else(|_| "\"\"".to_string());
+    let label_json =
+        serde_json::to_string(&format!("[Extension {ext_id} Error]:"))
+            .unwrap_or_else(|_| "\"[Extension Error]:\"".to_string());
     format!(
-        "(() => {{\n  // Mango Isolated World sandbox: {}\n  const chrome = {{ runtime: {{ id: {:?} }} }};\n  const browser = chrome;\n  try {{\n{}\n  }} catch(e) {{\n    console.error('[Extension {} Error]:', e);\n  }}\n}})();",
-        ext_id, ext_id, js_code, ext_id
+        "(() => {{\n  const chrome = {{ runtime: {{ id: {id_json} }} }};\n  const browser = chrome;\n  try {{\n{js_code}\n  }} catch(e) {{\n    console.error({label_json}, e);\n  }}\n}})();"
     )
 }
 
@@ -314,6 +330,14 @@ fn parse_manifest_json(s: &str) -> Result<ExtensionManifest, String> {
     let mut permissions = Vec::new();
     if let Some(perms) = obj.get("permissions").and_then(|v| v.as_array()) {
         for p in perms {
+            if let Some(s) = p.as_str() {
+                permissions.push(s.to_string());
+            }
+        }
+    }
+    // Manifest V3 places URL match patterns under `host_permissions`.
+    if let Some(host_perms) = obj.get("host_permissions").and_then(|v| v.as_array()) {
+        for p in host_perms {
             if let Some(s) = p.as_str() {
                 permissions.push(s.to_string());
             }

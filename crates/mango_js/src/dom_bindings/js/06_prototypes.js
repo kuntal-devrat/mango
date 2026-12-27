@@ -4,6 +4,12 @@
                 throw new TypeError("Illegal constructor");
             };
         }
+        globalThis.DOMTokenList.prototype.forEach = Array.prototype.forEach;
+        globalThis.DOMTokenList.prototype.entries = Array.prototype.entries;
+        globalThis.DOMTokenList.prototype.keys = Array.prototype.keys;
+        globalThis.DOMTokenList.prototype.values = Array.prototype.values;
+        globalThis.DOMTokenList.prototype[Symbol.iterator] = Array.prototype[Symbol.iterator];
+        globalThis.DOMTokenList.prototype[Symbol.toStringTag] = 'DOMTokenList';
 
         function _hasSurrogate(str) {
             if (!str) return false;
@@ -399,30 +405,6 @@
             proto.getElementsByTagName = function(t) { return _defaultGetElementsByTagName(this, t); };
             proto.getElementsByTagNameNS = function(ns, t) { return _defaultGetElementsByTagNameNS(this, ns, t); };
             proto.getElementsByClassName = function(c) { return _defaultGetElementsByClassName(this, c); };
-            if (!proto.getPlayer) {
-                proto.getPlayer = function() {
-                    return this.playerElement || this.ytdPlayer || (globalThis._dummyPlayer || null);
-                };
-            }
-            if (!proto.getPlayerPromise) {
-                proto.getPlayerPromise = function() {
-                    var p = (typeof this.getPlayer === 'function') ? this.getPlayer() : null;
-                    return (p && typeof p.getPlayerPromise === 'function')
-                        ? p.getPlayerPromise()
-                        : (globalThis._dummyPlayerPromise || Promise.resolve(p));
-                };
-            }
-            if (!proto.getMainAppPlayerPromise) {
-                proto.getMainAppPlayerPromise = function() {
-                    var p = (typeof this.getPlayer === 'function') ? this.getPlayer() : null;
-                    return (p && typeof p.getMainAppPlayerPromise === 'function')
-                        ? p.getMainAppPlayerPromise()
-                        : (globalThis._dummyPlayerPromise || Promise.resolve(p));
-                };
-            }
-            if (!proto.preparePlayer) {
-                proto.preparePlayer = function() {};
-            }
         }
         globalThis._bindElementPrototype = _bindElementPrototype;
 

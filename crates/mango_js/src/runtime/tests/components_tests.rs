@@ -296,7 +296,8 @@ fn test_react_spa_platform_primitives() {
     let res = rt.eval(script).expect("eval react spa platform primitives");
     assert_eq!(res, "ok");
 
-    // Drain event loop / microtasks to let MessagePort deliver message
+    // Drain event loop macrotasks & microtasks to let MessagePort deliver message
+    rt.pump_event_loop(2);
     rt.run_jobs();
     let check_channel = rt.eval("(function() { return (typeof channel !== 'undefined' && port1Received && port1Received.type === 'schedule-work') ? 'channel-ok' : 'pending'; })()");
     // Verify port communication delivered

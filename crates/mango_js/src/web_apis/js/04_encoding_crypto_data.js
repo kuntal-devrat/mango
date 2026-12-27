@@ -609,6 +609,62 @@
     globalThis.FileReader = FileReader;
 
     // ── 20. AbortController / AbortSignal ────────────────────────────────────
+    function _fireAbortEvent(signal) {
+        var evt = (typeof globalThis.Event === 'function')
+            ? new globalThis.Event('abort', { bubbles: false, cancelable: false })
+            : { type: 'abort', bubbles: false, cancelable: false, target: signal, currentTarget: signal };
+        // `isTrusted` is a getter-only accessor on Event.prototype, so the
+        // trust flag has to travel as data the dispatcher reads.
+        evt._trusted = true;
+        signal.dispatchEvent(evt);
+    }
+
+    function _markDependentsAborted(signal, out) {
+        var dependents = signal._dependentSignals;
+        if (!dependents) return;
+        for (var i = 0; i < dependents.length; i++) {
+            var dep = dependents[i];
+            if (dep.aborted) continue;
+            dep.aborted = true;
+            dep.reason = signal.reason;
+            out.push(dep);
+            _markDependentsAborted(dep, out);
+        }
+    }
+
+    function _runAbortAlgorithms(signal) {
+        var algorithms = signal._abortAlgorithms;
+        if (!algorithms || !algorithms.length) return;
+        signal._abortAlgorithms = [];
+        for (var a = 0; a < algorithms.length; a++) {
+            algorithms[a](signal.reason);
+        }
+    }
+
+    function _signalAbort(signal, reason) {
+        if (signal.aborted) return;
+        signal.aborted = true;
+        signal.reason = reason !== undefined ? reason : new (globalThis.DOMException || Error)('This operation was aborted', 'AbortError');
+
+        // 1. Run the registered abort algorithms. Per DOM, these run before
+        // the `abort` event is fired, and an algorithm that throws propagates
+        // to the caller of `abort()`.
+        _runAbortAlgorithms(signal);
+
+        // 2. Dependent signals (AbortSignal.any()) are all marked aborted before
+        // any `abort` event fires, but their events fire after this signal's
+        // own event, in the order the dependents were created.
+        var dependents = [];
+        _markDependentsAborted(signal, dependents);
+
+        _fireAbortEvent(signal);
+
+        for (var i = 0; i < dependents.length; i++) {
+            _runAbortAlgorithms(dependents[i]);
+            _fireAbortEvent(dependents[i]);
+        }
+    }
+
     function AbortSignal() {
         EventTarget.call(this);
         this.aborted = false;
@@ -616,36 +672,73 @@
         this.onabort = null;
     }
     AbortSignal.prototype = Object.create(EventTarget.prototype);
+    AbortSignal.prototype.constructor = AbortSignal;
+    // Internal hook for spec prose that registers an "abort algorithm" (as
+    // opposed to an event listener). Algorithms run before the `abort` event
+    // and their exceptions are NOT swallowed.
+    AbortSignal.prototype._addAbortAlgorithm = function(fn) {
+        if (this.aborted) {
+            fn(this.reason);
+            return;
+        }
+        if (!this._abortAlgorithms) this._abortAlgorithms = [];
+        this._abortAlgorithms.push(fn);
+    };
+    AbortSignal.prototype._removeAbortAlgorithm = function(fn) {
+        if (!this._abortAlgorithms) return;
+        var ix = this._abortAlgorithms.indexOf(fn);
+        if (ix !== -1) this._abortAlgorithms.splice(ix, 1);
+    };
     AbortSignal.prototype.throwIfAborted = function() {
-        if (this.aborted) throw (this.reason !== undefined ? this.reason : new Error('The operation was aborted.'));
+        if (this.aborted) throw (this.reason !== undefined ? this.reason : new (globalThis.DOMException || Error)('This operation was aborted', 'AbortError'));
     };
     AbortSignal.abort = function(reason) {
         var sig = new AbortSignal();
         sig.aborted = true;
-        sig.reason = reason !== undefined ? reason : new Error('This operation was aborted');
+        sig.reason = reason !== undefined ? reason : new (globalThis.DOMException || Error)('This operation was aborted', 'AbortError');
         return sig;
     };
     AbortSignal.timeout = function(ms) {
         var c = new AbortController();
         setTimeout(function() {
-            c.abort(new Error('TimeoutError: The operation timed out.'));
+            c.abort(new (globalThis.DOMException || Error)('The operation timed out.', 'TimeoutError'));
         }, ms);
         return c.signal;
     };
     AbortSignal.any = function(signals) {
-        var sigs = Array.from(signals || []);
-        var ac = new AbortController();
-        for (var i = 0; i < sigs.length; i++) {
-            var s = sigs[i];
-            if (s.aborted) {
-                ac.abort(s.reason);
-                return ac.signal;
-            }
-            s.addEventListener('abort', function() {
-                ac.abort(this.reason);
-            });
+        if (!signals || typeof signals[Symbol.iterator] !== 'function') {
+            throw new TypeError("Failed to execute 'any' on 'AbortSignal': parameter 1 is not iterable.");
         }
-        return ac.signal;
+        var resultSignal = new AbortSignal();
+        resultSignal._isDependent = true;
+        var sourceSignals = [];
+        for (var s of signals) {
+            if (s && s._sourceSignals) {
+                for (var si = 0; si < s._sourceSignals.length; si++) {
+                    var ss = s._sourceSignals[si];
+                    if (sourceSignals.indexOf(ss) === -1) sourceSignals.push(ss);
+                }
+            } else if (s) {
+                if (sourceSignals.indexOf(s) === -1) sourceSignals.push(s);
+            }
+        }
+        resultSignal._sourceSignals = sourceSignals;
+
+        for (var i = 0; i < sourceSignals.length; i++) {
+            var src = sourceSignals[i];
+            if (src.aborted) {
+                resultSignal.aborted = true;
+                resultSignal.reason = src.reason;
+                return resultSignal;
+            }
+        }
+
+        for (var j = 0; j < sourceSignals.length; j++) {
+            var src = sourceSignals[j];
+            if (!src._dependentSignals) src._dependentSignals = [];
+            src._dependentSignals.push(resultSignal);
+        }
+        return resultSignal;
     };
     globalThis.AbortSignal = AbortSignal;
 
@@ -653,12 +746,7 @@
         this.signal = new AbortSignal();
     }
     AbortController.prototype.abort = function(reason) {
-        if (!this.signal.aborted) {
-            this.signal.aborted = true;
-            this.signal.reason = reason !== undefined ? reason : new Error('The operation was aborted.');
-            var evt = { type: 'abort', target: this.signal, currentTarget: this.signal };
-            this.signal.dispatchEvent(evt);
-        }
+        _signalAbort(this.signal, reason);
     };
     globalThis.AbortController = AbortController;
 

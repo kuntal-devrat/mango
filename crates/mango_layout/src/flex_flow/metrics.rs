@@ -231,20 +231,37 @@ pub fn measure_item_metrics(
             )
         };
 
+        let is_orthogonal_baseline = child_style.writing_mode.is_vertical() == is_row;
         let baseline_ascent = if is_row {
-            let nat = find_first_baseline_ascent(child, c_fs);
-            m_top + b_top + p_top + nat.unwrap_or_else(|| child.dimensions.content.height())
+            let nat = if is_orthogonal_baseline {
+                None
+            } else {
+                find_first_baseline_ascent(child, c_fs)
+            };
+            m_top + b_top + p_top + nat.unwrap_or(cross_size + p_bottom + b_bottom)
         } else {
-            let nat = find_first_baseline_ascent(child, c_fs);
-            m_left + b_left + p_left + nat.unwrap_or_else(|| child.dimensions.content.width())
+            let nat = if is_orthogonal_baseline {
+                None
+            } else {
+                find_first_baseline_ascent(child, c_fs)
+            };
+            m_left + b_left + p_left + nat.unwrap_or(cross_size + p_right + b_right)
         };
 
         let last_baseline_ascent = if is_row {
-            let nat = find_last_baseline_ascent(child, c_fs);
-            m_top + b_top + p_top + nat.unwrap_or_else(|| child.dimensions.content.height())
+            let nat = if is_orthogonal_baseline {
+                None
+            } else {
+                find_last_baseline_ascent(child, c_fs)
+            };
+            m_top + b_top + p_top + nat.unwrap_or(cross_size + p_bottom + b_bottom)
         } else {
-            let nat = find_last_baseline_ascent(child, c_fs);
-            m_left + b_left + p_left + nat.unwrap_or_else(|| child.dimensions.content.width())
+            let nat = if is_orthogonal_baseline {
+                None
+            } else {
+                find_last_baseline_ascent(child, c_fs)
+            };
+            m_left + b_left + p_left + nat.unwrap_or(cross_size + p_right + b_right)
         };
 
         item_metrics.push(ItemMetric {

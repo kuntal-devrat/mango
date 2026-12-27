@@ -262,7 +262,8 @@ fn test_taffy_flex_row_auto_margins_horizontal_centering() {
 
 #[test]
 fn test_taffy_flex_child_with_min_height_and_positioned_descendants() {
-    let html = r#"<div class="screen"><div class="sidebar"><div class="badge">Active</div></div></div>"#;
+    let html =
+        r#"<div class="screen"><div class="sidebar"><div class="badge">Active</div></div></div>"#;
     let css = r#"
         .screen {
             display: flex;
@@ -292,7 +293,12 @@ fn test_taffy_flex_child_with_min_height_and_positioned_descendants() {
     let badge = &sidebar.children[0];
     assert_eq!(badge.dimensions.content.size.width, 80.0);
     assert_eq!(badge.dimensions.content.size.height, 30.0);
-    assert_eq!(badge.dimensions.content.origin.y, sidebar.dimensions.content.origin.y + 20.0);
-    assert_eq!(badge.dimensions.content.origin.x, sidebar.dimensions.content.origin.x + 30.0);
+    assert_eq!(
+        badge.dimensions.content.origin.y,
+        sidebar.dimensions.content.origin.y + 20.0
+    );
+    assert_eq!(
+        badge.dimensions.content.origin.x,
+        sidebar.dimensions.content.origin.x + 30.0
+    );
 }
-

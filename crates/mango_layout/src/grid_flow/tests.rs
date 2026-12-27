@@ -150,7 +150,9 @@ fn test_grid_template_areas_named_placement() {
     let mut sidebar = LayoutBox::new(crate::box_model::BoxType::BlockNode, None);
     let mut s_style = ComputedStyle::default();
     s_style.rare_grid_mut().grid_column_start = GridPlacement::Area("columnend".to_string());
+    s_style.rare_grid_mut().grid_column_end = GridPlacement::Area("columnend".to_string());
     s_style.rare_grid_mut().grid_row_start = GridPlacement::Area("columnend".to_string());
+    s_style.rare_grid_mut().grid_row_end = GridPlacement::Area("columnend".to_string());
     s_style.height = Length::Px(300.0);
     sidebar.style = Some(s_style.into());
 
@@ -158,7 +160,9 @@ fn test_grid_template_areas_named_placement() {
     let mut titlebar = LayoutBox::new(crate::box_model::BoxType::BlockNode, None);
     let mut t_style = ComputedStyle::default();
     t_style.rare_grid_mut().grid_column_start = GridPlacement::Area("titlebar".to_string());
+    t_style.rare_grid_mut().grid_column_end = GridPlacement::Area("titlebar".to_string());
     t_style.rare_grid_mut().grid_row_start = GridPlacement::Area("titlebar".to_string());
+    t_style.rare_grid_mut().grid_row_end = GridPlacement::Area("titlebar".to_string());
     t_style.height = Length::Px(50.0);
     titlebar.style = Some(t_style.into());
 
@@ -166,7 +170,9 @@ fn test_grid_template_areas_named_placement() {
     let mut content = LayoutBox::new(crate::box_model::BoxType::BlockNode, None);
     let mut m_style = ComputedStyle::default();
     m_style.rare_grid_mut().grid_column_start = GridPlacement::Area("content".to_string());
+    m_style.rare_grid_mut().grid_column_end = GridPlacement::Area("content".to_string());
     m_style.rare_grid_mut().grid_row_start = GridPlacement::Area("content".to_string());
+    m_style.rare_grid_mut().grid_row_end = GridPlacement::Area("content".to_string());
     m_style.height = Length::Px(400.0);
     content.style = Some(m_style.into());
 
@@ -354,9 +360,12 @@ fn test_grid_implicit_column_track_expansion() {
 
     layout_grid(&mut container, &containing_block, &mut float_ctx);
 
-    // The item should be placed in track 3 (after tracks 0, 1, 2)
-    // Track 0 is 50px, Tracks 1 and 2 are 0px (empty auto tracks), Track 3 is 60px
-    assert_eq!(container.children[0].dimensions.content.x(), 50.0);
+    // The item is placed in track 3 (after tracks 0, 1, 2).
+    // With default `justify-content: normal` (behaving as `stretch` in CSS Grid §11.8),
+    // the 290px free space is distributed across the 3 auto tracks (tracks 1, 2, 3):
+    // Track 0 = 50px, Track 1 = 96.67px, Track 2 = 96.67px => Track 3 starts at ~243.33px.
+    let x = container.children[0].dimensions.content.x();
+    assert!((x - 243.33331).abs() < 0.01, "expected x ~243.33, got {x}");
     assert_eq!(container.children[0].dimensions.content.width(), 60.0);
 }
 

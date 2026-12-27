@@ -60,7 +60,10 @@ pub fn apply_margin_trim(root_box: &mut LayoutBox) {
         .map(|s| s.display)
         .unwrap_or(Display::Block);
     let is_flex = display == Display::Flex || display == Display::InlineFlex;
-    let is_grid = display == Display::Grid || display == Display::InlineGrid;
+    let is_grid = matches!(
+        display,
+        Display::Grid | Display::InlineGrid | Display::GridLanes | Display::InlineGridLanes
+    );
 
     if is_flex {
         trim_flex_margins(
@@ -112,7 +115,7 @@ fn trim_block_container_margins(
         for &idx in in_flow_indices {
             let child = &mut root_box.children[idx];
             recursively_trim_block_start(child, wm, dir);
-            if !is_self_collapsing(child) {
+            if !is_self_collapsing(child, wm) {
                 break;
             }
         }
@@ -122,7 +125,7 @@ fn trim_block_container_margins(
         for &idx in in_flow_indices.iter().rev() {
             let child = &mut root_box.children[idx];
             recursively_trim_block_end(child, wm, dir);
-            if !is_self_collapsing(child) {
+            if !is_self_collapsing(child, wm) {
                 break;
             }
         }
@@ -141,9 +144,69 @@ fn trim_block_container_margins(
     }
 }
 
+fn estimate_natural_block_size(b: &LayoutBox, wm: WritingMode) -> f32 {
+    if b.is_inline() {
+        return 0.0;
+    }
+    let pos = b
+        .style
+        .as_ref()
+        .map(|s| s.position)
+        .unwrap_or(Position::Static);
+    if matches!(pos, Position::Absolute | Position::Fixed) {
+        return 0.0;
+    }
+    let (pad_b, border_b, explicit_b, min_b, max_b) = match &b.style {
+        Some(s) => {
+            let fs = s.font_size;
+            let rfs = s.root_font_size;
+            let to_px = |l: &Length| -> Option<f32> {
+                match l {
+                    Length::Auto => None,
+                    _ => Some(l.to_px_with_viewport(fs, rfs, 0.0, 0.0).max(0.0)),
+                }
+            };
+            if wm.is_vertical() {
+                (
+                    s.padding_left.to_px(fs, rfs, 0.0) + s.padding_right.to_px(fs, rfs, 0.0),
+                    s.border_left_width + s.border_right_width,
+                    to_px(&s.width),
+                    to_px(&s.min_width),
+                    to_px(&s.max_width),
+                )
+            } else {
+                (
+                    s.padding_top.to_px(fs, rfs, 0.0) + s.padding_bottom.to_px(fs, rfs, 0.0),
+                    s.border_top_width + s.border_bottom_width,
+                    to_px(&s.height),
+                    to_px(&s.min_height),
+                    to_px(&s.max_height),
+                )
+            }
+        }
+        None => (0.0, 0.0, None, None, None),
+    };
+    let mut content_h = if let Some(h) = explicit_b {
+        h
+    } else {
+        let mut total = 0.0f32;
+        for c in &b.children {
+            total += estimate_natural_block_size(c, wm);
+        }
+        total
+    };
+    if let Some(mx) = max_b {
+        content_h = content_h.min(mx);
+    }
+    if let Some(mn) = min_b {
+        content_h = content_h.max(mn);
+    }
+    content_h + pad_b + border_b
+}
+
 fn recursively_trim_block_start(child: &mut LayoutBox, wm: WritingMode, dir: Direction) {
     zero_container_block_start(child, wm, dir);
-    if is_self_collapsing(child) {
+    if is_self_collapsing(child, wm) {
         zero_container_block_end(child, wm, dir);
     }
     let has_strut = if let Some(s) = &child.style {
@@ -165,7 +228,7 @@ fn recursively_trim_block_start(child: &mut LayoutBox, wm: WritingMode, dir: Dir
                 continue;
             }
             recursively_trim_block_start(c, wm, dir);
-            if !is_self_collapsing(c) {
+            if !is_self_collapsing(c, wm) {
                 break;
             }
         }
@@ -174,18 +237,42 @@ fn recursively_trim_block_start(child: &mut LayoutBox, wm: WritingMode, dir: Dir
 
 fn recursively_trim_block_end(child: &mut LayoutBox, wm: WritingMode, dir: Direction) {
     zero_container_block_end(child, wm, dir);
-    if is_self_collapsing(child) {
+    if is_self_collapsing(child, wm) {
         zero_container_block_start(child, wm, dir);
     }
     let has_strut = if let Some(s) = &child.style {
-        if wm.is_vertical() {
-            s.border_right_width > 0.0
-                || s.padding_right != Length::Px(0.0)
-                || crate::block_flow::bfc::establishes_bfc(child)
+        let fs = s.font_size;
+        let rfs = s.root_font_size;
+        let (has_edge_strut, block_len, min_len, max_len) = if wm.is_vertical() {
+            (
+                s.border_right_width > 0.0 || s.padding_right != Length::Px(0.0),
+                s.width,
+                s.min_width,
+                s.max_width,
+            )
         } else {
-            s.border_bottom_width > 0.0
-                || s.padding_bottom != Length::Px(0.0)
-                || crate::block_flow::bfc::establishes_bfc(child)
+            (
+                s.border_bottom_width > 0.0 || s.padding_bottom != Length::Px(0.0),
+                s.height,
+                s.min_height,
+                s.max_height,
+            )
+        };
+        if has_edge_strut
+            || crate::block_flow::bfc::establishes_bfc(child)
+            || (block_len != Length::Auto && !is_self_collapsing(child, wm))
+        {
+            true
+        } else {
+            let mut natural_children_h = 0.0f32;
+            for c in &child.children {
+                natural_children_h += estimate_natural_block_size(c, wm);
+            }
+            let min_blocks = min_len != Length::Auto
+                && min_len.to_px_with_viewport(fs, rfs, 0.0, 0.0) > natural_children_h + 0.001;
+            let max_blocks = max_len != Length::Auto
+                && max_len.to_px_with_viewport(fs, rfs, 0.0, 0.0) + 0.001 < natural_children_h;
+            min_blocks || max_blocks
         }
     } else {
         false
@@ -196,7 +283,7 @@ fn recursively_trim_block_end(child: &mut LayoutBox, wm: WritingMode, dir: Direc
                 continue;
             }
             recursively_trim_block_end(c, wm, dir);
-            if !is_self_collapsing(c) {
+            if !is_self_collapsing(c, wm) {
                 break;
             }
         }
@@ -444,18 +531,14 @@ fn trim_grid_margins(
         }
     }
 
-    let is_auto_fit = root_box
-        .style
-        .as_ref()
-        .map(|s| {
-            s.grid_template_columns()
+    let is_auto_fit = root_box.style.as_ref().is_some_and(|s| {
+        s.grid_template_columns()
+            .iter()
+            .any(|t| matches!(t, mango_css::values::GridTrackSize::RepeatAutoFit(_)))
+            || s.grid_template_rows()
                 .iter()
-                .any(|t| format!("{t:?}").contains("AutoFit"))
-                || s.grid_template_rows()
-                    .iter()
-                    .any(|t| format!("{t:?}").contains("AutoFit"))
-        })
-        .unwrap_or(false);
+                .any(|t| matches!(t, mango_css::values::GridTrackSize::RepeatAutoFit(_)))
+    });
 
     for (item_pos, &idx) in in_flow_indices.iter().enumerate() {
         let (row, col, r_span, c_span) = placements[item_pos];
@@ -488,9 +571,9 @@ fn trim_grid_margins(
     }
 }
 
-fn is_self_collapsing(b: &LayoutBox) -> bool {
-    if b.is_inline() && !b.children.is_empty() {
-        return false;
+pub(crate) fn is_self_collapsing(b: &LayoutBox, wm: WritingMode) -> bool {
+    if b.is_inline() {
+        return crate::block_flow::margins::is_empty_inline_for_collapsing(b);
     }
     let pos = b
         .style
@@ -502,25 +585,47 @@ fn is_self_collapsing(b: &LayoutBox) -> bool {
     }
     let style = match &b.style {
         Some(s) => s,
-        None => return true,
+        None => {
+            return b.children.is_empty() || b.children.iter().all(|c| is_self_collapsing(c, wm));
+        }
     };
-    if style.height != Length::Auto && style.height != Length::Px(0.0) {
+    let (block_len, min_block_len, pad_start, pad_end, border_start, border_end) =
+        if wm.is_vertical() {
+            (
+                style.width,
+                style.min_width,
+                style.padding_left,
+                style.padding_right,
+                style.border_left_width,
+                style.border_right_width,
+            )
+        } else {
+            (
+                style.height,
+                style.min_height,
+                style.padding_top,
+                style.padding_bottom,
+                style.border_top_width,
+                style.border_bottom_width,
+            )
+        };
+    if block_len != Length::Auto && block_len != Length::Px(0.0) {
         return false;
     }
-    if style.min_height != Length::Auto && style.min_height != Length::Px(0.0) {
+    if min_block_len != Length::Auto && min_block_len != Length::Px(0.0) {
         return false;
     }
-    if style.padding_top != Length::Px(0.0)
-        || style.padding_bottom != Length::Px(0.0)
-        || style.border_top_width > 0.0
-        || style.border_bottom_width > 0.0
+    if pad_start != Length::Px(0.0)
+        || pad_end != Length::Px(0.0)
+        || border_start > 0.0
+        || border_end > 0.0
     {
         return false;
     }
     if crate::block_flow::bfc::establishes_bfc(b) {
         return false;
     }
-    b.children.is_empty() || b.children.iter().all(is_self_collapsing)
+    b.children.is_empty() || b.children.iter().all(|c| is_self_collapsing(c, wm))
 }
 
 fn zero_container_block_start(child: &mut LayoutBox, wm: WritingMode, _dir: Direction) {

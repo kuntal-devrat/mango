@@ -19,10 +19,10 @@ pub(crate) fn blit_image(
     clip: Rect,
     blend_mode: mango_css::values::BlendMode,
 ) {
-    let cx1 = clip.x().max(0.0) as i32;
-    let cy1 = clip.y().max(0.0) as i32;
-    let cx2 = ((clip.x() + clip.width()) as i32).min(buf_width as i32);
-    let cy2 = ((clip.y() + clip.height()) as i32).min(buf_height as i32);
+    let cx1 = clip.x().max(0.0).round() as i32;
+    let cy1 = clip.y().max(0.0).round() as i32;
+    let cx2 = ((clip.x() + clip.width()).round() as i32).min(buf_width as i32);
+    let cy2 = ((clip.y() + clip.height()).round() as i32).min(buf_height as i32);
 
     let is_exact = pixels.len() == (img_width * img_height) as usize;
     let (src_w, src_h) = if is_exact || img_height == 0 || img_width == 0 {
@@ -34,17 +34,19 @@ pub(crate) fn blit_image(
         (w, h)
     };
 
-    for iy in 0..img_height {
-        let dest_y = y + iy as i32;
-        if dest_y < cy1 || dest_y >= cy2 {
-            continue;
-        }
+    let ix_start = (cx1 - x).max(0) as u32;
+    let ix_end = (cx2 - x).max(0).min(img_width as i32) as u32;
+    let iy_start = (cy1 - y).max(0) as u32;
+    let iy_end = (cy2 - y).max(0).min(img_height as i32) as u32;
+    if ix_start >= ix_end || iy_start >= iy_end {
+        return;
+    }
 
-        for ix in 0..img_width {
+    for iy in iy_start..iy_end {
+        let dest_y = y + iy as i32;
+
+        for ix in ix_start..ix_end {
             let dest_x = x + ix as i32;
-            if dest_x < cx1 || dest_x >= cx2 {
-                continue;
-            }
 
             let pixel = if is_exact {
                 let src_idx = (iy * img_width + ix) as usize;

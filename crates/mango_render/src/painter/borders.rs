@@ -25,10 +25,7 @@ pub(crate) fn paint_border(
     active_blend: mango_css::values::BlendMode,
 ) {
     if color.a == 0
-        || (widths.top <= 0.0
-            && widths.bottom <= 0.0
-            && widths.left <= 0.0
-            && widths.right <= 0.0)
+        || (widths.top <= 0.0 && widths.bottom <= 0.0 && widths.left <= 0.0 && widths.right <= 0.0)
     {
         return;
     }
@@ -74,10 +71,8 @@ pub(crate) fn paint_border(
         return;
     };
 
-    let all_sides_have_borders = widths.top > 0.0
-        && widths.bottom > 0.0
-        && widths.left > 0.0
-        && widths.right > 0.0;
+    let all_sides_have_borders =
+        widths.top > 0.0 && widths.bottom > 0.0 && widths.left > 0.0 && widths.right > 0.0;
     if radii.iter().any(|&r| r > 0.0) && all_sides_have_borders {
         let inner_x = eff_rect.x() + widths.left;
         let inner_y = eff_rect.y() + widths.top;
@@ -286,7 +281,17 @@ pub(crate) fn paint_border(
         let rw = (x1 - x0).max(0) as u32;
         let rh = (y1 - y0).max(0) as u32;
         if rw > 0 && rh > 0 {
-            fill_rect_mode(buf, buf_width, buf_height, x0, y0, rw, rh, color, active_blend);
+            fill_rect_mode(
+                buf,
+                buf_width,
+                buf_height,
+                x0,
+                y0,
+                rw,
+                rh,
+                color,
+                active_blend,
+            );
         }
     };
 
@@ -511,7 +516,13 @@ fn blit_border_slice(
 
             let ix = (sx as u32).min(img_w.saturating_sub(1));
             let iy = (sy as u32).min(img_h.saturating_sub(1));
-            let pix = pixels[(iy * img_w + ix) as usize];
+            let Some(&pix) = (iy as usize)
+                .checked_mul(img_w as usize)
+                .and_then(|r| r.checked_add(ix as usize))
+                .and_then(|i| pixels.get(i))
+            else {
+                continue;
+            };
             let a = effective_alpha(pix) as u8;
             if a == 0 {
                 continue;

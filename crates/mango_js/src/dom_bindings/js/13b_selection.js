@@ -31,7 +31,7 @@
 
     Selection.prototype.getRangeAt = function(index) {
         if (Number(index) !== 0 || !this._range) {
-            throw new Error("IndexSizeError: Selection does not contain a range at index " + index);
+            throw new DOMException("Selection does not contain a range at index " + index, "IndexSizeError");
         }
         return this._range;
     };

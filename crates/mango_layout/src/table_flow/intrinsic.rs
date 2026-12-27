@@ -43,12 +43,12 @@ pub fn get_node_horizontal_spacing(node: &LayoutBox, _font_size: f32) -> f32 {
 
 /// Measures the intrinsic min-content and max-content width of a node.
 /// Recognizes nested tables and computes their min/max content recursively.
-pub fn measure_box_intrinsic_widths(
+pub fn measure_box_intrinsic_widths<S: std::hash::BuildHasher>(
     node: &LayoutBox,
     default_font_size: f32,
     default_weight: FontWeight,
     default_family: FontFamily,
-    memo: &mut HashMap<usize, (f32, f32)>,
+    memo: &mut HashMap<usize, (f32, f32), S>,
 ) -> (f32, f32) {
     measure_box_intrinsic_widths_internal(
         node,
@@ -63,12 +63,12 @@ pub fn measure_box_intrinsic_widths(
 
 /// Measures the intrinsic min-content and max-content width of a node based purely
 /// on its contents, ignoring any explicit specified width on the node itself.
-pub fn measure_box_content_intrinsic_widths(
+pub fn measure_box_content_intrinsic_widths<S: std::hash::BuildHasher>(
     node: &LayoutBox,
     default_font_size: f32,
     default_weight: FontWeight,
     default_family: FontFamily,
-    memo: &mut HashMap<usize, (f32, f32)>,
+    memo: &mut HashMap<usize, (f32, f32), S>,
 ) -> (f32, f32) {
     measure_box_content_intrinsic_widths_with_height(
         node,
@@ -82,12 +82,12 @@ pub fn measure_box_content_intrinsic_widths(
 
 /// Measures content intrinsic width while supplying a definite containing block height
 /// for aspect-ratio and percentage-height child resolution.
-pub fn measure_box_content_intrinsic_widths_with_height(
+pub fn measure_box_content_intrinsic_widths_with_height<S: std::hash::BuildHasher>(
     node: &LayoutBox,
     default_font_size: f32,
     default_weight: FontWeight,
     default_family: FontFamily,
-    memo: &mut HashMap<usize, (f32, f32)>,
+    memo: &mut HashMap<usize, (f32, f32), S>,
     containing_height: Option<f32>,
 ) -> (f32, f32) {
     measure_box_intrinsic_widths_internal(
@@ -101,12 +101,12 @@ pub fn measure_box_content_intrinsic_widths_with_height(
     )
 }
 
-pub fn measure_box_intrinsic_widths_with_height(
+pub fn measure_box_intrinsic_widths_with_height<S: std::hash::BuildHasher>(
     node: &LayoutBox,
     default_font_size: f32,
     default_weight: FontWeight,
     default_family: FontFamily,
-    memo: &mut HashMap<usize, (f32, f32)>,
+    memo: &mut HashMap<usize, (f32, f32), S>,
     containing_height: Option<f32>,
 ) -> (f32, f32) {
     measure_box_intrinsic_widths_internal(
@@ -120,12 +120,12 @@ pub fn measure_box_intrinsic_widths_with_height(
     )
 }
 
-fn measure_box_intrinsic_widths_internal(
+fn measure_box_intrinsic_widths_internal<S: std::hash::BuildHasher>(
     node: &LayoutBox,
     default_font_size: f32,
     default_weight: FontWeight,
     default_family: FontFamily,
-    memo: &mut HashMap<usize, (f32, f32)>,
+    memo: &mut HashMap<usize, (f32, f32), S>,
     containing_height: Option<f32>,
     ignore_own_explicit_width: bool,
 ) -> (f32, f32) {
@@ -142,12 +142,12 @@ fn measure_box_intrinsic_widths_internal(
     })
 }
 
-fn measure_box_intrinsic_widths_body(
+fn measure_box_intrinsic_widths_body<S: std::hash::BuildHasher>(
     node: &LayoutBox,
     default_font_size: f32,
     default_weight: FontWeight,
     default_family: FontFamily,
-    memo: &mut HashMap<usize, (f32, f32)>,
+    memo: &mut HashMap<usize, (f32, f32), S>,
     containing_height: Option<f32>,
     ignore_own_explicit_width: bool,
 ) -> (f32, f32) {
@@ -273,6 +273,25 @@ fn measure_box_intrinsic_widths_body(
         }
         let min_w = if is_nowrap { max_line_w } else { max_word_w };
         let res = (min_w, max_line_w);
+        memo.insert(key, res);
+        return res;
+    }
+
+    let has_explicit_px_width = !ignore_own_explicit_width
+        && matches!(node.style.as_ref().map(|s| s.width), Some(Length::Px(px)) if px >= 0.0);
+    if !has_explicit_px_width
+        && let Some(contained_iw) = crate::containment::resolve_contained_intrinsic_width(
+            node,
+            0.0,
+            containing_height.unwrap_or(0.0),
+        )
+        && (contained_iw.is_some() || !crate::containment::is_single_select(node))
+    {
+        let mut cw_min = contained_iw.unwrap_or(0.0);
+        let mut cw_max = cw_min;
+        super::balance::apply_min_max_width_bounds(node, font_size, &mut cw_min, &mut cw_max);
+        let spacing = get_node_horizontal_spacing(node, font_size);
+        let res = (cw_min + spacing, cw_max + spacing);
         memo.insert(key, res);
         return res;
     }
@@ -430,7 +449,63 @@ fn measure_box_intrinsic_widths_body(
     ) || node.box_type.is_replaced()
     {
         let mut w = None;
-        if let Some(w_attr) = node.get_attribute("width") {
+        // Replaced elements with `width: auto` and a resolved height + intrinsic aspect ratio
+        // compute their transferred inline size from `height * ratio` (e.g. `<canvas height="100%">`).
+        if let Some(style) = &node.style
+            && style.width == Length::Auto
+            && style.height != Length::Auto
+        {
+            let ratio =
+                style
+                    .aspect_ratio()
+                    .filter(|&r| r > 0.0)
+                    .or_else(|| match &node.box_type {
+                        crate::box_model::BoxType::ReplacedElement {
+                            intrinsic_width,
+                            intrinsic_height,
+                            ..
+                        }
+                        | crate::box_model::BoxType::Canvas {
+                            intrinsic_width,
+                            intrinsic_height,
+                            ..
+                        }
+                        | crate::box_model::BoxType::IFrame {
+                            intrinsic_width,
+                            intrinsic_height,
+                            ..
+                        }
+                        | crate::box_model::BoxType::Video {
+                            intrinsic_width,
+                            intrinsic_height,
+                            ..
+                        }
+                        | crate::box_model::BoxType::Audio {
+                            intrinsic_width,
+                            intrinsic_height,
+                            ..
+                        } if *intrinsic_width > 0.0 && *intrinsic_height > 0.0 => {
+                            Some(*intrinsic_width / *intrinsic_height)
+                        }
+                        _ => None,
+                    });
+            if let Some(r) = ratio {
+                let base_h = containing_height
+                    .filter(|&h| h > 0.0)
+                    .unwrap_or(node.dimensions.content.size.height);
+                let resolved_h = match style.height {
+                    Length::Px(px) if px > 0.0 => Some(px),
+                    Length::Percent(p) if base_h > 0.0 => Some((p / 100.0) * base_h),
+                    _ => None,
+                };
+                if let Some(h_px) = resolved_h {
+                    w = Some(h_px * r);
+                }
+            }
+        }
+        if w.is_none()
+            && let Some(w_attr) = node.get_attribute("width")
+        {
             let trimmed = w_attr.trim().trim_end_matches("px");
             if let Ok(val) = trimmed.parse::<f32>()
                 && val > 0.0
@@ -452,6 +527,9 @@ fn measure_box_intrinsic_widths_body(
         } else {
             match &node.box_type {
                 crate::box_model::BoxType::ReplacedElement {
+                    intrinsic_width, ..
+                }
+                | crate::box_model::BoxType::IFrame {
                     intrinsic_width, ..
                 } if *intrinsic_width > 0.0 => *intrinsic_width,
                 _ => 16.0,
@@ -561,7 +639,7 @@ fn measure_box_intrinsic_widths_body(
     // Grid container intrinsic measurement
     if matches!(
         node.style.as_ref().map(|s| s.display),
-        Some(Display::Grid) | Some(Display::InlineGrid)
+        Some(Display::Grid | Display::InlineGrid | Display::GridLanes | Display::InlineGridLanes,)
     ) {
         let (mut grid_min_w, mut grid_max_w) =
             crate::grid_flow::measure_grid_intrinsic_widths(node, font_size);
@@ -581,7 +659,7 @@ fn measure_box_intrinsic_widths_body(
     if node.tag_name.as_deref() == Some("table")
         || matches!(
             node.style.as_ref().map(|s| s.display),
-            Some(Display::Table)
+            Some(Display::Table | Display::InlineTable)
         )
     {
         let mut caption_min_w = 0.0f32;
@@ -836,6 +914,11 @@ fn measure_box_intrinsic_widths_body(
     let mut max_w = 0.0f32;
     let mut current_line_max = 0.0f32;
     for child in &node.children {
+        if child.tag_name.as_deref() == Some("br") {
+            max_w = max_w.max(current_line_max);
+            current_line_max = 0.0;
+            continue;
+        }
         if child.style.as_ref().is_some_and(|child_style| {
             child_style.display == Display::None
                 || matches!(
@@ -867,6 +950,7 @@ fn measure_box_intrinsic_widths_body(
                                 | Display::InlineBlock
                                 | Display::InlineFlex
                                 | Display::InlineGrid
+                                | Display::InlineGridLanes
                         )
                 })
                 .unwrap_or(false);
@@ -903,6 +987,24 @@ fn measure_box_intrinsic_widths_body(
         min_w = min_w.max(max_w);
     }
     if let Some(style) = &node.style {
+        if !style.writing_mode.is_vertical()
+            && (style.column_count().is_some() || style.column_width().is_some())
+        {
+            let count = style.column_count().unwrap_or(1).max(1) as f32;
+            let col_w = style
+                .column_width()
+                .map(|l| {
+                    l.to_px_with_viewport(style.font_size, style.root_font_size, 0.0, 0.0)
+                        .max(min_w)
+                })
+                .unwrap_or(max_w);
+            let gap = style
+                .column_gap()
+                .to_px_with_viewport(style.font_size, style.root_font_size, 0.0, 0.0)
+                .max(0.0);
+            let multi_max = (count * col_w + (count - 1.0) * gap).max(min_w);
+            max_w = max_w.max(multi_max);
+        }
         if !ignore_own_explicit_width {
             match style.width {
                 Length::MinContent => max_w = min_w,

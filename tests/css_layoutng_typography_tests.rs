@@ -223,7 +223,7 @@ fn test_css_containment_multi_keyword_and_intrinsic_size() {
     assert!(c_content.contains_paint());
 
     // 2. Computed style resolution for contain-intrinsic-size
-    let html = r#"<div id="box" style="contain: size layout; contain-intrinsic-size: 240px 180px;">Content</div>"#;
+    let html = r#"<div id="box" style="width: fit-content; contain: size layout; contain-intrinsic-size: 240px 180px;">Content</div>"#;
     let doc = parse_html(html);
     let root = doc.root();
     let box_id = doc.find_element_by_id(root, "box").unwrap();
@@ -235,15 +235,16 @@ fn test_css_containment_multi_keyword_and_intrinsic_size() {
     assert_eq!(style.contain_intrinsic_width(), Some(Length::Px(240.0)));
     assert_eq!(style.contain_intrinsic_height(), Some(Length::Px(180.0)));
 
-    // 3. Layout execution honoring contain-intrinsic-size when size containment is active
+    // 3. Layout execution honoring contain-intrinsic-size under intrinsic sizing + auto height
     let mut layout_box = LayoutBox::new(BoxType::BlockNode, None);
     layout_box.style = Some(style.into());
 
-    let cb = Dimensions::default();
+    let mut cb = Dimensions::default();
+    cb.content.size.width = 800.0;
     let mut float_ctx = FloatContext::new();
     layout_block(&mut layout_box, &cb, &mut float_ctx);
 
-    // With contain: size and auto dimensions, the content size should match contain-intrinsic dimensions
+    // With contain: size, intrinsic width + auto height should match contain-intrinsic dimensions
     assert_eq!(layout_box.dimensions.content.size.width, 240.0);
     assert_eq!(layout_box.dimensions.content.size.height, 180.0);
 }

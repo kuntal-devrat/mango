@@ -114,9 +114,11 @@
             ports: Array.isArray(transfer) ? transfer : []
         };
 
-        var defer = (typeof queueMicrotask === 'function')
-            ? queueMicrotask
-            : function(cb) { setTimeout(cb, 0); };
+        // Per WHATWG HTML spec, MessagePort.postMessage queues a macrotask (not a
+        // microtask) so React's MessageChannel scheduler yields for rAF and paint.
+        var defer = (typeof setTimeout === 'function')
+            ? function(cb) { setTimeout(cb, 0); }
+            : queueMicrotask;
         defer(function() {
             if (target._closed) return;
             if (target._started) {
@@ -251,6 +253,8 @@
 
     function _upgradeTree(node, targetName, targetCtor, visited) {
         if (!node) return;
+        var hasRegistry = (typeof globalThis !== 'undefined' && globalThis.customElements && globalThis.customElements._registry && Object.keys(globalThis.customElements._registry).length > 0);
+        if (!hasRegistry && !targetName) return;
         if (!visited) visited = new Set();
         if (visited.has(node)) return;
         visited.add(node);
@@ -271,22 +275,6 @@
             }
             if (match && ctor && globalThis._upgradeCustomElement) {
                 globalThis._upgradeCustomElement(node, ctor);
-            }
-            var elId = node.id || (node.getAttribute && node.getAttribute('id'));
-            if (elId && typeof globalThis !== 'undefined' && !(elId in globalThis)) {
-                try {
-                    (function(targetId) {
-                        Object.defineProperty(globalThis, targetId, {
-                            get: function() {
-                                return (typeof document !== 'undefined' && document.getElementById)
-                                    ? document.getElementById(targetId)
-                                    : null;
-                            },
-                            configurable: true,
-                            enumerable: false
-                        });
-                    })(elId);
-                } catch(e) {}
             }
             var sr = node._shadowRoot || node.shadowRoot;
             if (sr) {
@@ -337,41 +325,6 @@
         }
         this._registry[name] = ctor;
         if (ctor && ctor.prototype) {
-            if (typeof ctor.prototype.showEngagementPanelScrimChanged_ === 'function') {
-                var origSEPSC = ctor.prototype.showEngagementPanelScrimChanged_;
-                ctor.prototype.showEngagementPanelScrimChanged_ = function(x) {
-                    try {
-                        return origSEPSC.call(this, x);
-                    } catch(e) {}
-                };
-            }
-            if (typeof ctor.prototype.getPlayer === 'function') {
-                var origGP = ctor.prototype.getPlayer;
-                ctor.prototype.getPlayer = function() {
-                    try {
-                        var res = origGP.apply(this, arguments);
-                        return res || _dummyPlayer;
-                    } catch(e) {
-                        return _dummyPlayer;
-                    }
-                };
-            }
-            if (typeof ctor.prototype.preparePlayer === 'function') {
-                var origPP = ctor.prototype.preparePlayer;
-                ctor.prototype.preparePlayer = function() {
-                    try {
-                        return origPP.apply(this, arguments);
-                    } catch(e) {}
-                };
-            }
-            if (typeof ctor.prototype.attachWatchPageSkeleton_ === 'function') {
-                var origAWPS = ctor.prototype.attachWatchPageSkeleton_;
-                ctor.prototype.attachWatchPageSkeleton_ = function() {
-                    try {
-                        return origAWPS.apply(this, arguments);
-                    } catch(e) {}
-                };
-            }
             if (typeof ctor.prototype.attached === 'function') {
                 var origAtt = ctor.prototype.attached;
                 ctor.prototype.attached = function() {
@@ -394,8 +347,26 @@
             }
         }
         var ext = (opts && opts.extends) ? String(opts.extends).toLowerCase() : null;
+        var disabledFeatures = [];
+        try {
+            var rawDf = ctor && ctor.disabledFeatures;
+            if (rawDf !== undefined && rawDf !== null) {
+                if (typeof rawDf === 'string') {
+                    throw new TypeError("disabledFeatures must be iterable");
+                }
+                if (typeof rawDf[Symbol.iterator] === 'function') {
+                    var iter = rawDf[Symbol.iterator]();
+                    var step;
+                    while (!(step = iter.next()).done) {
+                        disabledFeatures.push(String(step.value));
+                    }
+                }
+            }
+        } catch (e) {
+            throw e;
+        }
         if (!this._definitions) this._definitions = {};
-        this._definitions[name] = { constructor: ctor, extends: ext };
+        this._definitions[name] = { constructor: ctor, extends: ext, disabledFeatures: disabledFeatures };
 
         // Upgrade in document tree
         if (typeof document !== 'undefined') {
@@ -443,6 +414,165 @@
     };
     if (!globalThis.customElements) {
         globalThis.customElements = new globalThis.CustomElementRegistry();
+    }
+
+    // ── 28.1 ElementInternals & HTMLElement.prototype.attachInternals ──────
+    function ElementInternals() {
+        throw new TypeError("Illegal constructor");
+    }
+    Object.defineProperty(ElementInternals.prototype, 'shadowRoot', {
+        get: function() {
+            if (!this || !this._host) throw new TypeError("Illegal invocation");
+            var host = this._host;
+            if (host._shadowRootInstance !== undefined) return host._shadowRootInstance;
+            if (host._nodeId !== undefined && typeof _getShadowRoot === 'function') {
+                var srId = _getShadowRoot(host._nodeId);
+                if (srId && typeof _wrapElement === 'function') {
+                    var sr = _wrapElement(srId);
+                    sr.host = host;
+                    sr.mode = (typeof _getShadowRootMode === 'function') ? _getShadowRootMode(host._nodeId) : 'open';
+                    sr._isShadowRoot = true;
+                    host._shadowRootInstance = sr;
+                    return sr;
+                }
+            }
+            return null;
+        },
+        configurable: true,
+        enumerable: true
+    });
+    Object.defineProperty(ElementInternals.prototype, 'form', {
+        get: function() { return this._host && this._host.closest ? this._host.closest('form') : null; },
+        configurable: true, enumerable: true
+    });
+    Object.defineProperty(ElementInternals.prototype, 'willValidate', {
+        get: function() { return Boolean(this._formAssociated); },
+        configurable: true, enumerable: true
+    });
+    Object.defineProperty(ElementInternals.prototype, 'validity', {
+        get: function() {
+            return this._validity || {
+                valueMissing: false, typeMismatch: false, patternMismatch: false,
+                tooLong: false, tooShort: false, rangeUnderflow: false, rangeOverflow: false,
+                stepMismatch: false, badInput: false, customError: false, valid: true
+            };
+        },
+        configurable: true, enumerable: true
+    });
+    Object.defineProperty(ElementInternals.prototype, 'validationMessage', {
+        get: function() { return this._validationMessage || ''; },
+        configurable: true, enumerable: true
+    });
+    Object.defineProperty(ElementInternals.prototype, 'labels', {
+        get: function() { return []; },
+        configurable: true, enumerable: true
+    });
+    ElementInternals.prototype.setFormValue = function(value, state) {
+        this._formValue = value === undefined ? null : value;
+        this._formState = state === undefined ? value : state;
+    };
+    ElementInternals.prototype.setValidity = function(flags, message, anchor) {
+        var f = flags || {};
+        var hasErr = Boolean(
+            f.valueMissing || f.typeMismatch || f.patternMismatch || f.tooLong ||
+            f.tooShort || f.rangeUnderflow || f.rangeOverflow || f.stepMismatch ||
+            f.badInput || f.customError
+        );
+        if (hasErr && (message === undefined || message === null || message === '')) {
+            throw new TypeError("Failed to execute 'setValidity' on 'ElementInternals': message must be provided when flags are true.");
+        }
+        this._validity = {
+            valueMissing: !!f.valueMissing, typeMismatch: !!f.typeMismatch,
+            patternMismatch: !!f.patternMismatch, tooLong: !!f.tooLong,
+            tooShort: !!f.tooShort, rangeUnderflow: !!f.rangeUnderflow,
+            rangeOverflow: !!f.rangeOverflow, stepMismatch: !!f.stepMismatch,
+            badInput: !!f.badInput, customError: !!f.customError,
+            valid: !hasErr
+        };
+        this._validationMessage = hasErr ? String(message) : '';
+        this._validityAnchor = anchor || null;
+    };
+    ElementInternals.prototype.checkValidity = function() {
+        return !this._validity || this._validity.valid !== false;
+    };
+    ElementInternals.prototype.reportValidity = function() {
+        return this.checkValidity();
+    };
+
+    var _internalsAriaProps = [
+        "role", "ariaActiveDescendantElement", "ariaAtomic", "ariaAutoComplete",
+        "ariaBrailleLabel", "ariaBrailleRoleDescription", "ariaBusy", "ariaChecked",
+        "ariaColCount", "ariaColIndex", "ariaColSpan", "ariaControlsElements",
+        "ariaCurrent", "ariaDescribedByElements", "ariaDetailsElements", "ariaDisabled",
+        "ariaErrorMessageElements", "ariaExpanded", "ariaFlowToElements", "ariaHasPopup",
+        "ariaHidden", "ariaInvalid", "ariaKeyShortcuts", "ariaLabel",
+        "ariaLabelledByElements", "ariaLevel", "ariaLive", "ariaModal",
+        "ariaMultiLine", "ariaMultiSelectable", "ariaOrientation", "ariaOwnsElements",
+        "ariaPlaceholder", "ariaPosInSet", "ariaPressed", "ariaReadOnly",
+        "ariaRelevant", "ariaRequired", "ariaRoleDescription", "ariaRowCount",
+        "ariaRowIndex", "ariaRowSpan", "ariaSelected", "ariaSetSize",
+        "ariaSort", "ariaValueMax", "ariaValueMin", "ariaValueNow", "ariaValueText"
+    ];
+    for (var _apIdx = 0; _apIdx < _internalsAriaProps.length; _apIdx++) {
+        (function(prop) {
+            Object.defineProperty(ElementInternals.prototype, prop, {
+                get: function() {
+                    if (this === ElementInternals.prototype) throw new TypeError("Illegal invocation");
+                    if (!this._aria) return null;
+                    return this._aria[prop] !== undefined ? this._aria[prop] : null;
+                },
+                set: function(val) {
+                    if (this === ElementInternals.prototype) throw new TypeError("Illegal invocation");
+                    if (!this._aria) this._aria = {};
+                    this._aria[prop] = (val === null || val === undefined) ? null : val;
+                    if (this._host) {
+                        if (!this._host._internalsAria) this._host._internalsAria = {};
+                        this._host._internalsAria[prop] = this._aria[prop];
+                    }
+                },
+                configurable: true,
+                enumerable: true
+            });
+        })(_internalsAriaProps[_apIdx]);
+    }
+    globalThis.ElementInternals = ElementInternals;
+
+    if (globalThis.HTMLElement && globalThis.HTMLElement.prototype) {
+        globalThis.HTMLElement.prototype.attachInternals = function() {
+            var DomEx = globalThis.DOMException || DOMException;
+            if (!this || !(this instanceof globalThis.HTMLElement)) {
+                throw new TypeError("Illegal invocation");
+            }
+            var ns = this.namespaceURI;
+            if (ns !== undefined && ns !== null && ns !== 'http://www.w3.org/1999/xhtml') {
+                throw new DomEx("Failed to execute 'attachInternals' on 'HTMLElement': The target element is not an HTML element.", "NotSupportedError");
+            }
+            if (this.getAttribute && this.getAttribute('is') !== null) {
+                throw new DomEx("Failed to execute 'attachInternals' on 'HTMLElement': Unable to attach ElementInternals to a customized built-in element.", "NotSupportedError");
+            }
+            var tag = (this.localName || this.tagName || '').toLowerCase();
+            var reg = globalThis.customElements;
+            var def = reg && reg._definitions ? reg._definitions[tag] : null;
+            if (!def || def.extends) {
+                throw new DomEx("Failed to execute 'attachInternals' on 'HTMLElement': The target element is not a custom element.", "NotSupportedError");
+            }
+            if (def.disabledFeatures && def.disabledFeatures.indexOf('internals') !== -1) {
+                throw new DomEx("Failed to execute 'attachInternals' on 'HTMLElement': ElementInternals are disabled for this custom element.", "NotSupportedError");
+            }
+            if (this._internalsAttached) {
+                throw new DomEx("Failed to execute 'attachInternals' on 'HTMLElement': ElementInternals for the specified element was already attached.", "NotSupportedError");
+            }
+            this._internalsAttached = true;
+            var internals = Object.create(ElementInternals.prototype);
+            internals._host = this;
+            internals._aria = this._internalsAria || {};
+            this._internalsAria = internals._aria;
+            internals._formAssociated = Boolean(def.constructor && def.constructor.formAssociated);
+            internals._validity = null;
+            internals._validationMessage = '';
+            this._internals = internals;
+            return internals;
+        };
     }
 
     // ── 28.5 Constructable Stylesheets (CSSOM §2) moved to 22_cssom_rules.js & 23_cssom_parser.js

@@ -303,10 +303,7 @@ pub fn resolve_item_base_and_limits(
         }
 
         let is_table = child.tag_name.as_deref() == Some("table")
-            || matches!(
-                child_style.display,
-                mango_css::values::Display::Table
-            );
+            || matches!(child_style.display, mango_css::values::Display::Table);
         if is_table {
             let mut memo = HashMap::new();
             let (child_min, _) = crate::table_flow::measure_box_content_intrinsic_widths(
@@ -468,10 +465,7 @@ pub fn resolve_item_base_and_limits(
         }
 
         let is_table = child.tag_name.as_deref() == Some("table")
-            || matches!(
-                child_style.display,
-                mango_css::values::Display::Table
-            );
+            || matches!(child_style.display, mango_css::values::Display::Table);
         if is_table {
             let measured_h = crate::flex_flow::sizing::measure_flex_child_intrinsic_height(
                 child,

@@ -93,11 +93,18 @@ impl IpcFrame {
     /// Parses a full frame from a byte buffer.
     /// Returns the parsed frame and the number of consumed bytes.
     pub fn parse(buf: &[u8]) -> Result<Option<(Self, usize)>, &'static str> {
+        const MAX_IPC_PAYLOAD_BYTES: usize = 64 * 1024 * 1024;
         if buf.len() < IPC_HEADER_SIZE {
             return Ok(None);
         }
         let header = IpcHeader::parse(&buf[..IPC_HEADER_SIZE])?;
-        let total_size = IPC_HEADER_SIZE + header.payload_length as usize;
+        let payload_len = header.payload_length as usize;
+        if payload_len > MAX_IPC_PAYLOAD_BYTES {
+            return Err("IPC frame payload exceeds maximum size");
+        }
+        let total_size = IPC_HEADER_SIZE
+            .checked_add(payload_len)
+            .ok_or("IPC frame length overflow")?;
         if buf.len() < total_size {
             return Ok(None);
         }

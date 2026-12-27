@@ -1,4 +1,6 @@
-use crate::parser::declarations::functions::{parse_color_fn, parse_url_fn, parse_var_call};
+use crate::parser::declarations::functions::{
+    parse_color_fn, parse_image_fn, parse_url_fn, parse_var_call,
+};
 use crate::parser::declarations::gradient::{parse_gradient_fn, token_to_string};
 use crate::parser::declarations::math::parse_math_call;
 use crate::tokenizer::Token;
@@ -41,6 +43,17 @@ pub fn parse_value_from_tokens(tokens: &[Token]) -> Option<Value> {
             .all(|t| matches!(t, Token::Whitespace | Token::Comment(_)))
         {
             return Some(url_val);
+        }
+    }
+
+    // Check if a single image(...) covers all non-whitespace tokens
+    if let Some((img_val, consumed)) = parse_image_fn(tokens) {
+        let remaining = &tokens[consumed..];
+        if remaining
+            .iter()
+            .all(|t| matches!(t, Token::Whitespace | Token::Comment(_)))
+        {
+            return Some(img_val);
         }
     }
 
@@ -127,6 +140,12 @@ pub fn parse_value_from_tokens(tokens: &[Token]) -> Option<Value> {
             continue;
         }
 
+        if let Some((img_val, consumed)) = parse_image_fn(&tokens[i..]) {
+            list.push(img_val);
+            i += consumed;
+            continue;
+        }
+
         if let Some((grad_val, consumed)) = parse_gradient_fn(&tokens[i..]) {
             list.push(grad_val);
             i += consumed;
@@ -163,45 +182,46 @@ pub fn parse_value_from_tokens(tokens: &[Token]) -> Option<Value> {
 pub fn parse_single_value(token: &Token) -> Option<Value> {
     match token {
         Token::Dimension { value, unit } => {
-            if unit.eq_ignore_ascii_case("fr") {
-                return Some(Value::Fr(*value));
+            let unit_lower: std::borrow::Cow<'_, str> =
+                if unit.bytes().any(|b| b.is_ascii_uppercase()) {
+                    std::borrow::Cow::Owned(unit.to_ascii_lowercase())
+                } else {
+                    std::borrow::Cow::Borrowed(unit.as_str())
+                };
+            match unit_lower.as_ref() {
+                "fr" => Some(Value::Fr(*value)),
+                // CSS time units are normalized to milliseconds (used by transitions/animations)
+                "s" => Some(Value::Time(*value * 1000.0)),
+                "ms" => Some(Value::Time(*value)),
+                "deg" => Some(Value::Angle(*value)),
+                "rad" => Some(Value::Angle(value.to_degrees())),
+                "grad" => Some(Value::Angle(*value * 0.9)),
+                "turn" => Some(Value::Angle(*value * 360.0)),
+                "px" => Some(Value::Length(Length::Px(*value))),
+                "em" => Some(Value::Length(Length::Em(*value))),
+                "rem" => Some(Value::Length(Length::Rem(*value))),
+                "vw" | "dvw" | "svw" | "lvw" | "vi" | "dvi" | "svi" | "lvi" => {
+                    Some(Value::Length(Length::Vw(*value)))
+                }
+                "vh" | "dvh" | "svh" | "lvh" | "vb" | "dvb" | "svb" | "lvb" => {
+                    Some(Value::Length(Length::Vh(*value)))
+                }
+                "vmin" | "dvmin" | "svmin" | "lvmin" => Some(Value::Length(Length::Vmin(*value))),
+                "vmax" | "dvmax" | "svmax" | "lvmax" => Some(Value::Length(Length::Vmax(*value))),
+                "pt" => Some(Value::Length(Length::Px(*value * 4.0 / 3.0))),
+                "in" => Some(Value::Length(Length::Px(*value * 96.0))),
+                "cm" => Some(Value::Length(Length::Px(*value * 96.0 / 2.54))),
+                "mm" => Some(Value::Length(Length::Px(*value * 9.6 / 2.54))),
+                "pc" => Some(Value::Length(Length::Px(*value * 16.0))),
+                "q" => Some(Value::Length(Length::Px(*value * 96.0 / 101.6))),
+                "ch" => Some(Value::Length(Length::Em(*value * 0.5))),
+                "ex" => Some(Value::Length(Length::Ex(*value))),
+                _ => None, // CSS spec requires dropping unknown units
             }
-            // CSS time units are normalized to milliseconds (used by transitions/animations)
-            match unit.to_ascii_lowercase().as_str() {
-                "s" => return Some(Value::Time(*value * 1000.0)),
-                "ms" => return Some(Value::Time(*value)),
-                "deg" => return Some(Value::Angle(*value)),
-                "rad" => return Some(Value::Angle(value.to_degrees())),
-                "grad" => return Some(Value::Angle(*value * 0.9)),
-                "turn" => return Some(Value::Angle(*value * 360.0)),
-                _ => {}
-            }
-            let len = match unit.to_ascii_lowercase().as_str() {
-                "px" => Length::Px(*value),
-                "em" => Length::Em(*value),
-                "rem" => Length::Rem(*value),
-                "vw" | "dvw" | "svw" | "lvw" | "vi" | "dvi" | "svi" | "lvi" => Length::Vw(*value),
-                "vh" | "dvh" | "svh" | "lvh" | "vb" | "dvb" | "svb" | "lvb" => Length::Vh(*value),
-                "vmin" | "dvmin" | "svmin" | "lvmin" => Length::Vmin(*value),
-                "vmax" | "dvmax" | "svmax" | "lvmax" => Length::Vmax(*value),
-                "pt" => Length::Px(*value * 4.0 / 3.0),
-                "in" => Length::Px(*value * 96.0),
-                "cm" => Length::Px(*value * 96.0 / 2.54),
-                "mm" => Length::Px(*value * 9.6 / 2.54),
-                "pc" => Length::Px(*value * 16.0),
-                "q" => Length::Px(*value * 96.0 / 101.6),
-                "ch" => Length::Em(*value * 0.5),
-                "ex" => Length::Ex(*value),
-                _ => return None, // CSS spec requires dropping unknown units
-            };
-            Some(Value::Length(len))
         }
         Token::Percentage(pct) => Some(Value::Length(Length::Percent(*pct))),
         Token::Number(n) => Some(Value::Number(*n)),
-        Token::Hash(hex) => {
-            let hex_str = format!("#{hex}");
-            Value::parse_color(&hex_str).map(Value::Color)
-        }
+        Token::Hash(hex) => mango_core::Color::from_hex_str(hex).map(Value::Color),
         Token::String(s) => Some(Value::String(s.clone())),
         Token::Ident(word) => {
             let lower = word.to_ascii_lowercase();
@@ -253,9 +273,11 @@ pub fn parse_single_value(token: &Token) -> Option<Value> {
                 "inline-flex" => return Some(Value::Display(Display::InlineFlex)),
                 "grid" => return Some(Value::Display(Display::Grid)),
                 "inline-grid" => return Some(Value::Display(Display::InlineGrid)),
+                "grid-lanes" => return Some(Value::Display(Display::GridLanes)),
                 "flow-root" => return Some(Value::Display(Display::FlowRoot)),
                 "contents" => return Some(Value::Display(Display::Contents)),
                 "table" => return Some(Value::Display(Display::Table)),
+                "inline-table" => return Some(Value::Display(Display::InlineTable)),
                 "table-row" => return Some(Value::Display(Display::TableRow)),
                 "table-cell" => return Some(Value::Display(Display::TableCell)),
                 "table-caption" => return Some(Value::Display(Display::TableCaption)),
@@ -322,8 +344,12 @@ pub fn parse_single_value(token: &Token) -> Option<Value> {
 
             // Justify Content
             match lower.as_str() {
-                "flex-start" => return Some(Value::JustifyContent(JustifyContent::FlexStart)),
-                "flex-end" => return Some(Value::JustifyContent(JustifyContent::FlexEnd)),
+                "flex-start" | "flow-start" => {
+                    return Some(Value::JustifyContent(JustifyContent::FlexStart));
+                }
+                "flex-end" | "flow-end" => {
+                    return Some(Value::JustifyContent(JustifyContent::FlexEnd));
+                }
                 "start" => return Some(Value::JustifyContent(JustifyContent::Start)),
                 "end" => return Some(Value::JustifyContent(JustifyContent::End)),
                 "left" => return Some(Value::JustifyContent(JustifyContent::Left)),
@@ -342,6 +368,7 @@ pub fn parse_single_value(token: &Token) -> Option<Value> {
 
             // Align Items & Align Self
             match lower.as_str() {
+                "normal" => return Some(Value::Keyword("normal".into())),
                 "stretch" => return Some(Value::AlignItems(AlignItems::Stretch)),
                 "baseline" => return Some(Value::AlignItems(AlignItems::Baseline)),
                 _ => {}
@@ -372,6 +399,11 @@ pub fn parse_single_value(token: &Token) -> Option<Value> {
                 "dashed" => return Some(Value::BorderStyle(BorderStyle::Dashed)),
                 "dotted" => return Some(Value::BorderStyle(BorderStyle::Dotted)),
                 "double" => return Some(Value::BorderStyle(BorderStyle::Double)),
+                "groove" => return Some(Value::BorderStyle(BorderStyle::Groove)),
+                "ridge" => return Some(Value::BorderStyle(BorderStyle::Ridge)),
+                "inset" => return Some(Value::BorderStyle(BorderStyle::Inset)),
+                "outset" => return Some(Value::BorderStyle(BorderStyle::Outset)),
+                "hidden" => return Some(Value::BorderStyle(BorderStyle::Hidden)),
                 _ => {}
             }
 

@@ -6,15 +6,16 @@ pub mod misc;
 pub mod typography;
 
 pub use effects::{
-    BackgroundAttachment, BackgroundClip, BackgroundLayer, BackgroundRepeat, BackgroundSize,
-    BlendMode, BorderImage, BorderImageRepeat, BorderStyle, BoxShadow, ClipPath, ClipRect,
-    FilterFunction, Isolation, MaskComposite, MaskMode, ObjectFit, TextShadow,
+    BackgroundAttachment, BackgroundClip, BackgroundLayer, BackgroundOrigin, BackgroundRepeat,
+    BackgroundSize, BlendMode, BorderImage, BorderImageRepeat, BorderShape, BorderStyle,
+    BoxDecorationBreak, BoxShadow, ClipPath, ClipRect, CornerShape, FilterFunction, GeometryBox,
+    Isolation, MaskComposite, MaskMode, ObjectFit, TextShadow,
 };
 pub use layout::{
     AlignContent, AlignItems, AlignSelf, Appearance, BorderCollapse, BoxSizing, CaptionSide, Clear,
-    Cursor, Display, FlexDirection, FlexWrap, Float, GridAutoFlow, GridPlacement, GridTrackSize,
-    JustifyContent, JustifyItems, JustifySelf, ListStylePosition, ListStyleType, Overflow,
-    Position, TableLayout, VerticalAlign, Visibility,
+    Cursor, Display, FlexDirection, FlexWrap, Float, FrameSizing, GridAutoFlow, GridPlacement,
+    GridTrackSize, JustifyContent, JustifyItems, JustifySelf, ListStylePosition, ListStyleType,
+    Overflow, Position, TableLayout, VerticalAlign, Visibility,
 };
 pub use misc::{
     BreakInside, ColumnSpan, Contain, ContainerType, ContentItem, ContentVisibility, CounterAction,

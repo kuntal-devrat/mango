@@ -8,6 +8,8 @@
 //! and parent styles to share a single `Arc<ComputedStyle>`, dropping style-tree memory by 80–90%.
 
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use mango_core::Atom;
@@ -33,6 +35,10 @@ pub struct ElementStyleKey {
     pub other_attributes: SmallVec<[(Atom, Atom); 2]>,
     /// Positional classification (first-child, last-child, nth-child, etc.).
     pub positional_key: u32,
+    /// Signature of the element's position and its preceding element siblings, so that
+    /// elements which only differ by sibling position (and by what precedes them) stay
+    /// distinct for `+` / `~` matching. `0` when the page has no sibling rules.
+    pub sibling_signature: u64,
     /// Hover state.
     pub is_hovered: bool,
     /// Active / mouse-down state.
@@ -47,6 +53,8 @@ pub struct StyleSharingCache<'a> {
     text_cache: HashMap<usize, Arc<ComputedStyle>>,
     /// Positional key cache for DOM elements.
     positional_cache: HashMap<NodeId, u32>,
+    /// Per-parent fingerprints of element children, used to key sibling context.
+    sibling_cache: HashMap<NodeId, SiblingFingerprints>,
     /// Node-specific style cache to avoid redundant cascade computation during sibling traversal.
     node_style_cache: HashMap<NodeId, Arc<ComputedStyle>>,
     /// Reference to author rule index for checking targeted IDs and attributes.
@@ -61,6 +69,10 @@ pub struct StyleSharingCache<'a> {
     has_nth_rules: bool,
     /// Whether the stylesheet index contains any :empty pseudo-class rules.
     has_empty_rules: bool,
+    /// Number of preceding element siblings that `+` chains can observe (0 = none).
+    sibling_window: usize,
+    /// Whether the index has rules matching on context the key cannot encode.
+    sharing_unsafe_rules: bool,
     /// Total hit count.
     hits: usize,
 }
@@ -74,6 +86,10 @@ impl<'a> StyleSharingCache<'a> {
         let has_last_type_rules = rule_index.has_last_rules;
         let has_nth_rules = rule_index.has_nth_rules;
         let has_empty_rules = rule_index.has_empty_rules;
+        let sibling_window = rule_index.sibling_window;
+        let sharing_unsafe_rules = rule_index.has_subsequent_sibling_rules
+            || rule_index.has_sibling_positional_rules
+            || rule_index.has_has_rules;
         let has_positional_rules =
             has_first_rules || has_last_rules || has_nth_rules || has_empty_rules;
 
@@ -81,6 +97,7 @@ impl<'a> StyleSharingCache<'a> {
             element_cache: HashMap::new(),
             text_cache: HashMap::new(),
             positional_cache: HashMap::new(),
+            sibling_cache: HashMap::new(),
             node_style_cache: HashMap::new(),
             rule_index,
             has_positional_rules,
@@ -90,6 +107,8 @@ impl<'a> StyleSharingCache<'a> {
             has_last_type_rules,
             has_nth_rules,
             has_empty_rules,
+            sibling_window,
+            sharing_unsafe_rules,
             hits: 0,
         }
     }
@@ -161,6 +180,19 @@ impl<'a> StyleSharingCache<'a> {
             return None;
         }
 
+        // `~` can observe every preceding sibling, `:has()` matches on descendants, and
+        // positional `+` selectors match on absolute position — none of which the key
+        // encodes, so such pages fall back to computing every element.
+        if self.sharing_unsafe_rules {
+            return None;
+        }
+
+        let sibling_signature = if self.sibling_window > 0 {
+            self.compute_sibling_signature(doc, node_id)
+        } else {
+            0
+        };
+
         let parent_ptr = parent_style.map(|s| Arc::as_ptr(s) as usize).unwrap_or(0);
 
         let mut id = None;
@@ -196,9 +228,64 @@ impl<'a> StyleSharingCache<'a> {
             inline_style,
             other_attributes: other_attrs,
             positional_key,
+            sibling_signature,
             is_hovered: el.is_hovered,
             is_active: el.is_active,
         })
+    }
+
+    /// Computes the signature of the element's sibling context for `+` matching.
+    ///
+    /// The signature covers the `sibling_window` preceding element siblings relative to the
+    /// element, each hashed by the state a compound selector can observe (tag, attributes,
+    /// interaction state, `:empty`). Because it is relative, identically built rows at
+    /// different positions still share one style; absolute position is deliberately left
+    /// out and handled by `sharing_unsafe_rules`.
+    fn compute_sibling_signature(&mut self, doc: &Document, node_id: NodeId) -> u64 {
+        let Some(parent_id) = doc.get(node_id).and_then(|n| n.parent) else {
+            return 0;
+        };
+
+        let sibling_window = self.sibling_window;
+        let fingerprints = self.sibling_cache.entry(parent_id).or_insert_with(|| {
+            let mut index_of = HashMap::new();
+            let mut hashes = Vec::new();
+            for child in doc.children(parent_id) {
+                let mango_html::dom::NodeData::Element(ref el) = child.data else {
+                    continue;
+                };
+
+                let mut hasher = DefaultHasher::new();
+                el.tag_name.as_str().hash(&mut hasher);
+                el.is_hovered.hash(&mut hasher);
+                el.is_active.hash(&mut hasher);
+                matches_empty(doc, child.id).hash(&mut hasher);
+                for (name, value) in &el.attributes {
+                    name.as_str().hash(&mut hasher);
+                    value.as_str().hash(&mut hasher);
+                }
+
+                index_of.insert(child.id, hashes.len());
+                hashes.push(hasher.finish());
+            }
+            SiblingFingerprints { index_of, hashes }
+        });
+
+        let Some(&index) = fingerprints.index_of.get(&node_id) else {
+            return 0;
+        };
+
+        let mut hasher = DefaultHasher::new();
+        for offset in 1..=sibling_window {
+            match index.checked_sub(offset) {
+                Some(sibling_index) => {
+                    1u8.hash(&mut hasher);
+                    fingerprints.hashes[sibling_index].hash(&mut hasher);
+                }
+                None => 0u8.hash(&mut hasher),
+            }
+        }
+        hasher.finish()
     }
 
     fn compute_positional_key(&mut self, doc: &Document, node_id: NodeId, _tag: &str) -> u32 {
@@ -278,6 +365,27 @@ impl<'a> StyleSharingCache<'a> {
     }
 }
 
+/// Fingerprints of one parent's element children, used to key sibling context.
+struct SiblingFingerprints {
+    /// Position of each element child within its parent's element children.
+    index_of: HashMap<NodeId, usize>,
+    /// Hash of each element child's matching-relevant state.
+    hashes: Vec<u64>,
+}
+
+/// Whether an element matches `:empty` (no element or text children; comments are ignored).
+fn matches_empty(doc: &Document, node_id: NodeId) -> bool {
+    for child in doc.children(node_id) {
+        match child.data {
+            mango_html::dom::NodeData::Element(_) | mango_html::dom::NodeData::Text(_) => {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
 fn is_style_affecting_attribute(name: &str, rule_index: &RuleIndex) -> bool {
     let lower = name.to_ascii_lowercase();
     matches!(
@@ -337,6 +445,8 @@ pub fn derive_text_computed_style(parent_style: Option<&ComputedStyle>) -> Compu
         .unwrap_or(false);
     if !is_parent_inline {
         style.vertical_align = mango_css::values::VerticalAlign::Baseline;
+        style.opacity = 1.0;
+        style.z_index = None;
     }
 
     style.background_image = None;

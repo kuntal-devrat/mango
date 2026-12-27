@@ -9,31 +9,62 @@ use crate::parser::{Rule, StyleRule, Stylesheet};
 use super::index::RuleIndex;
 use super::keys::extract_subject_keys_from_is_where;
 
+/// Longest `+` chain the style sharing key tracks; deeper chains disable style sharing.
+const MAX_SIBLING_WINDOW: usize = 8;
+
+/// Whether a pseudo-class matches on the element's absolute position among its siblings.
+fn is_positional_pseudo(lower: &str) -> bool {
+    lower.contains("first-")
+        || lower.contains("last-")
+        || lower.contains("nth-")
+        || lower.contains("only-")
+}
+
 impl<'a> RuleIndex<'a> {
     /// Ingests all style rules, media queries, layers, and @property definitions from a parsed stylesheet.
     pub fn add_stylesheet(&mut self, sheet: &'a Stylesheet, origin: Origin, order: &mut usize) {
         let scoping_element = sheet.scoping_element;
         let implicit_scope = scoping_element.or(sheet.owner_parent);
-        for rule in &sheet.rules {
+        let initial_scope: Arc<[ScopeDef<'a>]> = if let Some(scop_id) = scoping_element {
+            Arc::from([ScopeDef {
+                root: None,
+                limit: None,
+                scoping_element: Some(scop_id),
+            }])
+        } else {
+            Arc::from([])
+        };
+        self.add_rule_slice(
+            &sheet.rules,
+            Arc::from([]),
+            &[],
+            origin,
+            order,
+            initial_scope,
+            implicit_scope,
+        );
+    }
+
+    pub(crate) fn add_rule_slice(
+        &mut self,
+        rules: &'a [Rule],
+        layer_path: Arc<[u32]>,
+        parent_names: &[String],
+        origin: Origin,
+        order: &mut usize,
+        scope_chain: Arc<[ScopeDef<'a>]>,
+        implicit_scope: Option<mango_html::dom::NodeId>,
+    ) {
+        for rule in rules {
             match rule {
                 Rule::Style(style_rule) => {
-                    if let Some(scop_id) = scoping_element {
-                        let scope_def = ScopeDef {
-                            root: None,
-                            limit: None,
-                            scoping_element: Some(scop_id),
-                        };
-                        let scope_chain: Arc<[ScopeDef<'a>]> = Arc::from([scope_def]);
-                        self.add_style_rule_with_layer_and_scope(
-                            style_rule,
-                            origin,
-                            order,
-                            Arc::from([]),
-                            scope_chain,
-                        );
-                    } else {
-                        self.add_style_rule(style_rule, origin, order);
-                    }
+                    self.add_style_rule_with_layer_and_scope(
+                        style_rule,
+                        origin,
+                        order,
+                        layer_path.clone(),
+                        scope_chain.clone(),
+                    );
                 }
                 Rule::Media(media_rule) => {
                     if matches_media_query_env(
@@ -42,43 +73,29 @@ impl<'a> RuleIndex<'a> {
                         self.viewport_height,
                         &self.env,
                     ) {
-                        for style_rule in &media_rule.rules {
-                            if let Some(scop_id) = scoping_element {
-                                let scope_def = ScopeDef {
-                                    root: None,
-                                    limit: None,
-                                    scoping_element: Some(scop_id),
-                                };
-                                let scope_chain: Arc<[ScopeDef<'a>]> = Arc::from([scope_def]);
-                                self.add_style_rule_with_layer_and_scope(
-                                    style_rule,
-                                    origin,
-                                    order,
-                                    Arc::from([]),
-                                    scope_chain,
-                                );
-                            } else {
-                                self.add_style_rule(style_rule, origin, order);
-                            }
-                        }
+                        self.add_rule_slice(
+                            &media_rule.rules,
+                            layer_path.clone(),
+                            parent_names,
+                            origin,
+                            order,
+                            scope_chain.clone(),
+                            implicit_scope,
+                        );
                     }
                 }
                 Rule::Container(container_rule) => {
-                    let initial_scope: Arc<[ScopeDef<'a>]> = if let Some(scop_id) = scoping_element
-                    {
-                        Arc::from([ScopeDef {
-                            root: None,
-                            limit: None,
-                            scoping_element: Some(scop_id),
-                        }])
-                    } else {
-                        Arc::from([])
-                    };
                     for style_rule in &container_rule.rules {
                         *order += 1;
                         let expanded_declarations = crate::cascade::types::expand_rule_declarations(
                             &style_rule.declarations,
                         );
+                        let mask = style_rule
+                            .selectors
+                            .selectors
+                            .first()
+                            .map(compute_ancestor_bloom_mask)
+                            .unwrap_or(0);
                         self.container_rules.push(IndexedContainerRule {
                             name: container_rule.name.clone(),
                             query: container_rule.query.clone(),
@@ -86,59 +103,59 @@ impl<'a> RuleIndex<'a> {
                             origin,
                             source_order: *order,
                             expanded_declarations,
-                            layer_path: Arc::from([]),
-                            scope_chain: initial_scope.clone(),
+                            layer_path: layer_path.clone(),
+                            scope_chain: scope_chain.clone(),
+                            ancestor_bloom_mask: mask,
                         });
                     }
                 }
                 Rule::Import(import) => {
                     if let Some(ref lname) = import.layer {
                         let _ = self.resolve_layer_path(
-                            if lname.is_empty() { None } else { Some(lname.as_str()) },
-                            &[],
+                            if lname.is_empty() {
+                                None
+                            } else {
+                                Some(lname.as_str())
+                            },
+                            parent_names,
                         );
                     }
                 }
                 Rule::Property(prop_rule) => {
                     *order += 1;
-                    self.add_property_rule(prop_rule, Arc::from([]), *order);
+                    self.add_property_rule(prop_rule, layer_path.clone(), *order);
                 }
                 Rule::Layer(layer_rule) => {
-                    let (layer_path, names) =
-                        self.resolve_layer_path(layer_rule.name.as_deref(), &[]);
-                    let initial_scope: Arc<[ScopeDef<'a>]> = if let Some(scop_id) = scoping_element
-                    {
-                        Arc::from([ScopeDef {
-                            root: None,
-                            limit: None,
-                            scoping_element: Some(scop_id),
-                        }])
-                    } else {
-                        Arc::from([])
-                    };
-                    self.add_layer_rules(
+                    let (nested_path, nested_names) =
+                        self.resolve_layer_path(layer_rule.name.as_deref(), parent_names);
+                    self.add_rule_slice(
                         &layer_rule.rules,
-                        layer_path,
-                        &names,
+                        nested_path,
+                        &nested_names,
                         origin,
                         order,
-                        initial_scope,
+                        scope_chain.clone(),
                         implicit_scope,
                     );
                 }
                 Rule::Scope(scope_rule) => {
+                    let parent_scopes: Vec<ScopeDef<'a>> = scope_chain.iter().cloned().collect();
+                    let parent_scoping = parent_scopes
+                        .last()
+                        .and_then(|s| s.scoping_element)
+                        .or(implicit_scope);
                     self.add_scope_rules(
                         scope_rule,
                         origin,
                         order,
-                        Arc::from([]),
-                        &[],
-                        implicit_scope,
+                        layer_path.clone(),
+                        &parent_scopes,
+                        parent_scoping,
                     );
                 }
                 Rule::Keyframes(kf) => {
                     *order += 1;
-                    self.add_keyframes_rule(kf, Arc::from([]), *order);
+                    self.add_keyframes_rule(kf, layer_path.clone(), *order);
                 }
                 Rule::PositionTry(pos_try) => {
                     self.position_try_rules
@@ -182,126 +199,6 @@ impl<'a> RuleIndex<'a> {
         (Arc::from(path.as_slice()), parts)
     }
 
-    pub(crate) fn add_layer_rules(
-        &mut self,
-        rules: &'a [Rule],
-        layer_path: Arc<[u32]>,
-        parent_names: &[String],
-        origin: Origin,
-        order: &mut usize,
-        scope_chain: Arc<[ScopeDef<'a>]>,
-        implicit_scope: Option<mango_html::dom::NodeId>,
-    ) {
-        for rule in rules {
-            match rule {
-                Rule::Style(style_rule) => {
-                    self.add_style_rule_with_layer_and_scope(
-                        style_rule,
-                        origin,
-                        order,
-                        layer_path.clone(),
-                        scope_chain.clone(),
-                    );
-                }
-                Rule::Media(media_rule)
-                    if matches_media_query_env(
-                        &media_rule.query,
-                        self.viewport_width,
-                        self.viewport_height,
-                        &self.env,
-                    ) =>
-                {
-                    for style_rule in &media_rule.rules {
-                        self.add_style_rule_with_layer_and_scope(
-                            style_rule,
-                            origin,
-                            order,
-                            layer_path.clone(),
-                            scope_chain.clone(),
-                        );
-                    }
-                }
-                Rule::Container(container_rule) => {
-                    for style_rule in &container_rule.rules {
-                        *order += 1;
-                        let expanded_declarations = crate::cascade::types::expand_rule_declarations(
-                            &style_rule.declarations,
-                        );
-                        self.container_rules.push(IndexedContainerRule {
-                            name: container_rule.name.clone(),
-                            query: container_rule.query.clone(),
-                            style_rule,
-                            origin,
-                            source_order: *order,
-                            expanded_declarations,
-                            layer_path: layer_path.clone(),
-                            scope_chain: scope_chain.clone(),
-                        });
-                    }
-                }
-                Rule::Property(prop_rule) => {
-                    *order += 1;
-                    self.add_property_rule(prop_rule, layer_path.clone(), *order);
-                }
-                Rule::Layer(nested_layer_rule) => {
-                    let (nested_path, nested_names) =
-                        self.resolve_layer_path(nested_layer_rule.name.as_deref(), parent_names);
-                    self.add_layer_rules(
-                        &nested_layer_rule.rules,
-                        nested_path,
-                        &nested_names,
-                        origin,
-                        order,
-                        scope_chain.clone(),
-                        implicit_scope,
-                    );
-                }
-                Rule::Scope(scope_rule) => {
-                    let parent_scopes: Vec<ScopeDef<'a>> = scope_chain.iter().cloned().collect();
-                    let parent_scoping = parent_scopes
-                        .last()
-                        .and_then(|s| s.scoping_element)
-                        .or(implicit_scope);
-                    self.add_scope_rules(
-                        scope_rule,
-                        origin,
-                        order,
-                        layer_path.clone(),
-                        &parent_scopes,
-                        parent_scoping,
-                    );
-                }
-                Rule::Keyframes(kf) => {
-                    *order += 1;
-                    self.add_keyframes_rule(kf, layer_path.clone(), *order);
-                }
-                Rule::PositionTry(pos_try) => {
-                    self.position_try_rules
-                        .insert(pos_try.name.clone(), pos_try.declarations.clone());
-                }
-                Rule::ViewTransition(vt) => {
-                    self.view_transition = Some(vt.clone());
-                }
-                _ => {}
-            }
-        }
-    }
-
-    pub(crate) fn add_style_rule(
-        &mut self,
-        style_rule: &'a StyleRule,
-        origin: Origin,
-        order: &mut usize,
-    ) {
-        self.add_style_rule_with_layer_and_scope(
-            style_rule,
-            origin,
-            order,
-            Arc::from([]),
-            Arc::from([]),
-        );
-    }
-
     pub(crate) fn add_scope_rules(
         &mut self,
         scope_rule: &'a crate::parser::ScopeRule,
@@ -318,88 +215,15 @@ impl<'a> RuleIndex<'a> {
             scoping_element,
         });
         let scope_chain: Arc<[ScopeDef<'a>]> = Arc::from(current_scopes.as_slice());
-
-        for rule in &scope_rule.rules {
-            match rule {
-                Rule::Style(style_rule) => {
-                    self.add_style_rule_with_layer_and_scope(
-                        style_rule,
-                        origin,
-                        order,
-                        layer_path.clone(),
-                        scope_chain.clone(),
-                    );
-                }
-                Rule::Layer(layer_rule) => {
-                    let (new_layer_path, names) =
-                        self.resolve_layer_path(layer_rule.name.as_deref(), &[]);
-                    self.add_layer_rules(
-                        &layer_rule.rules,
-                        new_layer_path,
-                        &names,
-                        origin,
-                        order,
-                        scope_chain.clone(),
-                        scoping_element,
-                    );
-                }
-                Rule::Media(media_rule)
-                    if matches_media_query_env(
-                        &media_rule.query,
-                        self.viewport_width,
-                        self.viewport_height,
-                        &self.env,
-                    ) =>
-                {
-                    for style_rule in &media_rule.rules {
-                        self.add_style_rule_with_layer_and_scope(
-                            style_rule,
-                            origin,
-                            order,
-                            layer_path.clone(),
-                            scope_chain.clone(),
-                        );
-                    }
-                }
-                Rule::Scope(nested_scope) => {
-                    self.add_scope_rules(
-                        nested_scope,
-                        origin,
-                        order,
-                        layer_path.clone(),
-                        &current_scopes,
-                        scoping_element,
-                    );
-                }
-                Rule::Container(container_rule) => {
-                    for style_rule in &container_rule.rules {
-                        *order += 1;
-                        let expanded_declarations = crate::cascade::types::expand_rule_declarations(
-                            &style_rule.declarations,
-                        );
-                        self.container_rules.push(IndexedContainerRule {
-                            name: container_rule.name.clone(),
-                            query: container_rule.query.clone(),
-                            style_rule,
-                            origin,
-                            source_order: *order,
-                            expanded_declarations,
-                            layer_path: layer_path.clone(),
-                            scope_chain: scope_chain.clone(),
-                        });
-                    }
-                }
-                Rule::Keyframes(kf) => {
-                    *order += 1;
-                    self.add_keyframes_rule(kf, layer_path.clone(), *order);
-                }
-                Rule::Property(prop_rule) => {
-                    *order += 1;
-                    self.add_property_rule(prop_rule, layer_path.clone(), *order);
-                }
-                _ => {}
-            }
-        }
+        self.add_rule_slice(
+            &scope_rule.rules,
+            layer_path,
+            &[],
+            origin,
+            order,
+            scope_chain,
+            scoping_element,
+        );
     }
 
     pub(crate) fn add_style_rule_with_layer_and_scope(
@@ -416,6 +240,27 @@ impl<'a> RuleIndex<'a> {
             crate::cascade::types::expand_rule_declarations(&style_rule.declarations);
 
         for complex_sel in &style_rule.selectors.selectors {
+            let mut next_sibling_depth = 0usize;
+            let mut uses_next_sibling = false;
+            for (comb, _) in &complex_sel.tail {
+                match comb {
+                    crate::selectors::Combinator::NextSibling => {
+                        uses_next_sibling = true;
+                        next_sibling_depth += 1;
+                    }
+                    crate::selectors::Combinator::SubsequentSibling => {
+                        self.has_subsequent_sibling_rules = true;
+                    }
+                    _ => {}
+                }
+            }
+            if uses_next_sibling {
+                self.sibling_window = self.sibling_window.max(next_sibling_depth);
+                // Deeper chains than the sharing key encodes fall back to no sharing.
+                if next_sibling_depth > MAX_SIBLING_WINDOW {
+                    self.has_sibling_positional_rules = true;
+                }
+            }
             for s in complex_sel.head.simple_selectors.iter().chain(
                 complex_sel
                     .tail
@@ -432,6 +277,11 @@ impl<'a> RuleIndex<'a> {
                         self.has_nth_rules = true;
                     } else if plower == "empty" {
                         self.has_empty_rules = true;
+                    } else if plower.starts_with("has(") {
+                        self.has_has_rules = true;
+                    }
+                    if uses_next_sibling && is_positional_pseudo(&plower) {
+                        self.has_sibling_positional_rules = true;
                     }
                 }
             }
@@ -442,6 +292,7 @@ impl<'a> RuleIndex<'a> {
                 &complex_sel.head
             };
 
+            let ancestor_bloom_mask = compute_ancestor_bloom_mask(complex_sel);
             let indexed = IndexedRule {
                 style_rule,
                 origin,
@@ -449,6 +300,7 @@ impl<'a> RuleIndex<'a> {
                 layer_path: layer_path.clone(),
                 scope_chain: scope_chain.clone(),
                 expanded_declarations: expanded_declarations.clone(),
+                ancestor_bloom_mask,
             };
 
             // 1. Check if subject targets a pseudo-element
@@ -684,7 +536,62 @@ impl<'a> RuleIndex<'a> {
                 layer_path: layer_path.clone(),
                 scope_chain: scope_chain.clone(),
                 expanded_declarations,
+                ancestor_bloom_mask: 0,
             });
         }
     }
+}
+
+/// Precomputes a 64-bit ancestor bloom bitmask for complex selectors with ancestor combinators.
+fn compute_ancestor_bloom_mask(complex_sel: &crate::selectors::ComplexSelector) -> u64 {
+    if complex_sel.tail.is_empty() {
+        return 0;
+    }
+    let mut mask = 0u64;
+    let mut check_compounds: smallvec::SmallVec<[&crate::selectors::CompoundSelector; 4]> =
+        smallvec::SmallVec::new();
+
+    // Walk right-to-left from the subject:
+    // Only compounds connected via ancestor combinators (Child/Descendant)
+    // without intervening sibling combinators are guaranteed ancestors of the subject.
+    let mut i = complex_sel.tail.len();
+    while i > 0 {
+        let (comb, _) = &complex_sel.tail[i - 1];
+        if !matches!(
+            comb,
+            crate::selectors::Combinator::Descendant | crate::selectors::Combinator::Child
+        ) {
+            break;
+        }
+        if i >= 2 {
+            check_compounds.push(&complex_sel.tail[i - 2].1);
+        } else {
+            check_compounds.push(&complex_sel.head);
+        }
+        i -= 1;
+    }
+    for compound in check_compounds {
+        for simple in &compound.simple_selectors {
+            match simple {
+                crate::selectors::SimpleSelector::Type(tag) => {
+                    let tag_lower = tag.to_ascii_lowercase();
+                    mask |= crate::cascade::types::bloom_mask_u64(
+                        mango_core::Atom::from(tag_lower.as_str()).precomputed_hash(),
+                    );
+                }
+                crate::selectors::SimpleSelector::Class(cls) => {
+                    mask |= crate::cascade::types::bloom_mask_u64(
+                        mango_core::Atom::from(cls.as_str()).precomputed_hash(),
+                    );
+                }
+                crate::selectors::SimpleSelector::Id(id) => {
+                    mask |= crate::cascade::types::bloom_mask_u64(
+                        mango_core::Atom::from(id.as_str()).precomputed_hash(),
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+    mask
 }

@@ -293,14 +293,11 @@ impl CspPolicy {
             "data" | "blob" | "about" | "filesystem" | "javascript"
         ) {
             // Require an explicit scheme source; `*` and `'self'` do not match.
+            // Ignore `'none'` when valid sources are present per CSP3 §6.7.2.
             for source in sources {
                 let s = source.trim();
                 if s.eq_ignore_ascii_case(&format!("{url_scheme}:")) {
                     return true;
-                }
-                // `'none'` denies everything.
-                if s == "'none'" {
-                    return false;
                 }
             }
             return false;
@@ -312,7 +309,7 @@ impl CspPolicy {
         for source in sources {
             let source = source.trim();
             match source {
-                "'none'" => return false,
+                "'none'" => continue,
                 "*" => {
                     // `*` matches any network URL (not data:/blob:, handled above).
                     return true;
@@ -340,14 +337,12 @@ impl CspPolicy {
                     // Wildcard subdomain: `*.example.com` (optionally with scheme/port/path).
                     let host_to_check = src.host.strip_prefix("*.").map(|s| s.to_string());
                     let host_matches = if let Some(suffix) = host_to_check {
-                        // `*.example.com` matches `example.com` and `*.example.com`.
-                        url_parts.host == suffix
-                            || (!url_parts.host.is_empty()
-                                && url_parts.host.ends_with(&format!(".{suffix}")))
+                        // CSP3 §6.7.2.3: `*.example.com` matches subdomains only, NOT bare `example.com`.
+                        !url_parts.host.is_empty() && url_parts.host.ends_with(&format!(".{suffix}"))
                     } else if src.host.is_empty() {
                         // Bare host without scheme (e.g. `example.com` or `example.com:8080/path`):
                         // parse by prepending a scheme correctly.
-                        let with_scheme = format!("https://{}", source.to_ascii_lowercase());
+                        let with_scheme = format!("{}://{}", page_parts.scheme, source.to_ascii_lowercase());
                         let bare = parse_csp_url(&with_scheme);
                         if bare.host.is_empty() {
                             continue;
@@ -355,18 +350,30 @@ impl CspPolicy {
                         if url_parts.host != bare.host {
                             continue;
                         }
-                        // Fall through to port/path checks using `bare`.
+                        let scheme_ok = bare.scheme == url_parts.scheme
+                            || (bare.scheme == "http" && url_parts.scheme == "https");
+                        if !scheme_ok {
+                            continue;
+                        }
                         if let Some(p) = bare.port {
-                            if url_parts.port != Some(p) {
+                            let url_port = url_parts
+                                .port
+                                .or_else(|| default_port_for(&url_parts.scheme));
+                            if url_port != Some(p) {
                                 continue;
                             }
                         }
                         if !bare.path.is_empty() && bare.path != "/" {
-                            if !url_parts.path.starts_with(&bare.path) {
+                            let path_ok = if bare.path.ends_with('/') {
+                                url_parts.path.starts_with(&bare.path)
+                            } else {
+                                url_parts.path == bare.path
+                                    || url_parts.path.starts_with(&format!("{}/", bare.path))
+                            };
+                            if !path_ok {
                                 continue;
                             }
                         }
-                        // Scheme unrestricted for bare hosts.
                         return true;
                     } else {
                         url_parts.host == src.host
@@ -389,9 +396,15 @@ impl CspPolicy {
                             continue;
                         }
                     }
-                    // Path prefix must match when the source includes a path.
+                    // Path prefix must match when the source includes a path (CSP3 §6.7.2.5).
                     if !src.path.is_empty() && src.path != "/" {
-                        if !url_parts.path.starts_with(&src.path) {
+                        let path_ok = if src.path.ends_with('/') {
+                            url_parts.path.starts_with(&src.path)
+                        } else {
+                            url_parts.path == src.path
+                                || url_parts.path.starts_with(&format!("{}/", src.path))
+                        };
+                        if !path_ok {
                             continue;
                         }
                     }

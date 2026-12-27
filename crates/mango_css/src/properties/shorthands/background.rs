@@ -1,7 +1,7 @@
 //! Shorthand expansion for `background` (W3C CSS Backgrounds and Borders Module Level 3).
 
 use crate::properties::Declaration;
-use crate::values::{Display, Length, Value};
+use crate::values::{BoxSizing, Display, Length, Value};
 
 pub(crate) fn expand_background_shorthand(value: &Value, important: bool) -> Vec<Declaration> {
     let items = match value {
@@ -20,6 +20,7 @@ pub(crate) fn expand_background_shorthand(value: &Value, important: bool) -> Vec
         let mut sizes = Vec::new();
         let mut positions = Vec::new();
         let mut attachments = Vec::new();
+        let mut origins = Vec::new();
         let mut clips = Vec::new();
         let mut color = None;
 
@@ -31,6 +32,7 @@ pub(crate) fn expand_background_shorthand(value: &Value, important: bool) -> Vec
             let mut layer_sizes = Vec::new();
             let mut in_size = false;
             let mut layer_att = None;
+            let mut layer_origin = None;
             let mut layer_clip = None;
 
             for item in chunk {
@@ -49,7 +51,31 @@ pub(crate) fn expand_background_shorthand(value: &Value, important: bool) -> Vec
                     Value::BackgroundRepeat(_) => layer_repeat = Some(item.clone()),
                     Value::BackgroundSize(_) => layer_size = Some(item.clone()),
                     Value::BackgroundAttachment(_) => layer_att = Some(item.clone()),
+                    Value::BackgroundOrigin(_) => {
+                        if layer_origin.is_none() {
+                            layer_origin = Some(item.clone());
+                            layer_clip = Some(item.clone());
+                        } else {
+                            layer_clip = Some(item.clone());
+                        }
+                    }
                     Value::BackgroundClip(_) => layer_clip = Some(item.clone()),
+                    Value::BoxSizing(bs) => {
+                        let k = match bs {
+                            BoxSizing::BorderBox => "border-box",
+                            BoxSizing::ContentBox => "content-box",
+                        };
+                        if layer_origin.is_none() {
+                            if let Some(o) = crate::values::BackgroundOrigin::parse(k) {
+                                layer_origin = Some(Value::BackgroundOrigin(o));
+                            }
+                            if let Some(c) = crate::values::BackgroundClip::parse(k) {
+                                layer_clip = Some(Value::BackgroundClip(c));
+                            }
+                        } else if let Some(c) = crate::values::BackgroundClip::parse(k) {
+                            layer_clip = Some(Value::BackgroundClip(c));
+                        }
+                    }
                     Value::Color(_) | Value::Var { .. } | Value::CurrentColor => {
                         color = Some(item.clone())
                     }
@@ -109,6 +135,18 @@ pub(crate) fn expand_background_shorthand(value: &Value, important: bool) -> Vec
                             }
                         }
                         "border-box" | "padding-box" | "content-box" => {
+                            if layer_origin.is_none() {
+                                if let Some(o) = crate::values::BackgroundOrigin::parse(k) {
+                                    layer_origin = Some(Value::BackgroundOrigin(o));
+                                }
+                                if let Some(c) = crate::values::BackgroundClip::parse(k) {
+                                    layer_clip = Some(Value::BackgroundClip(c));
+                                }
+                            } else if let Some(c) = crate::values::BackgroundClip::parse(k) {
+                                layer_clip = Some(Value::BackgroundClip(c));
+                            }
+                        }
+                        "border-area" | "text" => {
                             if let Some(c) = crate::values::BackgroundClip::parse(k) {
                                 layer_clip = Some(Value::BackgroundClip(c));
                             }
@@ -143,6 +181,9 @@ pub(crate) fn expand_background_shorthand(value: &Value, important: bool) -> Vec
             }
             if let Some(a) = layer_att {
                 attachments.push(a);
+            }
+            if let Some(o) = layer_origin {
+                origins.push(o);
             }
             if let Some(c) = layer_clip {
                 clips.push(c);
@@ -188,6 +229,13 @@ pub(crate) fn expand_background_shorthand(value: &Value, important: bool) -> Vec
                 important,
             ));
         }
+        if !origins.is_empty() {
+            decls.push(Declaration::new(
+                "background-origin",
+                Value::List(origins),
+                important,
+            ));
+        }
         if !clips.is_empty() {
             decls.push(Declaration::new(
                 "background-clip",
@@ -208,6 +256,7 @@ pub(crate) fn expand_background_shorthand(value: &Value, important: bool) -> Vec
     let mut sizes = Vec::new();
     let mut in_size = false;
     let mut attachment = None;
+    let mut origin = None;
     let mut clip = None;
 
     for item in items {
@@ -231,7 +280,31 @@ pub(crate) fn expand_background_shorthand(value: &Value, important: bool) -> Vec
             Value::BackgroundRepeat(_) => repeat = Some(item.clone()),
             Value::BackgroundSize(_) => size = Some(item.clone()),
             Value::BackgroundAttachment(_) => attachment = Some(item.clone()),
+            Value::BackgroundOrigin(_) => {
+                if origin.is_none() {
+                    origin = Some(item.clone());
+                    clip = Some(item.clone());
+                } else {
+                    clip = Some(item.clone());
+                }
+            }
             Value::BackgroundClip(_) => clip = Some(item.clone()),
+            Value::BoxSizing(bs) => {
+                let k = match bs {
+                    BoxSizing::BorderBox => "border-box",
+                    BoxSizing::ContentBox => "content-box",
+                };
+                if origin.is_none() {
+                    if let Some(o) = crate::values::BackgroundOrigin::parse(k) {
+                        origin = Some(Value::BackgroundOrigin(o));
+                    }
+                    if let Some(c) = crate::values::BackgroundClip::parse(k) {
+                        clip = Some(Value::BackgroundClip(c));
+                    }
+                } else if let Some(c) = crate::values::BackgroundClip::parse(k) {
+                    clip = Some(Value::BackgroundClip(c));
+                }
+            }
             Value::Color(_) | Value::Var { .. } | Value::CurrentColor => color = Some(item.clone()),
             Value::Length(_) | Value::Percentage(_) => {
                 if in_size {
@@ -290,6 +363,18 @@ pub(crate) fn expand_background_shorthand(value: &Value, important: bool) -> Vec
                     }
                 }
                 "border-box" | "padding-box" | "content-box" => {
+                    if origin.is_none() {
+                        if let Some(o) = crate::values::BackgroundOrigin::parse(k) {
+                            origin = Some(Value::BackgroundOrigin(o));
+                        }
+                        if let Some(c) = crate::values::BackgroundClip::parse(k) {
+                            clip = Some(Value::BackgroundClip(c));
+                        }
+                    } else if let Some(c) = crate::values::BackgroundClip::parse(k) {
+                        clip = Some(Value::BackgroundClip(c));
+                    }
+                }
+                "border-area" | "text" => {
                     if let Some(c) = crate::values::BackgroundClip::parse(k) {
                         clip = Some(Value::BackgroundClip(c));
                     }
@@ -316,6 +401,7 @@ pub(crate) fn expand_background_shorthand(value: &Value, important: bool) -> Vec
         || !sizes.is_empty()
         || !positions.is_empty()
         || attachment.is_some()
+        || origin.is_some()
         || clip.is_some();
 
     if !found_any {
@@ -403,6 +489,11 @@ pub(crate) fn expand_background_shorthand(value: &Value, important: bool) -> Vec
         crate::values::BackgroundAttachment::Scroll,
     ));
     decls.push(Declaration::new("background-attachment", a, important));
+
+    let orig = origin.unwrap_or(Value::BackgroundOrigin(
+        crate::values::BackgroundOrigin::PaddingBox,
+    ));
+    decls.push(Declaration::new("background-origin", orig, important));
 
     let cl = clip.unwrap_or(Value::BackgroundClip(
         crate::values::BackgroundClip::BorderBox,

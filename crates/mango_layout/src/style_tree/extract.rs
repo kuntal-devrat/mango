@@ -75,8 +75,11 @@ pub fn extract_style_elements(doc: &Document) -> Vec<Stylesheet> {
     }
     let base_dir = current_document_base_dir();
     let env = mango_css::current_media_environment();
+    let base_url = doc.document_url.as_deref();
+    let ext_cache =
+        (!doc.imported_stylesheet_texts.is_empty()).then_some(&doc.imported_stylesheet_texts);
     for sheet in stylesheets.iter_mut() {
-        resolve_sheet_imports(sheet, base_dir.as_deref(), &env);
+        sheet.resolve_imports_with_cache(base_dir.as_deref(), base_url, ext_cache, Some(&env));
     }
     stylesheets
 }
@@ -127,9 +130,23 @@ pub fn collect_styles_recursive(doc: &Document, node_id: NodeId, out: &mut Vec<S
                             if let Some(css) = css_text
                                 && !css.trim().is_empty()
                             {
-                                out.push(parse_stylesheet(&css));
+                                let mut sheet = parse_stylesheet(&css);
+                                sheet.scoping_element = doc
+                                    .get_enclosing_shadow_root(child.id)
+                                    .and_then(|sr| doc.get_host_for_shadow_root(sr));
+                                sheet.owner_parent = child.parent;
+                                out.push(sheet);
                             }
                         }
+                    } else if let Some(css) = doc.dynamic_link_stylesheets.get(&child.id)
+                        && !css.trim().is_empty()
+                    {
+                        let mut sheet = parse_stylesheet(css);
+                        sheet.scoping_element = doc
+                            .get_enclosing_shadow_root(child.id)
+                            .and_then(|sr| doc.get_host_for_shadow_root(sr));
+                        sheet.owner_parent = child.parent;
+                        out.push(sheet);
                     }
                 }
             }
@@ -173,6 +190,14 @@ pub fn extract_shadow_stylesheets(doc: &Document, sr_id: NodeId) -> Vec<Styleshe
             sheet.owner_parent = host_id;
             stylesheets.push(sheet);
         }
+    }
+    let base_dir = current_document_base_dir();
+    let env = mango_css::current_media_environment();
+    let base_url = doc.document_url.as_deref();
+    let ext_cache =
+        (!doc.imported_stylesheet_texts.is_empty()).then_some(&doc.imported_stylesheet_texts);
+    for sheet in stylesheets.iter_mut() {
+        sheet.resolve_imports_with_cache(base_dir.as_deref(), base_url, ext_cache, Some(&env));
     }
     stylesheets
 }
@@ -391,25 +416,5 @@ fn decode_percent_string(input: &str) -> String {
 }
 
 fn decode_base64_string(input: &str) -> Option<String> {
-    let mut buf = Vec::new();
-    let mut acc: u32 = 0;
-    let mut bits = 0;
-    for b in input.bytes() {
-        let v = match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            b'=' | b'\r' | b'\n' | b' ' | b'\t' => continue,
-            _ => return None,
-        };
-        acc = (acc << 6) | (v as u32);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            buf.push((acc >> bits) as u8);
-        }
-    }
-    String::from_utf8(buf).ok()
+    mango_core::base64_decode(input).and_then(|buf| String::from_utf8(buf).ok())
 }

@@ -103,7 +103,7 @@ fn get_math_store() -> &'static RwLock<MathStoreInner> {
 /// Interns a MathExpr into the thread-safe global store and returns its MathId,
 /// deduplicating existing identical expressions in O(1) via a reverse map.
 pub fn intern_math(expr: MathExpr) -> MathId {
-    const MAX_MATH_STORE_SIZE: usize = 16_384;
+    const MAX_MATH_STORE_SIZE: usize = 32_768;
     let store = get_math_store();
     let mut guard = store.write().unwrap_or_else(|e| e.into_inner());
     if let Some(&id) = guard.by_expr.get(&expr) {
@@ -111,10 +111,13 @@ pub fn intern_math(expr: MathExpr) -> MathId {
         return MathId(id);
     }
     if guard.entries.len() >= MAX_MATH_STORE_SIZE && guard.pop_lru().is_some() {
-        eprintln!("mango_css: math expression store full; evicted least-recently-used entry");
+        log::debug!("mango_css: math expression store full; evicted least-recently-used entry");
     }
-    let id = guard.next_id;
-    guard.next_id = guard.next_id.wrapping_add(1);
+    let mut id = guard.next_id;
+    while guard.entries.contains_key(&id) {
+        id = id.wrapping_add(1);
+    }
+    guard.next_id = id.wrapping_add(1);
 
     // Link at tail
     if let Some(old_tail) = guard.tail {
@@ -159,10 +162,14 @@ pub fn eval_math(
     viewport_width: f32,
     viewport_height: f32,
 ) -> f32 {
-    let store = get_math_store();
-    let guard = store.read().unwrap_or_else(|e| e.into_inner());
-    if let Some(entry) = guard.entries.get(&id.0) {
-        entry.expr.to_px_with_viewports(
+    // Release the read lock before recursive evaluation to avoid RWLock writer-starvation deadlocks.
+    let expr = {
+        let store = get_math_store();
+        let guard = store.read().unwrap_or_else(|e| e.into_inner());
+        guard.entries.get(&id.0).map(|entry| entry.expr.clone())
+    };
+    if let Some(expr) = expr {
+        expr.to_px_with_viewports(
             font_size,
             root_font_size,
             container_size,
@@ -195,30 +202,58 @@ pub fn make_math_length(expr: MathExpr) -> Length {
     }
 }
 
-thread_local! {
-    static ANCHOR_NAMES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+#[derive(Default)]
+struct AnchorNameStore {
+    list: Vec<String>,
+    index: HashMap<String, u32>,
+}
+
+static ANCHOR_NAMES: OnceLock<RwLock<AnchorNameStore>> = OnceLock::new();
+
+fn anchor_name_store() -> &'static RwLock<AnchorNameStore> {
+    ANCHOR_NAMES.get_or_init(|| RwLock::new(AnchorNameStore::default()))
 }
 
 pub fn intern_anchor_name(name: &str) -> u32 {
-    ANCHOR_NAMES.with(|names| {
-        let mut list = names.borrow_mut();
-        if let Some(pos) = list.iter().position(|n| n == name) {
-            pos as u32
-        } else {
-            let id = list.len() as u32;
-            list.push(name.to_string());
-            id
-        }
-    })
+    const MAX_ANCHOR_NAMES: usize = 16_384;
+    let store = anchor_name_store();
+    if let Ok(guard) = store.read()
+        && let Some(&id) = guard.index.get(name)
+    {
+        return id;
+    }
+    let mut guard = store.write().unwrap_or_else(|e| e.into_inner());
+    if let Some(&id) = guard.index.get(name) {
+        return id;
+    }
+    if guard.list.len() >= MAX_ANCHOR_NAMES {
+        return u32::MAX;
+    }
+    let id = guard.list.len() as u32;
+    let owned = name.to_string();
+    guard.list.push(owned.clone());
+    guard.index.insert(owned, id);
+    id
 }
 
 pub fn get_interned_anchor_name(id: u32) -> Option<String> {
-    ANCHOR_NAMES.with(|names| names.borrow().get(id as usize).cloned())
+    let store = anchor_name_store();
+    let guard = store.read().unwrap_or_else(|e| e.into_inner());
+    guard.list.get(id as usize).cloned()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_anchor_name_interning_is_cross_thread() {
+        let id = intern_anchor_name("--cross-thread-anchor");
+        let resolved = std::thread::spawn(move || get_interned_anchor_name(id))
+            .join()
+            .expect("thread join");
+        assert_eq!(resolved.as_deref(), Some("--cross-thread-anchor"));
+    }
 
     #[test]
     fn test_math_store_lru_intrusive_linked_list() {

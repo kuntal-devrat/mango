@@ -267,25 +267,25 @@ impl Keyframes {
             return HashMap::new();
         }
 
-        let mut frames_vec: Vec<Keyframe> = self.frames.clone();
-        if !frames_vec.is_empty() {
-            if frames_vec[0].offset > 0.0 {
-                frames_vec.insert(
-                    0,
-                    Keyframe {
-                        offset: 0.0,
-                        declarations: HashMap::new(),
-                        composite: None,
-                    },
-                );
-            }
-            if frames_vec.last().unwrap().offset < 1.0 {
-                frames_vec.push(Keyframe {
-                    offset: 1.0,
-                    declarations: HashMap::new(),
-                    composite: None,
-                });
-            }
+        // Synthesize implicit 0% / 100% boundary frames by reference without cloning `self.frames`.
+        let virtual_start = Keyframe {
+            offset: 0.0,
+            declarations: HashMap::new(),
+            composite: None,
+        };
+        let virtual_end = Keyframe {
+            offset: 1.0,
+            declarations: HashMap::new(),
+            composite: None,
+        };
+        let mut frames_refs: smallvec::SmallVec<[&Keyframe; 8]> =
+            smallvec::SmallVec::with_capacity(self.frames.len() + 2);
+        if self.frames.first().is_some_and(|f| f.offset > 0.0) {
+            frames_refs.push(&virtual_start);
+        }
+        frames_refs.extend(self.frames.iter());
+        if self.frames.last().is_some_and(|f| f.offset < 1.0) {
+            frames_refs.push(&virtual_end);
         }
 
         let get_underlying_prop = |prop: &str| -> Option<Value> {
@@ -347,89 +347,136 @@ impl Keyframes {
             }
         };
 
-        if frames_vec.len() == 1 {
-            let mut out = HashMap::new();
-            for prop in frames_vec[0].declarations.keys() {
-                if let Some(val) = get_effective(&frames_vec[0], prop) {
-                    out.insert(prop.clone(), val);
+        let (before, after, t) = match frames_refs.as_slice() {
+            [] => return HashMap::new(),
+            [only] => {
+                let mut out = HashMap::new();
+                for prop in only.declarations.keys() {
+                    if let Some(val) = get_effective(only, prop) {
+                        out.insert(prop.clone(), val);
+                    }
                 }
+                return out;
             }
-            return out;
-        }
-
-        let (before, after, t) = if progress <= frames_vec[0].offset {
-            let b = &frames_vec[0];
-            let a = &frames_vec[1];
-            let span = a.offset - b.offset;
-            let t = if span.abs() < f32::EPSILON {
-                0.0
-            } else {
-                (progress - b.offset) / span
-            };
-            (b, a, t)
-        } else if progress >= frames_vec.last().unwrap().offset {
-            let n = frames_vec.len();
-            let b = &frames_vec[n - 2];
-            let a = &frames_vec[n - 1];
-            let span = a.offset - b.offset;
-            let t = if span.abs() < f32::EPSILON {
-                1.0
-            } else {
-                (progress - b.offset) / span
-            };
-            (b, a, t)
-        } else {
-            let b = frames_vec
-                .iter()
-                .rfind(|f| f.offset <= progress)
-                .unwrap_or(&frames_vec[0]);
-            let a = frames_vec
-                .iter()
-                .find(|f| f.offset >= progress)
-                .or_else(|| frames_vec.last())
-                .unwrap_or(&frames_vec[0]);
-            let span = a.offset - b.offset;
-            let t = if span.abs() < f32::EPSILON {
-                0.0
-            } else {
-                (progress - b.offset) / span
-            };
-            (b, a, t)
+            [first, second, ..] if progress <= first.offset => {
+                let span = second.offset - first.offset;
+                let t = if span.abs() < f32::EPSILON {
+                    0.0
+                } else {
+                    (progress - first.offset) / span
+                };
+                (*first, *second, t)
+            }
+            [.., prev, last] if progress >= last.offset => {
+                let span = last.offset - prev.offset;
+                let t = if span.abs() < f32::EPSILON {
+                    1.0
+                } else {
+                    (progress - prev.offset) / span
+                };
+                (*prev, *last, t)
+            }
+            slice => {
+                let first = slice[0];
+                let b = slice
+                    .iter()
+                    .copied()
+                    .rfind(|f| f.offset <= progress)
+                    .unwrap_or(first);
+                let a = slice
+                    .iter()
+                    .copied()
+                    .find(|f| f.offset >= progress)
+                    .or_else(|| slice.last().copied())
+                    .unwrap_or(first);
+                let span = a.offset - b.offset;
+                let t = if span.abs() < f32::EPSILON {
+                    0.0
+                } else {
+                    (progress - b.offset) / span
+                };
+                (b, a, t)
+            }
         };
 
-        let mut all_props = std::collections::HashSet::new();
-        for f in &frames_vec {
+        let mut all_props: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        for f in &self.frames {
             for p in f.declarations.keys() {
-                all_props.insert(p.clone());
+                all_props.insert(p.as_str());
             }
         }
 
-        let mut out: HashMap<String, Value> = HashMap::new();
+        let mut out: HashMap<String, Value> = HashMap::with_capacity(all_props.len());
         for prop in all_props {
-            let eff_a = get_effective(before, &prop);
-            let eff_b = get_effective(after, &prop);
+            let eff_a = get_effective(before, prop);
+            let eff_b = get_effective(after, prop);
 
             match (eff_a, eff_b) {
                 (Some(a), Some(b)) => {
-                    if let Some(v) = interpolate_value(&a, &b, t) {
-                        out.insert(prop, v);
-                    } else if t < 0.5 {
-                        out.insert(prop, a);
+                    let interp = if prop.starts_with("contain-intrinsic") {
+                        interpolate_contain_intrinsic_value(&a, &b, t)
                     } else {
-                        out.insert(prop, b);
+                        interpolate_value(&a, &b, t)
+                    };
+                    if let Some(v) = interp {
+                        out.insert(prop.to_string(), v);
+                    } else if t < 0.5 {
+                        out.insert(prop.to_string(), a);
+                    } else {
+                        out.insert(prop.to_string(), b);
                     }
                 }
                 (Some(a), None) => {
-                    out.insert(prop, a);
+                    out.insert(prop.to_string(), a);
                 }
                 (None, Some(b)) => {
-                    out.insert(prop, b);
+                    out.insert(prop.to_string(), b);
                 }
                 (None, None) => {}
             }
         }
         out
     }
+}
+
+fn interpolate_contain_intrinsic_value(a: &Value, b: &Value, t: f32) -> Option<Value> {
+    let parse_pair = crate::properties::validation::parse_contain_intrinsic_pair;
+    let ((wa, wl_a), (ha, hl_a)) = parse_pair(a)?;
+    let ((wb, wl_b), (hb, hl_b)) = parse_pair(b)?;
+    if wa != wb || ha != hb {
+        return None;
+    }
+    let interp_axis = |la: Option<crate::values::Length>,
+                       lb: Option<crate::values::Length>|
+     -> Option<Option<crate::values::Length>> {
+        match (la, lb) {
+            (Some(x), Some(y)) => {
+                let v = super::interpolation::interpolate_length(x, y, t);
+                let clamped = match v {
+                    crate::values::Length::Px(px) => crate::values::Length::Px(px.max(0.0)),
+                    other => other,
+                };
+                Some(Some(clamped))
+            }
+            (None, None) => Some(None),
+            _ => None,
+        }
+    };
+    let w_res = interp_axis(wl_a, wl_b)?;
+    let h_res = interp_axis(hl_a, hl_b)?;
+    let mut items = Vec::new();
+    let push_axis = |is_auto: bool, len: Option<crate::values::Length>, out: &mut Vec<Value>| {
+        if is_auto {
+            out.push(Value::Keyword("auto".to_string()));
+        }
+        match len {
+            Some(l) => out.push(Value::Length(l)),
+            None => out.push(Value::Keyword("none".to_string())),
+        }
+    };
+    push_axis(wa, w_res, &mut items);
+    push_axis(ha, h_res, &mut items);
+    Some(Value::List(items))
 }
 
 /// Collects every `@keyframes` rule from a set of stylesheets into a lookup map.

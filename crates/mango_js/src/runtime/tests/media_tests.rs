@@ -838,7 +838,9 @@ fn test_async_scheduling_history_and_observers() {
 
 #[test]
 fn test_web_animations_api_complete() {
-    let doc = parse_html("<!DOCTYPE html><html><head></head><body><div id='target' style='opacity: 1; transform: translateX(0px);'></div></body></html>");
+    let doc = parse_html(
+        "<!DOCTYPE html><html><head></head><body><div id='target' style='opacity: 1; transform: translateX(0px);'></div></body></html>",
+    );
     let mut rt = JsRuntime::new(doc, 800.0, 600.0);
 
     let script = r#"
@@ -908,4 +910,34 @@ fn test_web_animations_api_complete() {
         if (!globalThis.promiseResolved) throw new Error("anim.finished Promise did not resolve with anim");
     "#;
     rt.execute_script(verify_promise).unwrap();
+}
+
+#[test]
+fn test_paused_animation_stops_raf_churn_and_observers_disconnect() {
+    let doc = parse_html("<html><body><div id='box'></div></body></html>");
+    let mut rt = JsRuntime::new(doc, 800.0, 600.0);
+
+    rt.execute_script(
+        r#"
+        var el = document.getElementById('box');
+        var anim = el.animate([{ opacity: 0 }, { opacity: 1 }], 1000);
+        anim.pause();
+
+        var moCalls = 0;
+        var mo = new MutationObserver(function() { moCalls++; });
+        mo.observe(el, { attributes: true });
+        mo.disconnect();
+        el.setAttribute('data-x', '1');
+        globalThis.__moCalls = moCalls;
+    "#,
+    )
+    .unwrap();
+
+    // First frame settles paused animation; it must NOT re-queue rAF indefinitely.
+    rt.run_animation_frame();
+    assert!(
+        !rt.has_pending_animation_frames(),
+        "paused WebAnimation must not keep scheduling rAF frames"
+    );
+    assert_eq!(rt.eval("globalThis.__moCalls").unwrap(), "0");
 }

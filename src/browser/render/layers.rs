@@ -1,7 +1,6 @@
 //! Layer tree management, tile rasterization, and damage invalidation.
 
 use mango_core::{Color, Rect};
-use mango_paint::DisplayList;
 
 use super::super::BrowserChrome;
 use crate::chrome_ui::*;
@@ -32,19 +31,27 @@ impl BrowserChrome {
         self.layer_tree.page_layer.scroll_offset = (0.0, self.scroll_y);
 
         if self.page_dirty || self.layer_tree.page_layer.display_list.is_empty() {
-            let page_raw = if !self.page_display_list.is_empty() {
-                self.page_display_list.clone()
-            } else if let Some(root) = &self.root_box {
-                let dl = mango_layout::display_list::build_display_list(root);
-                self.page_display_list = dl.clone();
-                dl
-            } else {
-                DisplayList::new()
-            };
+            if self.page_display_list.is_empty()
+                && let Some(root) = &self.root_box
+            {
+                mango_layout::display_list::build_display_list_with_scroll_into(
+                    root,
+                    0.0,
+                    0.0,
+                    &mut self.page_display_list,
+                );
+            }
 
-            let diff = self.layer_tree.page_layer.display_list.diff(&page_raw);
+            let diff = self
+                .layer_tree
+                .page_layer
+                .display_list
+                .diff(&self.page_display_list);
             if diff.has_changes() || self.layer_tree.page_layer.display_list.is_empty() {
-                self.layer_tree.page_layer.display_list = page_raw;
+                self.layer_tree
+                    .page_layer
+                    .display_list
+                    .clone_from(&self.page_display_list);
                 if let Some(damage) = diff.damage_rect() {
                     self.layer_tree.page_layer.invalidate_rect(damage);
                 } else {

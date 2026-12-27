@@ -157,11 +157,14 @@ impl HstsDirective {
         let mut preload = false;
         for part in value.split(';') {
             let part = part.trim();
-            if part.len() >= 8 && part[..8].eq_ignore_ascii_case("max-age=") {
+            if part.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("max-age=")) {
                 let rest = part[8..].trim().trim_matches('"');
                 // Take up to whitespace/comma.
                 let num_str = rest.split([' ', ',', ';']).next().unwrap_or("").trim();
-                max_age = Some(num_str.parse().unwrap_or(0));
+                // Ignore invalid non-numeric max-age instead of treating it as 0 (which deletes policy).
+                if let Ok(secs) = num_str.parse::<u64>() {
+                    max_age = Some(secs);
+                }
             } else if part.eq_ignore_ascii_case("includeSubDomains") {
                 include_subdomains = true;
             } else if part.eq_ignore_ascii_case("preload") {
@@ -236,7 +239,8 @@ impl HstsStore {
             }
         }
 
-        let expires = Instant::now() + Duration::from_secs(directive.max_age_secs);
+        let capped_secs = directive.max_age_secs.min(10 * 365 * 24 * 60 * 60);
+        let expires = Instant::now() + Duration::from_secs(capped_secs);
         self.entries.insert(host.clone(), (directive, expires));
         self.subdomains.insert(host, directive.include_subdomains);
     }

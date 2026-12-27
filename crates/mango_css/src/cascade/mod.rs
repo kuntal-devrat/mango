@@ -1,5 +1,6 @@
 //! CSS cascade resolution, user-agent stylesheet defaults, and priority sorting.
 
+pub mod ancestor_filter;
 pub(crate) mod hints;
 pub mod media;
 pub mod page_index;
@@ -11,6 +12,7 @@ pub mod user_agent;
 #[cfg(test)]
 mod tests;
 
+pub use ancestor_filter::AncestorFilter;
 pub use media::{
     ColorSchemePreference, ContrastPreference, HoverType, MediaEnvironment, PointerType,
     ReducedMotionPreference, current_document_base_dir, current_media_environment,
@@ -22,7 +24,8 @@ pub use media::{
 pub use page_index::PageStyleIndex;
 pub use resolver::{
     find_container_size_for_node, resolve_cascade, resolve_cascade_declarations,
-    resolve_cascade_with_index, resolve_cascade_with_shadow_and_part_index_details,
+    resolve_cascade_declarations_with_filter, resolve_cascade_with_index,
+    resolve_cascade_with_shadow_and_part_index_details,
     resolve_cascade_with_shadow_and_part_indexes_and_parent_details,
     resolve_cascade_with_shadow_and_part_indexes_details, resolve_cascade_with_shadow_index,
     resolve_cascade_with_shadow_index_details, resolve_pseudo_element_cascade,
@@ -33,6 +36,6 @@ pub use rule_index::{RuleIndex, extract_subject_keys_from_is_where};
 pub use types::{
     CascadePropertyMap, CascadedDeclarations, IndexedContainerRule, IndexedRule, KeySelector,
     MatchedDeclaration, Origin, PseudoRuleBucket, RegisteredKeyframes, RegisteredProperty,
-    compare_layer_paths,
+    bloom_mask_u64, compare_layer_paths,
 };
 pub use user_agent::user_agent_stylesheet;

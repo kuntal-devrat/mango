@@ -237,7 +237,18 @@ fn test_canvas_2d_precision() {
         img_data[i * 4] = 255; // Red
         img_data[i * 4 + 3] = 255;
     }
-    canvas.put_image_data_with_stride(&img_data, 8, 10, 10, 2, 2, 4, 4);
+    canvas.put_image_data_with_stride(
+        &img_data,
+        8,
+        10,
+        10,
+        mango_canvas::ImageDataRect {
+            x: 2,
+            y: 2,
+            width: 4,
+            height: 4,
+        },
+    );
     let output = canvas.get_image_data(0, 0, 64, 64);
     // At canvas (10+2, 10+2) = (12, 12), pixel must be red
     let pixel_idx = ((12 * 64 + 12) * 4) as usize;

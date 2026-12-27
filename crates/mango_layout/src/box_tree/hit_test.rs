@@ -59,12 +59,7 @@ fn is_point_inside_box_clip(b: &LayoutBox, point: Point) -> bool {
     if let Some(s) = &b.style {
         if *s.clip_path() != mango_css::values::ClipPath::None {
             let border_box = b.dimensions.border_box();
-            if !is_point_inside_clip_path(
-                s.clip_path(),
-                &border_box,
-                point.x,
-                point.y,
-            ) {
+            if !is_point_inside_clip_path(s.clip_path(), &border_box, point.x, point.y) {
                 return false;
             }
         }
@@ -138,12 +133,7 @@ fn point_hits_box(b: &LayoutBox, point: Point) -> bool {
         }
         if *s.clip_path() != mango_css::values::ClipPath::None {
             let border_box = b.dimensions.border_box();
-            if !is_point_inside_clip_path(
-                s.clip_path(),
-                &border_box,
-                point.x,
-                point.y,
-            ) {
+            if !is_point_inside_clip_path(s.clip_path(), &border_box, point.x, point.y) {
                 return false;
             }
         }
@@ -245,6 +235,8 @@ fn sorted_children_for_hit_test(parent: &LayoutBox) -> (&[usize], &[usize]) {
                     | mango_css::values::Display::InlineFlex
                     | mango_css::values::Display::Grid
                     | mango_css::values::Display::InlineGrid
+                    | mango_css::values::Display::GridLanes
+                    | mango_css::values::Display::InlineGridLanes
             )
         });
         let mut sorted: Vec<(usize, PaintLayer, i32)> = parent
@@ -413,27 +405,31 @@ impl LayoutBox {
             if point_hits_box(b, local_pt)
                 && let Some(ref tag) = b.tag_name
             {
-                let tag_lower = tag.to_ascii_lowercase();
-                if matches!(
-                    tag_lower.as_str(),
-                    "input" | "button" | "select" | "textarea" | "summary" | "label"
-                ) {
+                let canonical_tag = if tag.eq_ignore_ascii_case("input") {
+                    Some("input")
+                } else if tag.eq_ignore_ascii_case("button") {
+                    Some("button")
+                } else if tag.eq_ignore_ascii_case("select") {
+                    Some("select")
+                } else if tag.eq_ignore_ascii_case("textarea") {
+                    Some("textarea")
+                } else if tag.eq_ignore_ascii_case("summary") {
+                    Some("summary")
+                } else if tag.eq_ignore_ascii_case("label") {
+                    Some("label")
+                } else {
+                    None
+                };
+                if let Some(tag_lower) = canonical_tag {
+                    let default_type = if tag_lower == "input" {
+                        "text"
+                    } else {
+                        tag_lower
+                    };
                     let form_type = b
                         .get_attribute("type")
-                        .unwrap_or(if tag_lower == "button" {
-                            "button"
-                        } else if tag_lower == "select" {
-                            "select"
-                        } else if tag_lower == "textarea" {
-                            "textarea"
-                        } else if tag_lower == "summary" {
-                            "summary"
-                        } else if tag_lower == "label" {
-                            "label"
-                        } else {
-                            "text"
-                        })
-                        .to_ascii_lowercase();
+                        .map(|t| t.to_ascii_lowercase())
+                        .unwrap_or_else(|| default_type.to_string());
                     let click_offset_x = (local_pt.x - b.dimensions.content.x()).max(0.0);
                     let checked = if let Some(v) = b.get_attribute("data-mango-checked") {
                         v.eq_ignore_ascii_case("true") || v == "1"
@@ -442,7 +438,7 @@ impl LayoutBox {
                     };
                     return Some(FormControlHit {
                         node_id: b.node_id,
-                        tag_name: tag_lower,
+                        tag_name: tag_lower.to_string(),
                         form_type,
                         name: b.get_attribute("name").unwrap_or("").to_string(),
                         value: b

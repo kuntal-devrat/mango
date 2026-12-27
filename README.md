@@ -52,6 +52,7 @@ Mango is built from the ground up in memory-safe Rust with modular, zero-C++ eng
   * **Flexbox**: Multi-line wrapping (`wrap-reverse`, `align-content: stretch`), min-width auto intrinsic sizing, cross-axis distribution (**84.39% pass rate** on 570 WPT tests).
   * **Positioning & Stacking**: Sticky positioning with scroll containment (**100% pass rate**), relative table parts, CSS 2.1 Appendix E paint-order and negative z-index hit-testing, clip-path, border-radius corner clipping, and CSS `clip: rect(...)` (**98.76% pass rate** on 161 WPT tests).
   * **Cascade & Variables**: Full ancestor propagation with >256 custom properties, `:is()` and `:where()` specificity resolution (**100% pass rate** on 42 `css-cascade` tests).
+  * **CSS Color 4/5**: `color-mix()`, relative colors, `light-dark()`, `contrast-color()`, `lab()`/`lch()`/`oklab()`/`oklch()`/`color()`, wide-gamut render fallbacks, system colors, and CSSOM-canonical `<color>` parsing/serialization (**93.0% pass rate** on 383 `css-color` files).
 * **Responsive Architecture & Non-Blocking UI**:
   * Decoupled UI thread (windowing, smooth scrolling, omnibox, tab switching) with $<10$ms frame dispatch while long-running JavaScript or layout executes on dedicated worker threads.
 * **Memory-Bounded LRU Caches**:
@@ -138,12 +139,12 @@ expectations, test types and reporting are unchanged. Mango supplies a WebDriver
 endpoint (`headless --webdriver=PORT`) and direct-navigation executors because it
 does not yet support the multiple windows/iframes the stock executors need.
 
-Measured runs (2026-11-11, 4 processes, `--no-fail-on-unexpected`):
+Measured runs (2026-11-27, 4 processes, `--no-fail-on-unexpected`):
 
 | Suite | Files | Fully passing | Timeouts | Subtests | Subtest pass |
 |---|---:|---:|---:|---:|---:|
 | `dom/nodes` | 413 | 264 (63.9%) | 57 | 12,346 | 12,148 (98.4%) |
-| `css/css-color` | 383 | 258 (67.4%) | 1 | 12,750 | 5,153 (40.4%) |
+| `css/css-color` | 383 | 252 (65.8%) | 1 | 12,752 | 11,856 (93.0%) |
 
 A file counts as passing only when every subtest passes. `wptrunner` reports
 `OK` when the harness completes even if subtests fail, so `OK` alone is not a
@@ -164,8 +165,9 @@ Known failures to fix (from these runs):
   observers miss mutations; custom-element reactions also run out of order.
 - **Live collections** expose indices/length as own properties and the static
   `NodeList.length` getter can be tampered with.
-- **CSS Color 4**: relative color, `color-mix()`, `none`, powerless components,
-  and color-space conversion produce mostly failing computed values.
+- **CSS Color computed serialization**: powerless/`none` component propagation in
+  relative colors and CSSOM `calc()` canonicalization for relative-color channels
+  still diverge from Chromium; CSS color animation interpolation remains failing.
 - **Templates/stylesheets**: `adoptNode()` leaves template content in the old
   document, and inserted `<link>` stylesheets are not available synchronously.
 

@@ -202,6 +202,11 @@
             reset: function() {
                 var tag = (this.tagName || '').toLowerCase();
                 if (tag === 'form') {
+                    var rEvt = (typeof globalThis.Event === 'function')
+                        ? new globalThis.Event('reset', { bubbles: true, cancelable: true })
+                        : { type: 'reset', bubbles: true, cancelable: true, target: this };
+                    var notCanceled = this.dispatchEvent(rEvt);
+                    if (notCanceled === false || rEvt.defaultPrevented) return;
                     var elems = this.elements || [];
                     for (var i = 0; i < elems.length; i++) {
                         var el = elems[i];
@@ -222,7 +227,6 @@
                             }
                         }
                     }
-                    this.dispatchEvent({ type: 'reset', target: this });
                 }
             },
             get validity() { return this._computeValidity(); },
@@ -471,12 +475,41 @@
                 return raw;
             },
             set src(val) {
+                var prevRaw = this.getAttribute ? (this.getAttribute("src") || "") : "";
                 this.setAttribute("src", val);
                 var tag = (this.tagName || '').toLowerCase();
                 if (tag === 'iframe' || tag === 'object') {
+                    var base = (this.ownerDocument && this.ownerDocument.baseURI)
+                        || (typeof window !== 'undefined' && window.location && window.location.href ? window.location.href : 'about:blank');
+                    var newRegKey = String(val || '');
+                    try { if (newRegKey && !/^[a-zA-Z]+:/.test(newRegKey)) newRegKey = new URL(newRegKey, base).href; } catch(e) {}
+                    var prevOrg = (typeof globalThis._mangoOriginOfUrl === 'function') ? globalThis._mangoOriginOfUrl(prevRaw || base, base) : null;
+                    var newOrg = (typeof globalThis._mangoOriginOfUrl === 'function') ? globalThis._mangoOriginOfUrl(newRegKey, base) : null;
+                    var sameOrig = !!(prevOrg && newOrg && typeof globalThis._mangoOriginsEqual === 'function' && globalThis._mangoOriginsEqual(prevOrg, newOrg));
+                    if (sameOrig && this._lastSubframeHtml && typeof globalThis._mangoRegisterSubframeHtml === 'function') {
+                        globalThis._mangoRegisterSubframeHtml(newRegKey, this._lastSubframeHtml);
+                        if (typeof globalThis._mangoRegisterSubframePolicy === 'function') {
+                            globalThis._mangoRegisterSubframePolicy(newRegKey, this._lastSubframePolicy !== undefined ? this._lastSubframePolicy : null);
+                        }
+                    } else {
+                        this._lastSubframeHtml = null;
+                        this._lastSubframePolicy = null;
+                        if (newRegKey && typeof globalThis._mangoRegisterSubframePolicy === 'function') {
+                            globalThis._mangoRegisterSubframePolicy(newRegKey, null);
+                        }
+                        if (newRegKey && typeof globalThis._mangoRegisterSubframeHtml === 'function') {
+                            globalThis._mangoRegisterSubframeHtml(newRegKey, "<!doctype html><html><head></head><body></body></html>");
+                        }
+                        if (typeof globalThis._mangoMarkDomDirty === 'function') {
+                            globalThis._mangoMarkDomDirty();
+                        }
+                    }
                     this._contentDocument = null;
-                    if (typeof _triggerFrameLoad === 'function') _triggerFrameLoad(this);
-                    else if (typeof globalThis._triggerFrameLoad === 'function') globalThis._triggerFrameLoad(this);
+                    var self = this;
+                    setTimeout(function() {
+                        if (typeof _triggerFrameLoad === 'function') _triggerFrameLoad(self);
+                        else if (typeof globalThis._triggerFrameLoad === 'function') globalThis._triggerFrameLoad(self);
+                    }, 0);
                 }
             },
             get currentSrc() { return this.src; },
@@ -573,7 +606,16 @@
                 return "maybe";
             },
             get srcdoc() { return this.getAttribute("srcdoc") || ""; },
-            set srcdoc(val) { this.setAttribute("srcdoc", val); },
+            set srcdoc(val) {
+                var s = String(val);
+                this.setAttribute("srcdoc", s);
+                this._contentDocument = null;
+                var self = this;
+                if (self.isConnected && typeof _triggerFrameLoad === 'function') {
+                    var defer = (typeof queueMicrotask === 'function') ? queueMicrotask : function(cb) { setTimeout(cb, 0); };
+                    defer(function() { _triggerFrameLoad(self); });
+                }
+            },
             get width() {
                 var tag = (this.tagName || '').toLowerCase();
                 if (tag === 'canvas') {
@@ -622,30 +664,6 @@
                     this.setAttribute("height", val);
                 }
             },
-            get sandbox() {
-                var self = this;
-                return {
-                    get value() { return self.getAttribute("sandbox") || ""; },
-                    set value(v) { self.setAttribute("sandbox", v); },
-                    contains: function(token) {
-                        var tokens = (self.getAttribute("sandbox") || "").split(/\s+/);
-                        return tokens.indexOf(token) !== -1;
-                    },
-                    add: function(token) {
-                        var tokens = (self.getAttribute("sandbox") || "").split(/\s+/).filter(Boolean);
-                        if (tokens.indexOf(token) === -1) {
-                            tokens.push(token);
-                            self.setAttribute("sandbox", tokens.join(" "));
-                        }
-                    },
-                    remove: function(token) {
-                        var tokens = (self.getAttribute("sandbox") || "").split(/\s+/).filter(function(t) { return t !== token && t.length > 0; });
-                        self.setAttribute("sandbox", tokens.join(" "));
-                    },
-                    toString: function() { return self.getAttribute("sandbox") || ""; }
-                };
-            },
-            set sandbox(val) { this.setAttribute("sandbox", val); },
             // contenteditable & draggable surface (Section 8.3)
             get contentEditable() {
                 var v = this.getAttribute('contenteditable');

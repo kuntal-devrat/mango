@@ -1,19 +1,20 @@
 use mango_core::{EdgeSizes, Point};
 use mango_css::values::{BoxSizing, Display, GridTrackSize, Length, Position};
 
-use crate::block_flow::layout_positioned_children;
 use crate::box_tree::LayoutBox;
 use crate::dimensions::Dimensions;
 use crate::float::FloatContext;
 
-use super::item::{format_grid_item, position_grid_items_in_cells};
+use super::item::{format_grid_item_with_gaps, position_grid_items_in_cells};
+use super::lanes::{inhibits_subgrid, layout_column_grid_lanes};
 use super::placement::place_grid_items;
+use super::sizing::measure_grid_intrinsic_widths;
 use super::tracks::{
     expand_column_templates, expand_row_templates, resolve_column_widths_and_offsets,
     resolve_row_heights_and_offsets,
 };
 
-/// Executes CSS Grid layout on a grid container box.
+/// Executes CSS Grid or Grid-Lanes layout on a container box.
 pub fn layout_grid(
     container: &mut LayoutBox,
     containing_block: &Dimensions,
@@ -32,6 +33,27 @@ pub fn layout_grid_internal(
     float_ctx: &mut FloatContext,
     parent_subgrid_cols: Option<&[f32]>,
     parent_subgrid_rows: Option<&[f32]>,
+) {
+    layout_grid_with_subgrid(
+        container,
+        containing_block,
+        float_ctx,
+        parent_subgrid_cols,
+        parent_subgrid_rows,
+        None,
+        None,
+    );
+}
+
+/// Executes internal CSS Grid or column Grid-Lanes layout with inherited subgrid tracks and gaps.
+pub(crate) fn layout_grid_with_subgrid(
+    container: &mut LayoutBox,
+    containing_block: &Dimensions,
+    _float_ctx: &mut FloatContext,
+    parent_subgrid_cols: Option<&[f32]>,
+    parent_subgrid_rows: Option<&[f32]>,
+    parent_subgrid_col_gap: Option<f32>,
+    parent_subgrid_row_gap: Option<f32>,
 ) {
     let container_width = containing_block.content.width();
     let container_height = if containing_block.content.height() > 0.0 {
@@ -140,7 +162,17 @@ pub fn layout_grid_internal(
         if is_margin_right_auto {
             margin_right = 0.0;
         }
-        (container_width - total_non_content_h - margin_left - margin_right).max(0.0)
+        let avail = (container_width - total_non_content_h - margin_left - margin_right).max(0.0);
+        if matches!(
+            style.display,
+            Display::InlineGrid | Display::InlineGridLanes
+        ) && parent_subgrid_cols.is_none()
+        {
+            let (min_w, max_w) = measure_grid_intrinsic_widths(container, font_size);
+            max_w.min(avail).max(min_w)
+        } else {
+            avail
+        }
     } else {
         let raw_w = style.width.to_px_with_viewport(
             font_size,
@@ -164,7 +196,13 @@ pub fn layout_grid_internal(
             margin_left = underflow.max(0.0);
         } else if is_margin_right_auto {
             margin_right = underflow.max(0.0);
-        } else {
+        } else if !is_pos
+            && style.float == mango_css::values::Float::None
+            && !matches!(
+                style.display,
+                Display::InlineGrid | Display::InlineGridLanes
+            )
+        {
             margin_right += underflow;
         }
 
@@ -279,19 +317,74 @@ pub fn layout_grid_internal(
         return;
     }
 
-    // 2. Resolve gaps
-    let col_gap = style.column_gap().to_px_with_viewport(
-        font_size,
-        root_font_size,
-        content_width,
-        container_height,
-    );
-    let row_gap = style.row_gap().to_px_with_viewport(
-        font_size,
-        root_font_size,
-        content_width,
-        container_height,
-    );
+    // 2. Resolve gaps (subgridded axis inherits parent gap)
+    let is_subgrid_cols = parent_subgrid_cols.is_some()
+        && style
+            .grid_template_columns()
+            .iter()
+            .any(|t| matches!(t, GridTrackSize::Subgrid));
+    let is_subgrid_rows = parent_subgrid_rows.is_some()
+        && style
+            .grid_template_rows()
+            .iter()
+            .any(|t| matches!(t, GridTrackSize::Subgrid));
+
+    let own_col_gap = if is_subgrid_cols && !style.has_explicit_column_gap() {
+        parent_subgrid_col_gap.unwrap_or(0.0)
+    } else {
+        style.column_gap().to_px_with_viewport(
+            font_size,
+            root_font_size,
+            content_width,
+            container_height,
+        )
+    };
+    let own_row_gap = if is_subgrid_rows && !style.has_explicit_row_gap() {
+        parent_subgrid_row_gap.unwrap_or(0.0)
+    } else {
+        style.row_gap().to_px_with_viewport(
+            font_size,
+            root_font_size,
+            content_width,
+            container_height,
+        )
+    };
+    let adjust_subgrid_tracks =
+        |tracks: &[f32], parent_gap: Option<f32>, sub_gap: f32| -> Vec<f32> {
+            let Some(p_gap) = parent_gap else {
+                return tracks.to_vec();
+            };
+            let n = tracks.len();
+            if n < 2 || (sub_gap - p_gap).abs() < 1e-4 {
+                return tracks.to_vec();
+            }
+            // CSS Grid Level 2 §2.4: gutter difference between subgrid and parent distributes
+            // `(sub_gap - parent_gap) / 2` onto each track edge bordering a subgridded gutter.
+            let half = (sub_gap - p_gap) * 0.5;
+            tracks
+                .iter()
+                .enumerate()
+                .map(|(i, &w)| {
+                    let mut adj = w;
+                    if i > 0 {
+                        adj -= half;
+                    }
+                    if i + 1 < n {
+                        adj -= half;
+                    }
+                    adj.max(0.0)
+                })
+                .collect()
+        };
+    let adjusted_subgrid_cols = parent_subgrid_cols
+        .map(|tr| adjust_subgrid_tracks(tr, parent_subgrid_col_gap, own_col_gap));
+    let adjusted_subgrid_rows = parent_subgrid_rows
+        .map(|tr| adjust_subgrid_tracks(tr, parent_subgrid_row_gap, own_row_gap));
+    let eff_subgrid_cols = adjusted_subgrid_cols.as_deref();
+    let eff_subgrid_rows = adjusted_subgrid_rows.as_deref();
+
+    let col_gap = own_col_gap;
+    let row_gap = own_row_gap;
 
     // 3. Filter in-flow children and sort by order (CSS Grid §4.1)
     let mut in_flow_indices = Vec::new();
@@ -318,7 +411,7 @@ pub fn layout_grid_internal(
             .unwrap_or(0)
     });
 
-    // 4. Resolve column track templates
+    // 4. Dispatch column-axis grid-lanes if applicable
     let area_cols = style
         .grid_template_areas()
         .iter()
@@ -326,9 +419,90 @@ pub fn layout_grid_internal(
         .max()
         .unwrap_or(0);
 
+    let is_percent_indefinite =
+        matches!(style.height, Length::Percent(_)) && containing_block.content.height() <= 0.0;
+    let is_height_content = matches!(
+        style.height,
+        Length::Auto
+            | Length::MinContent
+            | Length::MaxContent
+            | Length::FitContent
+            | Length::Content
+    );
+    let definite_h = if is_pos_stretched_h {
+        pre_resolved_h
+    } else if !is_height_content && !is_percent_indefinite {
+        let raw_h = style.height.to_px_with_viewport(
+            font_size,
+            root_font_size,
+            container_height,
+            container_height,
+        );
+        let h = if style.box_sizing == BoxSizing::BorderBox {
+            (raw_h - pad_top - pad_bottom - border_top - border_bottom).max(0.0)
+        } else {
+            raw_h
+        };
+        Some(h)
+    } else {
+        None
+    };
+
+    let raw_min_h = style.min_height.to_px_with_viewport(
+        font_size,
+        root_font_size,
+        container_height,
+        container_height,
+    );
+    let min_h = if style.box_sizing == BoxSizing::BorderBox {
+        (raw_min_h - pad_top - pad_bottom - border_top - border_bottom).max(0.0)
+    } else {
+        raw_min_h
+    };
+    let max_h = if style.max_height != Length::Auto {
+        let raw_max = style.max_height.to_px_with_viewport(
+            font_size,
+            root_font_size,
+            container_height,
+            container_height,
+        );
+        if style.box_sizing == BoxSizing::BorderBox {
+            (raw_max - pad_top - pad_bottom - border_top - border_bottom).max(0.0)
+        } else {
+            raw_max
+        }
+    } else {
+        f32::INFINITY
+    };
+
+    if matches!(style.display, Display::GridLanes | Display::InlineGridLanes)
+        && (!style.grid_template_columns().is_empty() || style.grid_template_rows().is_empty())
+    {
+        layout_column_grid_lanes(
+            container,
+            containing_block,
+            &style,
+            &in_flow_indices,
+            area_cols,
+            content_width,
+            container_height,
+            container_x,
+            container_y,
+            font_size,
+            root_font_size,
+            col_gap,
+            row_gap,
+            definite_h,
+            min_h,
+            max_h,
+            is_pos_stretched_h,
+        );
+        return;
+    }
+
     let mut template_cols = expand_column_templates(
         style.grid_template_columns(),
-        parent_subgrid_cols,
+        eff_subgrid_cols,
         content_width,
         container_height,
         font_size,
@@ -339,15 +513,10 @@ pub fn layout_grid_internal(
     );
 
     let area_rows = style.grid_template_areas().len();
-    let is_subgrid_rows = parent_subgrid_rows.is_some()
-        && style
-            .grid_template_rows()
-            .iter()
-            .any(|t| matches!(t, GridTrackSize::Subgrid));
 
     let mut template_rows = expand_row_templates(
         style.grid_template_rows(),
-        parent_subgrid_rows,
+        eff_subgrid_rows,
         content_width,
         container_height,
         font_size,
@@ -422,53 +591,50 @@ pub fn layout_grid_internal(
     // Parallel formatting pass for independent grid cells using Rayon
     if placed_items.len() >= 2 {
         use rayon::prelude::*;
-        container
+        let ctx = crate::ParallelLayoutContext::capture(false);
+        let anchors: Vec<Vec<(String, mango_core::Rect)>> = container
             .children
             .par_iter_mut()
             .enumerate()
-            .for_each(|(idx, child)| {
-                if let Some((span_w, tracks)) = item_spans_map.get(&idx) {
-                    format_grid_item(child, *span_w, container_height, Some(tracks), None);
-                }
-            });
+            .map(|(idx, child)| {
+                ctx.run(|| {
+                    if let Some((span_w, tracks)) = item_spans_map.get(&idx) {
+                        let allow = child.style.as_deref().is_none_or(|s| !inhibits_subgrid(s));
+                        format_grid_item_with_gaps(
+                            child,
+                            *span_w,
+                            container_height,
+                            if allow { Some(tracks) } else { None },
+                            None,
+                            if allow { Some(col_gap) } else { None },
+                            None,
+                        );
+                    }
+                })
+                .1
+            })
+            .collect();
+        for batch in anchors {
+            crate::block_flow::anchor::extend_anchors(batch);
+        }
     } else {
         for (idx, (span_w, tracks)) in &item_spans_map {
             if let Some(child) = container.children.get_mut(*idx) {
-                format_grid_item(child, *span_w, container_height, Some(tracks), None);
+                let allow = child.style.as_deref().is_none_or(|s| !inhibits_subgrid(s));
+                format_grid_item_with_gaps(
+                    child,
+                    *span_w,
+                    container_height,
+                    if allow { Some(tracks) } else { None },
+                    None,
+                    if allow { Some(col_gap) } else { None },
+                    None,
+                );
             }
         }
     }
 
     // 7. Resolve row heights and offsets
-    let is_percent_indefinite =
-        matches!(style.height, Length::Percent(_)) && containing_block.content.height() <= 0.0;
-    let is_height_content = matches!(
-        style.height,
-        Length::Auto
-            | Length::MinContent
-            | Length::MaxContent
-            | Length::FitContent
-            | Length::Content
-    );
-    let definite_h = if is_pos_stretched_h {
-        pre_resolved_h
-    } else if !is_height_content && !is_percent_indefinite {
-        let raw_h = style.height.to_px_with_viewport(
-            font_size,
-            root_font_size,
-            container_height,
-            container_height,
-        );
-        let h = if style.box_sizing == BoxSizing::BorderBox {
-            (raw_h - pad_top - pad_bottom - border_top - border_bottom).max(0.0)
-        } else {
-            raw_h
-        };
-        Some(h)
-    } else {
-        None
-    };
-
     let (row_heights, row_y_offsets) = resolve_row_heights_and_offsets(
         &template_rows,
         &placed_items,
@@ -488,7 +654,13 @@ pub fn layout_grid_internal(
                 .style
                 .as_ref()
                 .map(|s| {
-                    (s.display == Display::Grid || s.display == Display::InlineGrid)
+                    matches!(
+                        s.display,
+                        Display::Grid
+                            | Display::InlineGrid
+                            | Display::GridLanes
+                            | Display::InlineGridLanes
+                    ) && !inhibits_subgrid(s)
                         && s.grid_template_rows()
                             .iter()
                             .any(|t| matches!(t, GridTrackSize::Subgrid))
@@ -506,12 +678,14 @@ pub fn layout_grid_internal(
                     .get(&item.child_idx)
                     .map(|(w, _)| *w)
                     .unwrap_or(0.0);
-                format_grid_item(
+                format_grid_item_with_gaps(
                     child,
                     span_w,
                     container_height,
                     col_tracks_opt,
                     Some(&sub_rows),
+                    Some(col_gap),
+                    Some(row_gap),
                 );
             }
         }
@@ -541,33 +715,6 @@ pub fn layout_grid_internal(
             row_heights.iter().sum::<f32>() + (num_rows.saturating_sub(1) as f32) * row_gap;
         container.dimensions.content.size.height = total_grid_h.max(0.0);
     }
-
-    let raw_min_h = style.min_height.to_px_with_viewport(
-        font_size,
-        root_font_size,
-        container_height,
-        container_height,
-    );
-    let min_h = if style.box_sizing == BoxSizing::BorderBox {
-        (raw_min_h - pad_top - pad_bottom - border_top - border_bottom).max(0.0)
-    } else {
-        raw_min_h
-    };
-    let max_h = if style.max_height != Length::Auto {
-        let raw_max = style.max_height.to_px_with_viewport(
-            font_size,
-            root_font_size,
-            container_height,
-            container_height,
-        );
-        if style.box_sizing == BoxSizing::BorderBox {
-            (raw_max - pad_top - pad_bottom - border_top - border_bottom).max(0.0)
-        } else {
-            raw_max
-        }
-    } else {
-        f32::INFINITY
-    };
     container.dimensions.content.size.height = container
         .dimensions
         .content
@@ -576,13 +723,74 @@ pub fn layout_grid_internal(
         .max(min_h)
         .min(max_h);
 
+    let format_tracks = |tracks: &[f32]| -> String {
+        if tracks.is_empty() {
+            "none".to_string()
+        } else {
+            tracks
+                .iter()
+                .map(|w| {
+                    let rounded = (w * 1000.0).round() / 1000.0;
+                    if (rounded - rounded.round()).abs() < 1e-4 {
+                        format!("{:.0}px", rounded.round())
+                    } else {
+                        format!("{rounded}px")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+    };
+    container.resolved_grid_tracks =
+        Some((format_tracks(&col_widths), format_tracks(&row_heights)));
+
     let container_dims = container.dimensions;
+    let grid_bottom_y = container_y + container_dims.content.size.height;
+    let grid_left_x = container_x;
+    let grid_right_x = container_x + container_dims.content.size.width;
+    let is_grid_rtl = style.direction == mango_css::values::Direction::Rtl;
     for child in &mut container.children {
-        if child.style.as_ref().map(|s| s.position) == Some(mango_css::values::Position::Relative) {
+        let pos = child
+            .style
+            .as_ref()
+            .map(|s| s.position)
+            .unwrap_or(Position::Static);
+        if pos == Position::Relative {
             crate::block_flow::apply_relative_offset(child, &container_dims);
+        } else if pos == Position::Absolute {
+            let static_x = if is_grid_rtl {
+                grid_right_x
+            } else {
+                grid_left_x
+            };
+            child.dimensions.content.origin = Point::new(static_x, grid_bottom_y);
+            child.static_position = Some(Point::new(static_x, grid_bottom_y));
+            child.is_static_bottom_anchored = is_grid_rtl;
         }
     }
 
-    // 10. Position out-of-flow children
-    layout_positioned_children(container, float_ctx);
+    // 10. Position out-of-flow children (grid container is a BFC, so float_ctx starts fresh)
+    let mut grid_float_ctx = FloatContext::new();
+    let cb_for_pos = if style.position != Position::Static
+        || !style.transform().is_identity()
+        || !style.filter().is_empty()
+        || !style.backdrop_filter().is_empty()
+        || matches!(
+            style.contain(),
+            mango_css::values::Contain::Paint
+                | mango_css::values::Contain::Strict
+                | mango_css::values::Contain::Layout
+                | mango_css::values::Contain::Content
+        )
+        || style.will_change()
+    {
+        container_dims
+    } else {
+        *containing_block
+    };
+    crate::block_flow::positioned::layout_positioned_children_with_cb(
+        container,
+        &cb_for_pos,
+        &mut grid_float_ctx,
+    );
 }

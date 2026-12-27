@@ -79,6 +79,9 @@ def update_properties():
 
 class MangoBrowser(WebDriverBrowser):
     def __init__(self, logger, binary, binary_args=None, headless=None, **kwargs):
+        # Set before WebDriverBrowser.__init__ so a failed start still leaves a
+        # well-defined attribute behind.
+        self.mango_binary_args = binary_args or []
         self.binary_args = binary_args or []
         super().__init__(
             logger,
@@ -91,14 +94,20 @@ class MangoBrowser(WebDriverBrowser):
         )
 
     def make_command(self):
-        return [self.webdriver_binary, f"--webdriver={self.port}"] + self.binary_args
+        return [self.webdriver_binary, f"--webdriver={self.port}"] + self.mango_binary_args
 
 
 class MangoProtocol(WebDriverProtocol):
-    """The in-process driver is always alive; avoid concurrent liveness probes."""
+    """WebDriver protocol tweaks for Mango's in-process driver.
+
+    Liveness is answered from the spawned process, not hardcoded to True: a
+    page that exhausts the V8 heap aborts the browser process, and reporting it
+    dead lets wptrunner restart the browser for the next test instead of
+    failing every later test in the session.
+    """
 
     def is_alive(self):
-        return True
+        return self.browser.is_alive()
 
     def after_connect(self):
         # The executors navigate directly to the test document, so the
@@ -124,9 +133,96 @@ class MangoTestharnessExecutor(TestharnessExecutor):
         cmd_id = item.get("id")
         action = item.get("action")
         params = item.get("params") or {}
+        action_result = None
 
         try:
-            if action == "click":
+            if action == "get_computed_role" or action == "get_computed_label":
+                selectors = params.get("selectors") or []
+                is_role = (action == "get_computed_role")
+                a11y_script = """
+                    return (function() {
+                        let selectors = %s;
+                        let isRole = %s;
+                        let el = null;
+                        for (let sel of selectors) {
+                            el = (el ? el.querySelector(sel) : document.querySelector(sel)) || el;
+                        }
+                        if (!el) return null;
+                        const VALID_ROLES = new Set([
+                            'alert','alertdialog','application','article','banner','blockquote','button',
+                            'caption','cell','checkbox','code','columnheader','combobox','complementary',
+                            'contentinfo','definition','deletion','dialog','directory','document','emphasis',
+                            'feed','figure','form','generic','grid','gridcell','group','heading','img',
+                            'image','insertion','link','list','listbox','listitem','log','main','mark',
+                            'marquee','math','menu','menubar','menuitem','menuitemcheckbox','menuitemradio',
+                            'meter','navigation','none','note','option','paragraph','presentation',
+                            'progressbar','radio','radiogroup','region','row','rowgroup','rowheader',
+                            'scrollbar','search','searchbox','separator','slider','spinbutton','status',
+                            'strong','subscript','superscript','switch','tab','table','tablist','tabpanel',
+                            'term','textbox','time','timer','toolbar','tooltip','tree','treegrid','treeitem'
+                        ]);
+                        const ROLE_ALIASES = { 'directory': 'list', 'img': 'image' };
+                        function resolveExplicitRole(node) {
+                            let raw = node.getAttribute ? node.getAttribute('role') : null;
+                            if (!raw && node._internalsAria && node._internalsAria.role !== undefined) {
+                                raw = node._internalsAria.role;
+                            }
+                            if (!raw || typeof raw !== 'string') return null;
+                            for (let tok of raw.trim().split(/\\s+/)) {
+                                let r = tok.toLowerCase();
+                                if (VALID_ROLES.has(r)) {
+                                    return ROLE_ALIASES[r] || r;
+                                }
+                            }
+                            return null;
+                        }
+                        if (isRole) {
+                            let explicit = resolveExplicitRole(el);
+                            if (explicit) return explicit;
+                            let tag = (el.tagName || '').toLowerCase();
+                            if (tag === 'header' || tag === 'footer') {
+                                let p = el.parentElement;
+                                while (p && p.nodeType === 1) {
+                                    let pt = (p.tagName || '').toLowerCase();
+                                    if (pt === 'article' || pt === 'aside' || pt === 'main' || pt === 'nav' || pt === 'section') {
+                                        return tag === 'header' ? 'sectionheader' : 'sectionfooter';
+                                    }
+                                    p = p.parentElement;
+                                }
+                                return tag === 'header' ? 'banner' : 'contentinfo';
+                            }
+                            let map = {
+                                'button': 'button', 'main': 'main', 'nav': 'navigation',
+                                'aside': 'complementary', 'article': 'article', 'table': 'table',
+                                'tr': 'row', 'td': 'cell', 'th': 'columnheader',
+                                'ul': 'list', 'ol': 'list', 'li': 'listitem',
+                                'a': (el.hasAttribute && el.hasAttribute('href')) ? 'link' : 'generic',
+                                'h1': 'heading', 'h2': 'heading', 'h3': 'heading',
+                                'h4': 'heading', 'h5': 'heading', 'h6': 'heading',
+                                'img': (el.getAttribute && el.getAttribute('alt') === '') ? 'presentation' : 'image',
+                                'dialog': 'dialog', 'select': 'combobox', 'textarea': 'textbox',
+                                'progress': 'progressbar', 'meter': 'meter', 'hr': 'separator'
+                            };
+                            if (tag === 'input') {
+                                let t = (el.getAttribute && el.getAttribute('type') || 'text').toLowerCase();
+                                if (t === 'checkbox') return 'checkbox';
+                                if (t === 'radio') return 'radio';
+                                if (t === 'button' || t === 'submit' || t === 'reset' || t === 'image') return 'button';
+                                if (t === 'range') return 'slider';
+                                if (t === 'number') return 'spinbutton';
+                                if (t === 'search') return 'searchbox';
+                                return 'textbox';
+                            }
+                            return map[tag] || 'generic';
+                        } else {
+                            let ariaLabel = (el.getAttribute && el.getAttribute('aria-label')) || (el._internalsAria && el._internalsAria.ariaLabel);
+                            if (ariaLabel && typeof ariaLabel === 'string') return ariaLabel.trim();
+                            return (el.textContent || '').trim();
+                        }
+                    })()
+                """ % (json.dumps(selectors), "true" if is_role else "false")
+                action_result = self.protocol.webdriver.execute_script(a11y_script)
+            elif action == "click":
                 selectors = params.get("selectors") or []
                 click_script = """
                     (function() {
@@ -136,8 +232,23 @@ class MangoTestharnessExecutor(TestharnessExecutor):
                             el = (el ? el.querySelector(sel) : document.querySelector(sel)) || el;
                         }
                         if (el) {
-                            if (typeof el.click === 'function') el.click();
-                            el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+                            let rect = (el.getBoundingClientRect && el.getBoundingClientRect()) || { left: 0, top: 0, width: 10, height: 10 };
+                            let clientX = rect.left + rect.width / 2;
+                            let clientY = rect.top + rect.height / 2;
+                            let dispatch = function(type, ctor) {
+                                let evt = new ctor(type, { bubbles: true, cancelable: true, composed: true, view: window, clientX: clientX, clientY: clientY, detail: type === 'click' ? 1 : 0 });
+                                evt._isTrusted = true;
+                                if (typeof globalThis._dispatchDOMEvent === 'function') {
+                                    globalThis._dispatchDOMEvent(el, evt);
+                                } else {
+                                    el.dispatchEvent(evt);
+                                }
+                            };
+                            if (typeof globalThis.PointerEvent === 'function') dispatch('pointerdown', PointerEvent);
+                            dispatch('mousedown', MouseEvent);
+                            if (typeof globalThis.PointerEvent === 'function') dispatch('pointerup', PointerEvent);
+                            dispatch('mouseup', MouseEvent);
+                            dispatch('click', MouseEvent);
                         }
                     })()
                 """ % json.dumps(selectors)
@@ -170,53 +281,177 @@ class MangoTestharnessExecutor(TestharnessExecutor):
                         for (let source of actionList) {
                             let type = source.type;
                             let subActions = source.actions || [];
+                            let resolveOrigin = function(origin) {
+                                if (origin && typeof origin === 'object' && Array.isArray(origin.selectors)) {
+                                    let el = null;
+                                    for (let sel of origin.selectors) {
+                                        el = (el ? el.querySelector(sel) : document.querySelector(sel)) || el;
+                                    }
+                                    return el;
+                                }
+                                return null;
+                            };
+                            let resolveCoords = function(act) {
+                                let originEl = resolveOrigin(act.origin);
+                                if (originEl && typeof originEl.getBoundingClientRect === 'function') {
+                                    let rect = originEl.getBoundingClientRect();
+                                    let cx = rect.left + rect.width / 2 + (act.x || 0);
+                                    let cy = rect.top + rect.height / 2 + (act.y || 0);
+                                    return { x: cx, y: cy, originEl: originEl };
+                                }
+                                return { x: act.x || 0, y: act.y || 0, originEl: null };
+                            };
                             if (type === 'wheel') {
                                 for (let act of subActions) {
                                     if (act.type === 'scroll') {
-                                        let target = document.elementFromPoint(act.x || 0, act.y || 0) || document;
+                                        let coords = resolveCoords(act);
+                                        let target = document.elementFromPoint(coords.x, coords.y) || coords.originEl || document.scrollingElement || document;
                                         let evt = new WheelEvent('wheel', {
                                             bubbles: true,
                                             cancelable: true,
                                             view: window,
-                                            clientX: act.x || 0,
-                                            clientY: act.y || 0,
+                                            clientX: coords.x,
+                                            clientY: coords.y,
                                             deltaX: act.deltaX || 0,
                                             deltaY: act.deltaY || 0
                                         });
-                                        target.dispatchEvent(evt);
+                                        evt._isTrusted = true;
+                                        let notCanceled = target.dispatchEvent(evt);
                                         try {
                                             let mw = new UIEvent('mousewheel', {
                                                 bubbles: true,
                                                 cancelable: true,
                                                 view: window
                                             });
+                                            mw._isTrusted = true;
                                             mw.wheelDelta = -(act.deltaY || 0);
                                             mw.wheelDeltaX = -(act.deltaX || 0);
                                             mw.wheelDeltaY = -(act.deltaY || 0);
-                                            target.dispatchEvent(mw);
+                                            if (!target.dispatchEvent(mw)) notCanceled = false;
                                         } catch(e) {}
+                                        if (notCanceled) {
+                                            let dx = act.deltaX || 0;
+                                            let dy = act.deltaY || 0;
+                                            let scroller = target;
+                                            while (scroller && scroller.nodeType === 1 && (dx !== 0 || dy !== 0)) {
+                                                if (scroller === document.scrollingElement || scroller === document.documentElement) break;
+                                                let cs = typeof getComputedStyle === 'function' ? getComputedStyle(scroller) : null;
+                                                let canY = dy !== 0 && cs && (cs.overflowY === 'auto' || cs.overflowY === 'scroll') && scroller.scrollHeight > scroller.clientHeight;
+                                                let canX = dx !== 0 && cs && (cs.overflowX === 'auto' || cs.overflowX === 'scroll') && scroller.scrollWidth > scroller.clientWidth;
+                                                if (canY || canX) {
+                                                    let beforeY = scroller.scrollTop;
+                                                    let beforeX = scroller.scrollLeft;
+                                                    if (canY) scroller.scrollTop = beforeY + dy;
+                                                    if (canX) scroller.scrollLeft = beforeX + dx;
+                                                    let consumedY = scroller.scrollTop - beforeY;
+                                                    let consumedX = scroller.scrollLeft - beforeX;
+                                                    dy -= consumedY;
+                                                    dx -= consumedX;
+                                                }
+                                                scroller = scroller.parentElement;
+                                            }
+                                            if (dx !== 0 || dy !== 0) {
+                                                if (typeof window.scrollBy === 'function') {
+                                                    window.scrollBy(dx, dy);
+                                                } else {
+                                                    let rootScroller = document.scrollingElement || document.documentElement || document.body;
+                                                    if (rootScroller) {
+                                                        if (dy !== 0) rootScroller.scrollTop += dy;
+                                                        if (dx !== 0) rootScroller.scrollLeft += dx;
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             } else if (type === 'touch') {
                                 for (let act of subActions) {
-                                    let target = document.elementFromPoint(act.x || 0, act.y || 0) || document.body || document;
+                                    let coords = resolveCoords(act);
+                                    let target = document.elementFromPoint(coords.x, coords.y) || coords.originEl || document.body || document;
                                     let evtName = act.type === 'pointerDown' ? 'touchstart' : (act.type === 'pointerMove' ? 'touchmove' : 'touchend');
                                     try {
-                                        let touchEvt = new UIEvent(evtName, { bubbles: true, cancelable: true, view: window });
+                                        let touchEvt = new TouchEvent(evtName, { bubbles: true, cancelable: true, composed: true, view: window });
+                                        touchEvt._isTrusted = true;
                                         target.dispatchEvent(touchEvt);
                                     } catch(e) {}
                                 }
                             } else if (type === 'pointer') {
+                                let isTouchPtr = !!(source.parameters && source.parameters.pointerType === 'touch');
+                                let touchDown = false;
+                                let lastX = 0, lastY = 0, lastOriginEl = null;
                                 for (let act of subActions) {
-                                    let target = document.elementFromPoint(act.x || 0, act.y || 0) || document.body;
+                                    let hasOrigin = act.origin && typeof act.origin === 'object';
+                                    let coords = (act.type === 'pointerMove' || hasOrigin) ? resolveCoords(act) : { x: lastX, y: lastY, originEl: lastOriginEl };
+                                    lastX = coords.x;
+                                    lastY = coords.y;
+                                    if (coords.originEl) lastOriginEl = coords.originEl;
+                                    let target = document.elementFromPoint(coords.x, coords.y) || coords.originEl || document.body;
                                     if (!target) target = document;
-                                    if (act.type === 'pointerDown') {
-                                        target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: act.x || 0, clientY: act.y || 0 }));
-                                        target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: act.x || 0, clientY: act.y || 0 }));
+                                    if (act.type === 'pointerMove') {
+                                        globalThis._lastPointerPos = { x: coords.x, y: coords.y };
+                                        if (typeof globalThis._setHoverState === 'function' && !isTouchPtr) {
+                                            let hoverTarget = coords.originEl && (!target || target === document || target === document.body) ? coords.originEl : target;
+                                            if (hoverTarget && hoverTarget._nodeId !== undefined) {
+                                                globalThis._setHoverState(hoverTarget._nodeId, true);
+                                            }
+                                        }
+                                        if (isTouchPtr && touchDown) {
+                                            let te = new TouchEvent('touchmove', { bubbles: true, cancelable: true, composed: true, view: window });
+                                            te._isTrusted = true;
+                                            target.dispatchEvent(te);
+                                        }
+                                        target.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, pointerId: 1, pointerType: isTouchPtr ? 'touch' : 'mouse', clientX: coords.x, clientY: coords.y }));
+                                        if (!isTouchPtr) target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: coords.x, clientY: coords.y }));
+                                    } else if (act.type === 'pointerDown') {
+                                        if (isTouchPtr) {
+                                            touchDown = true;
+                                            let te = new TouchEvent('touchstart', { bubbles: true, cancelable: true, composed: true, view: window });
+                                            te._isTrusted = true;
+                                            target.dispatchEvent(te);
+                                        }
+                                        target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 1, pointerType: isTouchPtr ? 'touch' : 'mouse', clientX: coords.x, clientY: coords.y }));
+                                        let mdEvt = new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: coords.x, clientY: coords.y });
+                                        mdEvt._isTrusted = true;
+                                        let mdNotCanceled = target.dispatchEvent(mdEvt);
+                                        if (mdNotCanceled) {
+                                            let fEl = target;
+                                            let ceHost = null;
+                                            let curF = target;
+                                            while (curF && curF.nodeType === 1) {
+                                                let ceAttr = curF.getAttribute ? curF.getAttribute('contenteditable') : null;
+                                                if (ceAttr !== null && ceAttr.toLowerCase() !== 'false') {
+                                                    ceHost = curF;
+                                                } else if (ceAttr && ceAttr.toLowerCase() === 'false') {
+                                                    break;
+                                                }
+                                                curF = curF.parentElement;
+                                            }
+                                            if (ceHost) {
+                                                if (document.activeElement !== ceHost && typeof ceHost.focus === 'function') ceHost.focus();
+                                            } else {
+                                                while (fEl && fEl.nodeType === 1) {
+                                                    let t = (fEl.tagName || '').toLowerCase();
+                                                    let canFocus = t === 'button' || t === 'input' || t === 'select' || t === 'textarea' ||
+                                                        ((t === 'a' || t === 'area') && fEl.hasAttribute && fEl.hasAttribute('href')) ||
+                                                        (fEl.hasAttribute && fEl.hasAttribute('tabindex'));
+                                                    if (canFocus && !fEl.disabled) {
+                                                        if (document.activeElement !== fEl && typeof fEl.focus === 'function') fEl.focus();
+                                                        break;
+                                                    }
+                                                    fEl = fEl.parentElement;
+                                                }
+                                            }
+                                        }
                                     } else if (act.type === 'pointerUp') {
-                                        target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, clientX: act.x || 0, clientY: act.y || 0 }));
-                                        target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, clientX: act.x || 0, clientY: act.y || 0 }));
-                                        target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: act.x || 0, clientY: act.y || 0 }));
+                                        if (isTouchPtr) {
+                                            touchDown = false;
+                                            let te = new TouchEvent('touchend', { bubbles: true, cancelable: true, composed: true, view: window });
+                                            te._isTrusted = true;
+                                            target.dispatchEvent(te);
+                                        }
+                                        target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 1, pointerType: isTouchPtr ? 'touch' : 'mouse', clientX: coords.x, clientY: coords.y }));
+                                        target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, clientX: coords.x, clientY: coords.y }));
+                                        target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: coords.x, clientY: coords.y }));
                                     }
                                 }
                             } else if (type === 'key') {
@@ -240,11 +475,12 @@ class MangoTestharnessExecutor(TestharnessExecutor):
         ack_script = """
             (function() {
                 let cmd_id = %s;
+                let res = %s;
                 window.postMessage({
                     type: "testdriver-complete",
                     cmd_id: cmd_id,
                     status: "success",
-                    message: JSON.stringify({result: null})
+                    message: JSON.stringify({result: res})
                 }, "*");
                 if (window.__wptrunner_message_queue && window.__wptrunner_message_queue._queue) {
                     window.__wptrunner_message_queue._queue = window.__wptrunner_message_queue._queue.filter(x => x.id !== cmd_id);
@@ -253,7 +489,7 @@ class MangoTestharnessExecutor(TestharnessExecutor):
                     window.__wptrunner_process_next_event();
                 }
             })()
-        """ % json.dumps(cmd_id)
+        """ % (json.dumps(cmd_id), json.dumps(action_result))
         try:
             self.protocol.webdriver.execute_script(ack_script)
         except Exception:
@@ -267,8 +503,29 @@ class MangoTestharnessExecutor(TestharnessExecutor):
 
         timeout = test.timeout * self.timeout_multiplier + self.extra_timeout
         deadline = time.time() + timeout
-        script = ("return JSON.stringify(window.__wptrunner_message_queue ? "
-                  "window.__wptrunner_message_queue._queue : [])")
+        script = (
+            "return (function() { "
+            "if (!window.__wptrunner_message_queue) return '[]'; "
+            "var seen = new WeakSet(); "
+            "return JSON.stringify(window.__wptrunner_message_queue._queue || [], function(k, v) { "
+            "  if (v && typeof v === 'object') { "
+            "    if (v.nodeType === 1) { "
+            "      var sels = []; var cur = v; "
+            "      while (cur && cur.nodeType === 1) { "
+            "        if (cur.id) { sels.unshift('#' + cur.id); break; } "
+            "        var p = cur.parentNode; var idx = 1; "
+            "        if (p && p.children) { for (var i = 0; i < p.children.length; i++) { if (p.children[i] === cur) { idx = i + 1; break; } } } "
+            "        sels.unshift(cur.tagName.toLowerCase() + ':nth-child(' + idx + ')'); cur = p; "
+            "      } "
+            "      return { selectors: [sels.join(' > ')] }; "
+            "    } "
+            "    if (seen.has(v)) return undefined; "
+            "    seen.add(v); "
+            "  } "
+            "  return v; "
+            "}); "
+            "})()"
+        )
 
         processed_action_ids = set()
         while time.time() < deadline:

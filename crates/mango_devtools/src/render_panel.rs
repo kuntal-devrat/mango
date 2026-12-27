@@ -1,7 +1,9 @@
 use mango_core::{Color, Rect};
 use mango_html::dom::{Document, NodeData, NodeId};
 use mango_layout::box_tree::LayoutBox;
-use mango_paint::{BorderWidths, DisplayCommand, FontFamily, FontStyle, FontWeight, TextDecoration};
+use mango_paint::{
+    BorderWidths, DisplayCommand, FontFamily, FontStyle, FontWeight, TextDecoration,
+};
 
 use super::types::{DevTools, DevToolsTab};
 

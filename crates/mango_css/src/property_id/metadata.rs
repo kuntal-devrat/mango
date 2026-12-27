@@ -83,6 +83,8 @@ impl CssPropertyId {
             "background-attachment" => Some(Self::BackgroundAttachment),
             "background-clip" => Some(Self::BackgroundClip),
             "-webkit-background-clip" => Some(Self::WebkitBackgroundClip),
+            "background-origin" => Some(Self::BackgroundOrigin),
+            "-webkit-background-origin" => Some(Self::WebkitBackgroundOrigin),
             "border-image" => Some(Self::BorderImage),
             "border-image-source" => Some(Self::BorderImageSource),
             "border-image-slice" => Some(Self::BorderImageSlice),
@@ -144,6 +146,8 @@ impl CssPropertyId {
             "grid-template-columns" => Some(Self::GridTemplateColumns),
             "grid-template-rows" => Some(Self::GridTemplateRows),
             "grid-template-areas" => Some(Self::GridTemplateAreas),
+            "grid-auto-columns" => Some(Self::GridAutoColumns),
+            "grid-auto-rows" => Some(Self::GridAutoRows),
             "grid-column-start" => Some(Self::GridColumnStart),
             "grid-column-end" => Some(Self::GridColumnEnd),
             "grid-row-start" => Some(Self::GridRowStart),
@@ -206,6 +210,8 @@ impl CssPropertyId {
             "contain-intrinsic-size" => Some(Self::ContainIntrinsicSize),
             "contain-intrinsic-width" => Some(Self::ContainIntrinsicWidth),
             "contain-intrinsic-height" => Some(Self::ContainIntrinsicHeight),
+            "contain-intrinsic-inline-size" => Some(Self::ContainIntrinsicInlineSize),
+            "contain-intrinsic-block-size" => Some(Self::ContainIntrinsicBlockSize),
             _ => None,
         }
     }
@@ -288,6 +294,8 @@ impl CssPropertyId {
             Self::BackgroundAttachment => "background-attachment",
             Self::BackgroundClip => "background-clip",
             Self::WebkitBackgroundClip => "-webkit-background-clip",
+            Self::BackgroundOrigin => "background-origin",
+            Self::WebkitBackgroundOrigin => "-webkit-background-origin",
             Self::BorderImage => "border-image",
             Self::BorderImageSource => "border-image-source",
             Self::BorderImageSlice => "border-image-slice",
@@ -349,6 +357,8 @@ impl CssPropertyId {
             Self::GridTemplateColumns => "grid-template-columns",
             Self::GridTemplateRows => "grid-template-rows",
             Self::GridTemplateAreas => "grid-template-areas",
+            Self::GridAutoColumns => "grid-auto-columns",
+            Self::GridAutoRows => "grid-auto-rows",
             Self::GridColumnStart => "grid-column-start",
             Self::GridColumnEnd => "grid-column-end",
             Self::GridRowStart => "grid-row-start",
@@ -411,6 +421,8 @@ impl CssPropertyId {
             Self::ContainIntrinsicSize => "contain-intrinsic-size",
             Self::ContainIntrinsicWidth => "contain-intrinsic-width",
             Self::ContainIntrinsicHeight => "contain-intrinsic-height",
+            Self::ContainIntrinsicInlineSize => "contain-intrinsic-inline-size",
+            Self::ContainIntrinsicBlockSize => "contain-intrinsic-block-size",
         }
     }
 
@@ -432,7 +444,6 @@ impl CssPropertyId {
                 | Self::WordSpacing
                 | Self::TextIndent
                 | Self::WhiteSpace
-                | Self::TextOverflow
                 | Self::ListStyleType
                 | Self::ListStylePosition
                 | Self::Cursor
@@ -587,6 +598,8 @@ impl CssPropertyId {
             BackgroundAttachment,
             BackgroundClip,
             WebkitBackgroundClip,
+            BackgroundOrigin,
+            WebkitBackgroundOrigin,
             BorderImage,
             BorderImageSource,
             BorderImageSlice,
@@ -648,6 +661,8 @@ impl CssPropertyId {
             GridTemplateColumns,
             GridTemplateRows,
             GridTemplateAreas,
+            GridAutoColumns,
+            GridAutoRows,
             GridColumnStart,
             GridColumnEnd,
             GridRowStart,
@@ -710,6 +725,8 @@ impl CssPropertyId {
             ContainIntrinsicSize,
             ContainIntrinsicWidth,
             ContainIntrinsicHeight,
+            ContainIntrinsicInlineSize,
+            ContainIntrinsicBlockSize,
         ]
     }
 }

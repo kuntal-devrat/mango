@@ -90,34 +90,32 @@ impl<'a> XmlTokenizer<'a> {
 
             // Start or Empty tag <name attrs...>
             self.pos += 1; // skip '<'
-            let mut tag_content = String::new();
+            let tag_start = self.pos;
             let mut in_quote = None;
 
             while self.pos < bytes.len() {
-                let c = bytes[self.pos] as char;
+                let b = bytes[self.pos];
                 self.pos += 1;
 
                 if let Some(q) = in_quote {
-                    if c == q {
+                    if b == q {
                         in_quote = None;
                     }
-                    tag_content.push(c);
-                } else if c == '"' || c == '\'' {
-                    in_quote = Some(c);
-                    tag_content.push(c);
-                } else if c == '>' {
+                } else if b == b'"' || b == b'\'' {
+                    in_quote = Some(b);
+                } else if b == b'>' {
                     break;
-                } else {
-                    tag_content.push(c);
                 }
             }
-
-            let trimmed = tag_content.trim();
-            let is_self_closing = trimmed.ends_with('/');
-            let inner = if is_self_closing {
-                trimmed[..trimmed.len() - 1].trim()
+            let tag_end = if self.pos > tag_start && bytes[self.pos - 1] == b'>' {
+                self.pos - 1
             } else {
-                trimmed
+                self.pos
+            };
+            let trimmed = self.content[tag_start..tag_end].trim();
+            let (is_self_closing, inner) = match trimmed.strip_suffix('/') {
+                Some(stripped) => (true, stripped.trim()),
+                None => (false, trimmed),
             };
 
             let mut parts = inner.split_whitespace();
@@ -569,17 +567,16 @@ impl SvgDocument {
                             children: cp_children,
                             transform,
                         }) = container_stack.pop()
+                            && !id.is_empty()
                         {
-                            if !id.is_empty() {
-                                clip_paths.insert(
-                                    id.clone(),
-                                    SvgClipPath {
-                                        id,
-                                        children: cp_children,
-                                        transform,
-                                    },
-                                );
-                            }
+                            clip_paths.insert(
+                                id.clone(),
+                                SvgClipPath {
+                                    id,
+                                    children: cp_children,
+                                    transform,
+                                },
+                            );
                         }
                     } else if tag_name == "tspan" {
                         if let Some(span) = cur_tspan.take()
@@ -741,5 +738,22 @@ fn parse_gradient_stop(attrs: &[(String, String)]) -> SvgStop {
         offset,
         color,
         opacity,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_xml_tokenizer_preserves_utf8_in_attributes() {
+        let mut tz = XmlTokenizer::new(r#"<svg title="Café 🚀" width="10" />"#);
+        match tz.next_token() {
+            Some(XmlToken::EmptyTag(tag, attrs)) => {
+                assert_eq!(tag, "svg");
+                assert!(attrs.iter().any(|(k, v)| k == "title" && v == "Café 🚀"));
+            }
+            _ => panic!("expected EmptyTag"),
+        }
     }
 }

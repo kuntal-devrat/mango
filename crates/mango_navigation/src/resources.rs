@@ -5,9 +5,7 @@ use mango_html::dom::{Document, NodeData, NodeId};
 use mango_net::{ResourceLoader, Url};
 use mango_render::{FontWeight, font_manager};
 
-use crate::types::{
-    MAX_CONCURRENT_FETCHES, SUBRESOURCE_FETCH_TIMEOUT, assert_not_on_ui_thread,
-};
+use crate::types::{MAX_CONCURRENT_FETCHES, SUBRESOURCE_FETCH_TIMEOUT, assert_not_on_ui_thread};
 use std::sync::OnceLock;
 
 static FONT_LOAD_POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
@@ -86,6 +84,43 @@ fn collect_font_faces(
     }
 }
 
+/// Returns `true` when a CSS `unicode-range` descriptor covers Basic Latin ASCII
+/// letters/digits (`U+0030..=U+007A`), distinguishing Latin subsets (e.g. `U+??`
+/// or `U+0000-00FF`) from Cyrillic/Greek/Vietnamese subsets on hashed CDN URLs.
+fn unicode_range_covers_ascii(range: &str) -> bool {
+    for part in range.split(',') {
+        let token = part.trim();
+        let Some(hex) = token.strip_prefix("U+").or_else(|| token.strip_prefix("u+")) else {
+            continue;
+        };
+        let (start, end) = if let Some((lo, hi)) = hex.split_once('-') {
+            let Ok(lo_val) = u32::from_str_radix(lo.trim(), 16) else {
+                continue;
+            };
+            let Ok(hi_val) = u32::from_str_radix(hi.trim(), 16) else {
+                continue;
+            };
+            (lo_val, hi_val)
+        } else if hex.contains('?') {
+            let lo_str: String = hex.chars().map(|c| if c == '?' { '0' } else { c }).collect();
+            let hi_str: String = hex.chars().map(|c| if c == '?' { 'F' } else { c }).collect();
+            let Ok(lo_val) = u32::from_str_radix(&lo_str, 16) else {
+                continue;
+            };
+            let Ok(hi_val) = u32::from_str_radix(&hi_str, 16) else {
+                continue;
+            };
+            (lo_val, hi_val)
+        } else {
+            continue;
+        };
+        if start <= 0x007A && end >= 0x0030 {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn load_web_fonts(loader: &ResourceLoader, base_url: Option<&Url>, stylesheets: &[Stylesheet]) {
     assert_not_on_ui_thread("load_web_fonts");
     let trace = std::env::var_os("MANGO_PIPELINE_TRACE").is_some_and(|value| value == "1");
@@ -119,6 +154,11 @@ pub fn load_web_fonts(loader: &ResourceLoader, base_url: Option<&Url>, styleshee
 
     let score_face = |face: &mango_css::parser::FontFaceRule| -> i32 {
         let mut score = 0;
+        match face.unicode_range.as_deref() {
+            None => score += 20,
+            Some(range) if unicode_range_covers_ascii(range) => score += 30,
+            Some(_) => score -= 20,
+        }
         let url_lower = face.src_url.to_ascii_lowercase();
         if url_lower.contains("latin") {
             score += 10;
@@ -258,14 +298,12 @@ pub fn load_web_fonts(loader: &ResourceLoader, base_url: Option<&Url>, styleshee
             let loader = loader.clone();
             let base = base.clone();
             let url = url.clone();
-            font_fetch_pool().spawn(move || {
-                match loader.fetch_font_bytes(&base, &url) {
-                    Ok(bytes) => {
-                        let _ = tx.send((url, bytes));
-                    }
-                    Err(e) => {
-                        log::warn!("Font fetch failed for {url}: {e}");
-                    }
+            font_fetch_pool().spawn(move || match loader.fetch_font_bytes(&base, &url) {
+                Ok(bytes) => {
+                    let _ = tx.send((url, bytes));
+                }
+                Err(e) => {
+                    log::warn!("Font fetch failed for {url}: {e}");
                 }
             });
         }
@@ -444,17 +482,6 @@ pub fn decode_data_uri_font(data_uri: &str) -> Result<Vec<u8>, Box<dyn std::erro
 /// Robust base64 decoder (RFC 4648) supporting standard and URL-safe alphabets,
 /// whitespace filtering, percent-encoded padding/chars, and unpadded payloads.
 fn base64_decode(input: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    fn val(c: u8) -> Result<u8, Box<dyn std::error::Error>> {
-        match c {
-            b'A'..=b'Z' => Ok(c - b'A'),
-            b'a'..=b'z' => Ok(c - b'a' + 26),
-            b'0'..=b'9' => Ok(c - b'0' + 52),
-            b'+' | b'-' => Ok(62),
-            b'/' | b'_' => Ok(63),
-            _ => Err(format!("Invalid base64 character: {}", c as char).into()),
-        }
-    }
-
     let decoded_input = if input.contains('%') {
         percent_encoding::percent_decode_str(input)
             .decode_utf8_lossy()
@@ -463,32 +490,7 @@ fn base64_decode(input: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         input.to_string()
     };
 
-    let filtered: Vec<u8> = decoded_input
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace() && *b != b'=')
-        .collect();
-    let mut out = Vec::with_capacity(filtered.len() * 3 / 4);
-
-    let chunks = filtered.chunks(4);
-    for chunk in chunks {
-        if chunk.is_empty() {
-            continue;
-        }
-        let b0 = val(chunk[0])?;
-        let b1 = if chunk.len() > 1 { val(chunk[1])? } else { 0 };
-        let b2 = if chunk.len() > 2 { val(chunk[2])? } else { 0 };
-        let b3 = if chunk.len() > 3 { val(chunk[3])? } else { 0 };
-
-        out.push((b0 << 2) | (b1 >> 4));
-        if chunk.len() > 2 {
-            out.push(((b1 & 0x0F) << 4) | (b2 >> 2));
-        }
-        if chunk.len() > 3 {
-            out.push(((b2 & 0x03) << 6) | b3);
-        }
-    }
-
-    Ok(out)
+    mango_core::base64_decode(&decoded_input).ok_or_else(|| "Invalid base64 payload".into())
 }
 
 pub fn collect_image_sources(doc: &Document, node_id: NodeId, sources: &mut Vec<String>) {
@@ -560,29 +562,35 @@ pub fn collect_image_node_sources(
     }
 }
 
+fn collect_rule_images(rules: &[mango_css::parser::Rule], sources: &mut Vec<String>) {
+    for rule in rules {
+        match rule {
+            mango_css::parser::Rule::Style(style_rule) => {
+                for decl in &style_rule.declarations {
+                    extract_value_images(&decl.value, sources);
+                }
+            }
+            mango_css::parser::Rule::Media(media_rule) => {
+                collect_rule_images(&media_rule.rules, sources);
+            }
+            mango_css::parser::Rule::Layer(layer_rule) => {
+                collect_rule_images(&layer_rule.rules, sources);
+            }
+            mango_css::parser::Rule::Scope(scope_rule) => {
+                collect_rule_images(&scope_rule.rules, sources);
+            }
+            _ => {}
+        }
+    }
+}
+
 pub fn collect_stylesheet_images(
     _doc: &Document,
     stylesheets: &[mango_css::parser::Stylesheet],
     sources: &mut Vec<String>,
 ) {
     for sheet in stylesheets {
-        for rule in &sheet.rules {
-            match rule {
-                mango_css::parser::Rule::Style(style_rule) => {
-                    for decl in &style_rule.declarations {
-                        extract_value_images(&decl.value, sources);
-                    }
-                }
-                mango_css::parser::Rule::Media(media_rule) => {
-                    for style_rule in &media_rule.rules {
-                        for decl in &style_rule.declarations {
-                            extract_value_images(&decl.value, sources);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
+        collect_rule_images(&sheet.rules, sources);
     }
 }
 
@@ -611,24 +619,24 @@ pub fn collect_box_background_images(b: &mango_layout::box_tree::LayoutBox, out:
         seen: &mut std::collections::HashSet<String>,
     ) {
         if let Some(ref s) = b.style {
-            if let Some(ref bg) = s.background_image {
-                if seen.insert(bg.clone()) {
+            if let Some(ref bg) = s.background_image
+                && seen.insert(bg.clone())
+            {
+                out.push(bg.clone());
+            }
+            for layer in &s.background_layers {
+                if let Some(ref bg) = layer.image
+                    && seen.insert(bg.clone())
+                {
                     out.push(bg.clone());
                 }
             }
-            for layer in &s.background_layers {
-                if let Some(ref bg) = layer.image {
-                    if seen.insert(bg.clone()) {
-                        out.push(bg.clone());
-                    }
-                }
-            }
-            if let Some(mask) = s.mask_image() {
-                if !seen.contains(mask) {
-                    let m = mask.to_string();
-                    seen.insert(m.clone());
-                    out.push(m);
-                }
+            if let Some(mask) = s.mask_image()
+                && !seen.contains(mask)
+            {
+                let m = mask.to_string();
+                seen.insert(m.clone());
+                out.push(m);
             }
         }
         for c in &b.children {

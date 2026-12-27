@@ -31,6 +31,8 @@ pub fn establishes_bfc(box_node: &LayoutBox) -> bool {
             | Display::InlineFlex
             | Display::Grid
             | Display::InlineGrid
+            | Display::GridLanes
+            | Display::InlineGridLanes
             | Display::Table
     ) {
         return true;

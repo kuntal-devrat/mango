@@ -153,7 +153,15 @@ pub fn position_lines_and_finalize(params: PositionLinesParams) {
         normal_cross_cursor += line_cross_size + line_spacing;
     }
 
-    if is_vertical_wm && is_width_auto {
+    let is_intrinsic_col_width = !is_row
+        && matches!(
+            style.width,
+            mango_css::values::Length::MinContent
+                | mango_css::values::Length::MaxContent
+                | mango_css::values::Length::FitContent
+                | mango_css::values::Length::Content
+        );
+    if (is_vertical_wm && is_width_auto) || is_intrinsic_col_width {
         let mut final_w = if is_row {
             effective_container_main
         } else {

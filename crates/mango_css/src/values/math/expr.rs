@@ -362,7 +362,9 @@ impl MathExpr {
                     viewport_width,
                     viewport_height,
                 );
-                v.max(min_v).min(max_v)
+                // CSS Values 4 §10.4: clamp(min, val, max) == max(min, min(val, max)),
+                // so when min > max, min wins.
+                min_v.max(v.min(max_v))
             }
             MathExpr::Round {
                 strategy,

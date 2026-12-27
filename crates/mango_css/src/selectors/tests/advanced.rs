@@ -548,3 +548,39 @@ fn test_shadow_dom_host_and_slotted_selectors() {
 
     crate::selectors::types::set_current_host_element(None);
 }
+
+#[test]
+fn test_lang_pseudo_class_comma_and_wildcard() {
+    let html = r#"
+        <div id="en-doc" lang="en-GB">
+            <p id="p-en">English</p>
+            <p id="p-fr" lang="fr-CA">French</p>
+            <p id="p-de" lang="de-CH">German Swiss</p>
+            <p id="p-it" lang="it">Italian</p>
+        </div>
+    "#;
+    let doc = parse_html(html);
+    let root = doc.root();
+    let p_en = doc.find_element_by_id(root, "p-en").unwrap();
+    let p_fr = doc.find_element_by_id(root, "p-fr").unwrap();
+    let p_de = doc.find_element_by_id(root, "p-de").unwrap();
+    let p_it = doc.find_element_by_id(root, "p-it").unwrap();
+
+    // Multi-argument :lang(fr, de)
+    let fr_or_de = crate::parser::parse_selectors(":lang(fr, de)").unwrap();
+    assert!(!fr_or_de.matches(p_en, &doc));
+    assert!(fr_or_de.matches(p_fr, &doc));
+    assert!(fr_or_de.matches(p_de, &doc));
+    assert!(!fr_or_de.matches(p_it, &doc));
+
+    // Wildcard suffix :lang(*-ch)
+    let swiss = crate::parser::parse_selectors(":lang(*-ch)").unwrap();
+    assert!(!swiss.matches(p_en, &doc));
+    assert!(!swiss.matches(p_fr, &doc));
+    assert!(swiss.matches(p_de, &doc));
+    assert!(!swiss.matches(p_it, &doc));
+
+    // Inherited from ancestor
+    let english = crate::parser::parse_selectors(":lang(en)").unwrap();
+    assert!(english.matches(p_en, &doc));
+}

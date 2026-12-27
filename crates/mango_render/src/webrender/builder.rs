@@ -11,8 +11,9 @@ use webrender::api::*;
 use webrender::{RenderApi, Transaction};
 
 use super::types::*;
-use crate::display_list::{DisplayCommand, DisplayList};
+use crate::display_list::{DisplayCommand, DisplayList, TextDecoration};
 use crate::font::font_manager;
+use crate::painter::text::compute_decoration_rect;
 
 /// Result of building a WebRender display list, including the display list itself
 /// and any transient GPU resource keys that should be cleaned up after presentation.
@@ -70,6 +71,10 @@ pub fn build_webrender_display_list(
         LayoutPoint::zero(),
         LayoutSize::new(width as f32, height as f32),
     );
+    let local_unbounded_rect = LayoutRect::from_origin_and_size(
+        LayoutPoint::new(-1.0e6, -1.0e6),
+        LayoutSize::new(2.0e6, 2.0e6),
+    );
 
     for cmd in display_list.iter() {
         let current_spatial = *spatial_stack.last().unwrap();
@@ -78,7 +83,14 @@ pub fn build_webrender_display_list(
             spatial_id: current_spatial,
             clip_chain_id: current_clip,
         };
-        let common = CommonItemProperties::new(viewport_rect, space_and_clip);
+        // Inside a pushed transform spatial frame, `viewport_rect` is in screen space
+        // rather than the item's local coordinate space, so let `clip_chain_id` clip it.
+        let item_clip_rect = if spatial_stack.len() > 1 {
+            local_unbounded_rect
+        } else {
+            viewport_rect
+        };
+        let common = CommonItemProperties::new(item_clip_rect, space_and_clip);
 
         match cmd {
             DisplayCommand::FillRect { rect, color } => {
@@ -108,7 +120,7 @@ pub fn build_webrender_display_list(
                             clip_chain_id: clip_chain,
                         };
                         let rounded_common =
-                            CommonItemProperties::new(viewport_rect, rounded_space_and_clip);
+                            CommonItemProperties::new(item_clip_rect, rounded_space_and_clip);
                         builder.push_rect(&rounded_common, to_layout_rect(rect), to_colorf(*color));
                     } else {
                         builder.push_rect(&common, to_layout_rect(rect), to_colorf(*color));
@@ -281,7 +293,7 @@ pub fn build_webrender_display_list(
                 weight,
                 family,
                 style,
-                decoration: _,
+                decoration,
                 letter_spacing,
             } => {
                 if color.a > 0 && *font_size > 0.5 && !text.is_empty() {
@@ -310,6 +322,17 @@ pub fn build_webrender_display_list(
                         img_key,
                         ColorF::WHITE,
                     );
+                    if *decoration != TextDecoration::None {
+                        let fm = font_manager();
+                        let font = fm.select_font(*family, *weight);
+                        let ascent = font
+                            .horizontal_line_metrics(font_size.max(1.0))
+                            .map(|lm| lm.ascent)
+                            .unwrap_or(font_size * 0.8);
+                        let line_rect =
+                            compute_decoration_rect(*decoration, *x, *y, tw, *font_size, ascent);
+                        builder.push_rect(&common, to_layout_rect(&line_rect), to_colorf(*color));
+                    }
                 }
             }
 
@@ -376,6 +399,16 @@ pub fn build_webrender_display_list(
             }
 
             DisplayCommand::DrawTextWithGradient {
+                text,
+                x,
+                y,
+                font_size,
+                weight,
+                family,
+                letter_spacing,
+                ..
+            }
+            | DisplayCommand::DrawTextClipped {
                 text,
                 x,
                 y,
@@ -477,8 +510,32 @@ pub fn build_webrender_display_list(
             | DisplayCommand::PushBlendMode { .. }
             | DisplayCommand::PopBlendMode
             | DisplayCommand::PushClipPath { .. }
-            | DisplayCommand::PopClipPath => {
-                // Filters and blend modes currently fall through gracefully in display list builder
+            | DisplayCommand::PopClipPath
+            | DisplayCommand::PushShapeMask { .. }
+            | DisplayCommand::PopShapeMask => {
+                // Filters, blend modes, and shape masks fall through in WebRender builder
+            }
+            DisplayCommand::DrawStyledBorder {
+                geometry, color, ..
+            } => {
+                let bounds = to_layout_rect(&geometry.border_box);
+                let border_side = BorderSide {
+                    color: to_colorf(*color),
+                    style: BorderStyle::Solid,
+                };
+                builder.push_border(
+                    &common,
+                    bounds,
+                    to_border_widths(&geometry.widths),
+                    BorderDetails::Normal(NormalBorder {
+                        top: border_side,
+                        right: border_side,
+                        bottom: border_side,
+                        left: border_side,
+                        radius: to_border_radius(geometry.radii),
+                        do_aa: true,
+                    }),
+                );
             }
         }
     }
